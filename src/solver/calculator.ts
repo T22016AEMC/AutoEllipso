@@ -11,6 +11,7 @@ import {
 import { Complex } from '../optics/complex';
 import { modelRegistry } from '../modelRegistry/registry';
 import { solveEllipsometryTMM, LayerOpticalState, SolverResult } from './transferMatrix';
+import {expandSubstrateOxide} from './substrateOxide';
 
 /**
  * Extract active optical constants for a given layer at a specific wavelength
@@ -72,7 +73,7 @@ export function calculatePoint(
     N: evaluateLayerOpticalConstants(l, wavelengthNm),
   }));
 
-  return solveEllipsometryTMM(ambientN, layerStates, substrateN, wavelengthNm, aoiDeg);
+  return solveEllipsometryTMM(ambientN, expandSubstrateOxide(layerStates,substrate,wavelengthNm), substrateN, wavelengthNm, aoiDeg);
 }
 
 /**

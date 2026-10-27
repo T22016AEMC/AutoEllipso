@@ -1,3 +1,4 @@
+import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
 import {runFreeFormLadder,freeFormSteps} from './freeFormLadder';
 import {SPLINE_STAGES,effectiveSplineParameters,splineBic,continueSplineRefinement,bestSplineStage} from './splineRefinement';
@@ -2033,6 +2034,7 @@ export async function runAutomatedEllipsometryFit(
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
+      substrateOxide:describeSubstrateOxide(substrate),
       initialization:winningCandidate.initialization,
       statistics,fitAdequacy:physicalAdequacy.fitAdequacy,fitAdequacyWarning:physicalAdequacy.warning,
       freeFormWarning:freeFormWarning??(freeFormRefinement.skipped?freeFormRefinement.warning:undefined),freeFormOrigin:freeFormRefinement.origin,freeFormRefinement,

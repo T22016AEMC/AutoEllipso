@@ -2,6 +2,7 @@ import type {Ambient,Layer,Substrate,EllipsometryDataPoint,FittingConfig,Paramet
 import {modelRegistry} from '../modelRegistry/registry';
 import {Complex} from '../optics/complex';
 import {solveEllipsometryTMM} from '../solver/transferMatrix';
+import {expandSubstrateOxide,describeSubstrateOxide} from '../solver/substrateOxide';
 import {evaluateLayerOpticalConstants,evaluateSubstrateOpticalConstants,calculateSpectrum} from '../solver/calculator';
 import {cubicBasis} from '../models/cubicSpline';
 import {solveLeastSquaresSvd} from './svd';
@@ -56,7 +57,7 @@ export async function refineFreeForm(options:{ambient:Ambient;layers:Layer[];sub
   ...n.map((value,i)=>({id:'N'+i,name:'N'+i,value:Math.max(N_MIN,Math.min(N_MAX,value)),min:N_MIN,max:N_MAX})),
   ...k.map((value,i)=>({id:'K'+i,name:'K'+i,value:Math.max(K_MIN,Math.min(K_MAX,value)),min:K_MIN,max:K_MAX}))];
  const ambientN=new Complex(ambient.n,ambient.k);
- const groups=wavelengths.map((w,j)=>({w,base:layers.map(l=>({thicknessNm:l.thickness,N:evaluateLayerOpticalConstants(l,w)})),
+ const groups=wavelengths.map((w,j)=>({w,base:expandSubstrateOxide(layers.map(l=>({thicknessNm:l.thickness,N:evaluateLayerOpticalConstants(l,w)})),substrate,w),
   substrate:evaluateSubstrateOpticalConstants(substrate,w),basis:basis[j],points:points.filter(p=>p.wavelength===w)}));
  const orderedPoints=groups.flatMap(g=>g.points),weighting=residualWeights(orderedPoints,config);
  const residual=(p:number[])=>groups.flatMap(g=>{
@@ -89,6 +90,6 @@ export async function refineFreeForm(options:{ambient:Ambient;layers:Layer[];sub
  const evaluated=calculateSpectrum(ambient,layers,substrate,points);
  const metrics=computeResidualMetrics(evaluated,config.fitWeighting,config.psiWeight,config.deltaWeight,statistics.covariance.ids.length);
  const coefficientBounds=variables.filter(v=>v.id.startsWith('K')).map((v,i)=>{const value=result.finalParams[count+i+1],u=(value-v.min)/(v.max-v.min);return{id:v.id,value,min:v.min,max:v.max,boundaryHit:u<=FIT_NUMERICS.boundaryEpsilon||u>=1-FIT_NUMERICS.boundaryEpsilon};});
- return {curve,statistics,metrics,initialMetrics,result,coefficientBounds,elapsedMs:performance.now()-start,
+ return {curve,statistics,metrics,initialMetrics,result,coefficientBounds,substrateOxide:describeSubstrateOxide(substrate),elapsedMs:performance.now()-start,
   model:{primaryLayerIndex,layers,variables:variables.map((v,i)=>({...v,value:result.finalParams[i]})),lambdaN,lambdaK}};
 }

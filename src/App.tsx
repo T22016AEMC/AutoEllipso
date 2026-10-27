@@ -1,3 +1,4 @@
+import {describeSubstrateOxide} from './solver/substrateOxide';
 import {defaultOpticalExport} from './fitting/fitPresentation';
 /**
  * Thin-Film Ellipsometry Fitting Tool - Main Application
@@ -162,7 +163,7 @@ export default function App() {
     try {
       if (!project.expert && project.fittingResult && finalOpticalConstants && finalOpticalConstants.length > 0) {
         const selected=defaultOpticalExport({...project.fittingResult,finalOpticalConstants});
-        exportOpticalConstantsCsv(selected.points!,'AutoEllipso_optical_constants.csv',selected.source);
+        exportOpticalConstantsCsv(selected.points!,'AutoEllipso_optical_constants.csv',selected.source,project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate));
         return;
       }
 
@@ -187,7 +188,7 @@ export default function App() {
         const opt = modelDef.calculate(wl, paramRecord);
         return { wavelength: wl, n: opt.n, k: opt.k };
       });
-      exportOpticalConstantsCsv(pointsNk.map(q=>({...q,fitAdequacy:project.fittingResult?.fitAdequacy})), `${project.name}_${targetLayer.name}_nk`);
+      exportOpticalConstantsCsv(pointsNk.map(q=>({...q,fitAdequacy:project.fittingResult?.fitAdequacy})), `${project.name}_${targetLayer.name}_nk`,'physical',project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate));
     } catch (err: any) {
       alert('匯出 n/k 失敗: ' + err.message);
     }

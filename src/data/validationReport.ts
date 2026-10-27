@@ -5,6 +5,7 @@ import {computeMultiAoiResidualMetrics} from '../fitting/residual';
 import {modelRegistry} from '../modelRegistry/registry';
 import {values} from '../fitting/expertWorkflow';
 import {downloadFile} from './export';
+import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {fitAssessment} from '../fitting/fitPresentation';
 export function createValidationReport(project:EllipsometryProject) {
   const input=project.experimentData?.points??[];
@@ -16,6 +17,7 @@ export function createValidationReport(project:EllipsometryProject) {
   const assessment=fitAssessment({...project.fittingResult,weightingMode:metrics.weightingMode});
   const wavelengths=Array.from(new Set(input.map(p=>p.wavelength))).sort((a,b)=>a-b);
   return {
+    substrateOxide:describeSubstrateOxide(project.substrate),substrateOxideAtFit:project.fittingResult?.substrateOxide,
     application:'AutoEllipso',version:APP_VERSION,buildCommit:BUILD_COMMIT,buildTime:BUILD_TIME,generatedAt:new Date().toISOString(),
     underdetermined:metrics.underdetermined,underdeterminedWarning:metrics.underdetermined?'欠定：總觀測數 − 參數數 ≤ 0；數值保留，不應直接判讀充分性':undefined,
     freeFormUnderdetermined:project.fittingResult?.freeFormUnderdetermined,

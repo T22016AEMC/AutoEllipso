@@ -1,5 +1,6 @@
 import {unreliableUncertainty} from '../fitting/freeFormOptics';
 import {fitAssessment} from '../fitting/fitPresentation';
+import {describeSubstrateOxide} from '../solver/substrateOxide';
 /**
  * AutoEllipso Export and Persistence Utilities
  *
@@ -9,7 +10,7 @@ import {fitAssessment} from '../fitting/fitPresentation';
  * 3. AutoEllipso_fitted_parameters.json (Thickness, Cauchy parameters, B-spline knots, B-spline coefficients, Selected Physical Model, Oscillator parameters, Substrate, AOI, Raw MSE, RMSE, Psi RMSE, Delta RMSE)
  */
 
-import { EllipsometryProject, Layer } from '../types/ellipsometry';
+import { EllipsometryProject, Layer, SubstrateOxideInfo } from '../types/ellipsometry';
 import {cubicBasis} from '../models/cubicSpline';
 import { APP_VERSION } from '../version';
 import {validateTaucLorentzParameters} from '../models/taucLorentz';
@@ -40,24 +41,28 @@ export function downloadFile(filename: string, content: string, mimeType: string
 export function exportOpticalConstantsCsv(
   opticalConstants: import('../fitting/freeFormOptics').OpticalConstantPoint[],
   filename: string = 'AutoEllipso_optical_constants.csv',
-  source: 'physical'|'free_form' = 'physical'
+  source: 'physical'|'free_form' = 'physical',
+  substrateOxide?:SubstrateOxideInfo
 ): void {
   const target=filename.endsWith('.csv')?filename:filename+'.csv';
-  downloadFile(target,opticalConstantsCsv(opticalConstants,source),'text/csv');
+  downloadFile(target,opticalConstantsCsv(opticalConstants,source,substrateOxide),'text/csv');
 }
 
-export function opticalConstantsCsv(opticalConstants:import('../fitting/freeFormOptics').OpticalConstantPoint[],source:'physical'|'free_form'='physical'):string {
+export function opticalConstantsCsv(opticalConstants:import('../fitting/freeFormOptics').OpticalConstantPoint[],source:'physical'|'free_form'='physical',substrateOxide?:SubstrateOxideInfo):string {
   if (!opticalConstants || opticalConstants.length === 0) {
     throw new Error('無可匯出的光學常數數據 (No optical constants available)。');
   }
 
   const rows: string[] = [];
+  const oxideHeader=substrateOxide?',substrate_oxide_enabled,substrate_oxide_thickness_nm,substrate_oxide_material,substrate_oxide_name,substrate_oxide_reference,substrate_oxide_source,substrate_oxide_license,substrate_oxide_min_nm,substrate_oxide_max_nm':'';
+  const csvCell=(value:unknown)=>'"'+String(value??'').replaceAll('"','""')+'"';
+  const oxideCells=substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,substrateOxide.reference,substrateOxide.source,substrateOxide.license,...(substrateOxide.rangeNm??['',''])].map(csvCell).join(','):'';
   const hasOrigin=source==='free_form'&&opticalConstants.some(p=>p.freeFormOrigin!==undefined);
-  rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':''));
+  rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':'')+oxideHeader);
   for (const pt of opticalConstants) {
     if(![pt.wavelength,pt.n,pt.k].every(Number.isFinite)||pt.kSigma!=null&&(!Number.isFinite(pt.kSigma)||pt.kSigma<0))throw new Error('Optical constants export requires finite values');
     // 17 significant digits preserve IEEE-754 doubles on CSV round-trip, including very small k.
-    rows.push(`${pt.wavelength},${pt.n.toPrecision(17)},${pt.k.toExponential(16)},${pt.kSigma==null?'':pt.kSigma.toExponential(16)},${[pt.belowDetection?'below_detection':'',unreliableUncertainty(pt.fitAdequacy)?'unreliable':'',pt.underdetermined?'underdetermined':''].filter(Boolean).join(';')},${source}${hasOrigin?','+(pt.freeFormOrigin??''):''}`);
+    rows.push(`${pt.wavelength},${pt.n.toPrecision(17)},${pt.k.toExponential(16)},${pt.kSigma==null?'':pt.kSigma.toExponential(16)},${[pt.belowDetection?'below_detection':'',unreliableUncertainty(pt.fitAdequacy)?'unreliable':'',pt.underdetermined?'underdetermined':''].filter(Boolean).join(';')},${source}${hasOrigin?','+(pt.freeFormOrigin??''):''}${oxideCells}`);
   }
   return rows.join('\n');
 }
@@ -184,7 +189,10 @@ export function exportFittedParametersJson(
     selectedPhysicalModel: modelDef?.name || primaryLayer?.modelId || 'Gaussian',
     oscillatorParameters: paramRecord,
     multiStartSummary: pipelineData?.multiStartSummary ?? project.fittingResult?.multiStartSummary ?? null,
+    substrateOxideAtFit:project.fittingResult?.substrateOxide,
+    substrateOxide:describeSubstrateOxide(project.substrate),
     substrate: {
+      oxide:project.substrate.oxide,
       name: project.substrate.name,
       modelId: project.substrate.modelId,
       parameters: project.substrate.parameters,

@@ -1,3 +1,4 @@
+import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {assessFitAdequacy} from './freeFormOptics';
 import { computeFitStatistics, isSplineCoefficient } from './statistics';
 /**
@@ -171,6 +172,7 @@ export async function runAutoFit(options: RunFitOptions): Promise<FitEngineOutpu
       updatedSubstrate: clonedSubstrate,
       updatedPoints: initialPoints,
       fittingResult: {
+        substrateOxide:describeSubstrateOxide(clonedSubstrate),
         mseWoollam:initialMetrics.mseWoollam,reducedChiSquare:initialMetrics.reducedChiSquare,chiSquare:initialMetrics.chiSquare,dof:initialMetrics.dof,
         weightingMode:initialMetrics.weightingMode,weightingWarning:initialMetrics.weightingWarning,
         converged:true,status: 'converged',
@@ -337,6 +339,7 @@ export async function runAutoFit(options: RunFitOptions): Promise<FitEngineOutpu
     updatedSubstrate: clonedSubstrate,
     updatedPoints: finalPoints,
     fittingResult: {
+        substrateOxide:describeSubstrateOxide(clonedSubstrate),
       statistics,fitAdequacy:assessFitAdequacy(statistics,finalMetrics.weightingMode).fitAdequacy,fitAdequacyWarning:assessFitAdequacy(statistics,finalMetrics.weightingMode).warning,
       underdetermined:finalMetrics.underdetermined,mseWoollam:finalMetrics.mseWoollam,reducedChiSquare:finalMetrics.reducedChiSquare,chiSquare:finalMetrics.chiSquare,dof:finalMetrics.dof,
         weightingMode:finalMetrics.weightingMode,weightingWarning:finalMetrics.weightingWarning,

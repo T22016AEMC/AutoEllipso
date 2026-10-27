@@ -104,10 +104,15 @@ export interface Layer {
 }
 
 export interface Substrate {
+  oxide?: {enabled:boolean;thicknessNm:number;material:string};
   name: string;
   materialType: 'tabulated' | 'cauchy' | 'constant';
   modelId: string;
   parameters: Record<string, ParameterValue>;
+}
+
+export interface SubstrateOxideInfo {
+  enabled:boolean;thicknessNm:number;material:string;name:string;reference:string;source:string;license:string;rangeNm?:[number,number];
 }
 
 export interface Ambient {
@@ -184,6 +189,7 @@ export interface FittedParameterResult {
 }
 
 export interface FittingResult {
+  substrateOxide?:SubstrateOxideInfo;
   underdetermined?: boolean;
   freeFormUnderdetermined?: boolean;
   fitAdequacy?: import('../fitting/freeFormOptics').FitAdequacy;

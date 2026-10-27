@@ -32,3 +32,81 @@ wavelength range of **187.854846060606–6199.209920 nm**, including the existin
 Range metadata follows the supplied table. Nonfinite or out-of-range requests
 throw a RangeError containing the requested wavelength and supported range;
 there is no endpoint clamping, extrapolation, or alternate-material fallback.
+
+## Substrate oxide: SiO2（熔融石英）光學常數，Franta et al. (4.10a)
+
+D. Franta, D. Nečas, I. Ohlídal, and A. Giglia, “Optical characterization of SiO2
+thin films using universal dispersion model over wide spectral range,” Proc. SPIE
+**9890**, 989014 (2016), [DOI: 10.1117/12.2227580](https://doi.org/10.1117/12.2227580).
+Numerical data supplied by Daniel Franta, distributed as
+[`SiO2/nk/Franta.yml`](https://github.com/polyanskiy/refractiveindex.info-database/blob/master/database/data/main/SiO2/nk/Franta.yml).
+
+The source describes a 0.405 mm fused-silica plate at room temperature, combining
+ellipsometry, spectrophotometry, SCHOTT Lithosil Q2 and Palik EUV information.
+The **3704** rows contain wavelength in μm and dimensionless n/k, covering
+**24.797–125141 nm**. SHA256 of the source file:
+`89e3065c48040e9347fb8707371d5528ab45ff4e05be5fd6644658b588ce458e`.
+`scripts/generate-sio2-franta.py` generates ascending-energy ε₁=n²−k² and ε₂=2nk
+with hc=1239.841984 eV·nm. `oxideMaterials.ts` registers `sio2_franta_fused`
+separately from the unchanged `mat_sio2` Cauchy film material; replacing a data
+source requires a material registration, not a change to the solver expansion.
+The Si/oxide stack's supported domain is the intersection of their data ranges.
+
+Both Si-final and oxide use the shared ε/energy PCHIP implementation. Out-of-range
+requests throw errors containing the requested wavelength and supported range.
+Extremely small ε₂ secants (about 10⁻³¹⁰–10⁻³¹³ near 600 nm) can overflow the
+reciprocal harmonic-slope calculation, causing the earlier SciPy warning. Only
+when that denominator is nonfinite, the implementation scales by the smaller
+absolute secant to evaluate the same harmonic mean. It does not alter source
+values, absorption thresholds or fit tolerances. Slopes and returned ε/n/k must
+be finite. Every source node and interval midpoint is checked independently;
+Si-final's ordinary operation order is preserved, and 711 integer wavelengths
+from 190 to 900 nm match the saved 4.9c-2 output bit for bit.
+
+### License
+
+The database and data file state **CC0 1.0 Universal**:
+
+> refractiveindex.info database is in the public domain
+>
+> copyright and related rights waived via CC0 1.0
+
+The database README permits copying, modification and distribution, including
+commercial use. The full license is retained in
+`licenses/refractiveindex-info-CC0.txt`; see the
+[upstream license](https://github.com/polyanskiy/refractiveindex.info-database/blob/master/LICENSE).
+
+### Sensitivity and approved source decision (2026-10-27)
+
+Fixed stack: air / 100 nm Cauchy film (A=1.457, B=0.0035 μm², C=0.0001 μm⁴,
+k0=0) / oxide / Si-final. Grid: 190–900 nm, 1 nm spacing, AOI 65/70/75°.
+Each source uses ε/energy PCHIP; Δ differences are shortest circular differences.
+All values below are degrees over 2133 wavelength/AOI pairs, without added noise.
+
+| Oxide nm | Pair | Ψ max / RMS | Δ max / RMS |
+|---:|---|---:|---:|
+| 1 | Franta / Franta-300C | 0.047575 / 0.004089 | 0.166405 / 0.027165 |
+| 1 | Franta / Rodríguez-de Marcos | 0.023700 / 0.003478 | 0.052280 / 0.009698 |
+| 1 | Franta-300C / Rodríguez-de Marcos | 0.029792 / 0.003950 | 0.148787 / 0.018596 |
+| 2 | Franta / Franta-300C | 0.097297 / 0.008452 | 0.359067 / 0.054534 |
+| 2 | Franta / Rodríguez-de Marcos | 0.050803 / 0.007028 | 0.090583 / 0.019407 |
+| 2 | Franta-300C / Rodríguez-de Marcos | 0.060163 / 0.007981 | 0.312022 / 0.037524 |
+| 3 | Franta / Franta-300C | 0.152009 / 0.013098 | 0.572811 / 0.082211 |
+| 3 | Franta / Rodríguez-de Marcos | 0.080819 / 0.010661 | 0.120325 / 0.029172 |
+| 3 | Franta-300C / Rodríguez-de Marcos | 0.090545 / 0.012100 | 0.496164 / 0.056857 |
+
+For Franta / Franta-300C in 190–210 nm, Ψ RMS at 1/2/3 nm is
+0.019749/0.041056/0.063838°, and Δ RMS is 0.048335/0.106612/0.174188°.
+The maximum Δ differences occur at 192/193/194 nm, respectively, all at 75°.
+These maxima are not uniformly below the supplied measurement-noise scales
+(Ψ≈0.1°, Δ≈0.3°); implementation stopped for explicit source selection.
+
+The user then approved Franta fused silica: it is closest to Rodríguez-de Marcos
+in this comparison, with Franta-300C farther away. The user's selection rationale
+estimates an equivalent thickness difference of **about 0.02–0.07 nm**, small
+relative to the 1–3 nm thickness scale; this is recorded as the selection
+rationale, not a thickness inversion performed by this fixed-thickness experiment
+or a universal bound. This comparison quantifies source-to-source optical-constant
+differences and does not isolate density; thermally grown or native SiO2 may
+differ slightly in density from fused silica, with a small effect expected for
+1–3 nm layers under the approved material choice.
