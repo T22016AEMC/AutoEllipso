@@ -1,4 +1,5 @@
 import {describeSubstrateOxide} from '../solver/substrateOxide';
+import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
 import {runFreeFormLadder,freeFormSteps} from './freeFormLadder';
 import {SPLINE_STAGES,effectiveSplineParameters,splineBic,continueSplineRefinement,bestSplineStage} from './splineRefinement';
@@ -54,7 +55,7 @@ import {
   findLargestResidualRegion,
 } from './residual';
 import { ConvergenceStatus, FIT_NUMERICS } from './numerics';
-import { optimizeBoundedLM, OptimizationVariable } from './optimizer';
+import { optimizeBoundedLM as runBoundedLM, OptimizationVariable } from './optimizer';
 import {
   generateAdaptiveKnots,
   evaluateAdaptiveSpline,
@@ -555,7 +556,7 @@ export async function runAutomatedEllipsometryFit(
   const {
     ambient,
     layers,
-    substrate,
+    substrate:inputSubstrate,
     points,
     config,
     targetModelId,
@@ -564,6 +565,10 @@ export async function runAutomatedEllipsometryFit(
     shouldStop,
   } = options;
 
+  const fitOxide=!!oxideThicknessVariable(inputSubstrate);
+  const substrate=fitOxide?structuredClone(inputSubstrate):inputSubstrate;
+  const oxideSeed=substrate.oxide?.thicknessNm;
+  const optimizeBoundedLM:typeof runBoundedLM=fitOxide?(v,r,o)=>optimizeWithSubstrateOxide(substrate,v,r,o??{}):runBoundedLM;
   const logs: string[] = [];
   const log = (msg: string) => {
     logs.push(`[${new Date().toISOString().substring(11, 19)}] ${msg}`);
@@ -1286,6 +1291,7 @@ export async function runAutomatedEllipsometryFit(
   );
 
   interface CandidateEvaluation {
+    oxideThicknessNm?:number;
     initialization?:PeakInitialization;
     modelId: string;
     modelName: string;
@@ -1498,6 +1504,7 @@ export async function runAutomatedEllipsometryFit(
     ];
 
     interface StartCandidateState {
+      oxideThicknessNm?:number;
       startIndex: number;
       initialThickness: number;
       initialParamsRecord: Record<string, number>;
@@ -1513,6 +1520,7 @@ export async function runAutomatedEllipsometryFit(
     const startStates: StartCandidateState[] = [];
 
     for (let startIdx = 0; startIdx < minIndependentStarts; startIdx++) {
+      if(fitOxide)substrate.oxide!.thicknessNm=oxideSeed!;
       if (shouldStop?.()) throw new Error('使用者中止擬合');
 
       // 1. Select base thickness from Global Thickness Search basins + bounded perturbation
@@ -1629,7 +1637,7 @@ export async function runAutomatedEllipsometryFit(
 
       // Evaluate exact full-spectrum Raw MSE for this start
       const fullEvalPts = calculateSpectrum(ambient, startLayers, substrate, fittingPoints);
-      const fullMetrics = computeResidualMetrics(fullEvalPts, config.fitWeighting, psiWeight, deltaWeight, activeVars.length);
+      const fullMetrics = computeResidualMetrics(fullEvalPts, config.fitWeighting, psiWeight, deltaWeight, activeVars.length+Number(fitOxide));
 
       const finalParamsRecord: Record<string, number> = {};
       for (const [pKey, pVal] of Object.entries(startLayers[primaryLayerIndex].parameters)) {
@@ -1646,6 +1654,7 @@ export async function runAutomatedEllipsometryFit(
       });
 
       startStates.push({
+        ...(fitOxide?{oxideThicknessNm:substrate.oxide!.thicknessNm}:{}),
         startIndex: startIdx + 1,
         initialThickness: startT,
         initialParamsRecord,
@@ -1663,6 +1672,7 @@ export async function runAutomatedEllipsometryFit(
     let bestStartState = startStates[0];
     for (let polishIdx = 0; polishIdx < Math.min(2, startStates.length); polishIdx++) {
       const candidate = startStates[polishIdx];
+      if(fitOxide)substrate.oxide!.thicknessNm=candidate.oxideThicknessNm!;
       const polishLayers: Layer[] = JSON.parse(JSON.stringify(candidate.layers));
       const polishVars: OptimizationVariable[] = [
         { id: 'thickness', name: 'Thickness', value: polishLayers[primaryLayerIndex].thickness, min: tMin, max: tMax },
@@ -1704,10 +1714,11 @@ export async function runAutomatedEllipsometryFit(
       }
 
       const evalPts = calculateSpectrum(ambient, polishLayers, substrate, fittingPoints);
-      const metrics = computeResidualMetrics(evalPts, config.fitWeighting, psiWeight, deltaWeight, polishVars.length);
+      const metrics = computeResidualMetrics(evalPts, config.fitWeighting, psiWeight, deltaWeight, polishVars.length+Number(fitOxide));
       if (metrics.weightedMse <= bestStartState.weightedMse) {
         bestStartState = {
           ...candidate,
+          ...(fitOxide?{oxideThicknessNm:substrate.oxide!.thicknessNm}:{}),
           layers: polishLayers,
           rawMse: metrics.rawMse,
           weightedMse:metrics.weightedMse,converged:polishOpt.converged,improved:candidate.improved||polishOpt.improved,convergenceStatus:polishOpt.status,
@@ -1723,8 +1734,9 @@ export async function runAutomatedEllipsometryFit(
       winRunRecord.rawMse = bestStartState.rawMse;
     }
 
+    if(fitOxide)substrate.oxide!.thicknessNm=bestStartState.oxideThicknessNm!;
     const bestEvalPts = calculateSpectrum(ambient, bestStartState.layers, substrate, fittingPoints);
-    const bestMetrics = computeResidualMetrics(bestEvalPts, config.fitWeighting, psiWeight, deltaWeight, 1+Object.values(bestStartState.layers[primaryLayerIndex].parameters).filter(p=>p.fit).length);
+    const bestMetrics = computeResidualMetrics(bestEvalPts, config.fitWeighting, psiWeight, deltaWeight, 1+Object.values(bestStartState.layers[primaryLayerIndex].parameters).filter(p=>p.fit).length+Number(fitOxide));
     const { psiRmse: candPsiRmse, deltaRmse: candDeltaRmse } = computePsiDeltaRmse(bestEvalPts);
 
     log(
@@ -1764,7 +1776,9 @@ export async function runAutomatedEllipsometryFit(
       }
     }
 
+    if(fitOxide){const v=oxideThicknessVariable(substrate)!;candidateParamsRecord.push({layerId:'substrate',layerName:'Substrate',paramId:'oxideThickness',paramName:v.name,initialValue:oxideSeed!,finalValue:substrate.oxide!.thicknessNm,min:v.min,max:v.max,unit:'nm',fitted:true});}
     evaluatedCandidates.push({
+      ...(fitOxide?{oxideThicknessNm:substrate.oxide!.thicknessNm}:{}),
       initialization,
       modelId: cModelId,
       modelName: cModelDef.name,
@@ -1786,6 +1800,7 @@ export async function runAutomatedEllipsometryFit(
 
   evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
   const winningCandidate = evaluatedCandidates[0];
+  if(fitOxide)substrate.oxide!.thicknessNm=winningCandidate.oxideThicknessNm!;
 
   const finalLayers: Layer[] = JSON.parse(JSON.stringify(winningCandidate.layers));
   const finalThickness = winningCandidate.thickness;
@@ -1876,12 +1891,14 @@ export async function runAutomatedEllipsometryFit(
   // Only the selected final model gets a new final-point Jacobian (all measured fit points).
   const statisticsLayers:Layer[]=JSON.parse(JSON.stringify(finalLayers));
   const statisticalVariables=winningCandidate.parametersRecord.filter(p=>p.fitted).map(p=>{
+    if(p.layerId==='substrate')return {...oxideThicknessVariable(substrate)!,locked:p.max===p.min};
     const layer=statisticsLayers.find(l=>l.id===p.layerId)!;
     return {id:`${p.layerId}.${p.paramId}`,name:p.paramName,min:p.min,max:p.max,
       value:p.paramId==='thickness'?layer.thickness:layer.parameters[p.paramId].current,locked:p.max===p.min};
   });
   const statistics=computeFitStatistics(statisticalVariables,statisticalVariables.map(v=>v.value),vector=>{
     statisticalVariables.forEach((v,i)=>{const record=winningCandidate.parametersRecord.filter(p=>p.fitted)[i];
+      if(record.layerId==='substrate'){substrate.oxide!.thicknessNm=vector[i];return;}
       const l=statisticsLayers.find(l=>l.id===record.layerId)!;
       if(record.paramId==='thickness')l.thickness=vector[i];else l.parameters[record.paramId].current=vector[i];});
     return finalFittingPoints.flatMap(pt=>{const c=calculatePoint(ambient,statisticsLayers,substrate,pt.wavelength,pt.aoi);
@@ -2034,7 +2051,7 @@ export async function runAutomatedEllipsometryFit(
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
-      substrateOxide:describeSubstrateOxide(substrate),
+      substrateOxide:describeSubstrateOxide(substrate,statistics),
       initialization:winningCandidate.initialization,
       statistics,fitAdequacy:physicalAdequacy.fitAdequacy,fitAdequacyWarning:physicalAdequacy.warning,
       freeFormWarning:freeFormWarning??(freeFormRefinement.skipped?freeFormRefinement.warning:undefined),freeFormOrigin:freeFormRefinement.origin,freeFormRefinement,

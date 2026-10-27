@@ -1,4 +1,5 @@
 import {describeSubstrateOxide} from '../solver/substrateOxide';
+import {oxideThicknessVariable,hasFreeFormOptics} from './oxideFit';
 import {assessFitAdequacy} from './freeFormOptics';
 import { computeFitStatistics, isSplineCoefficient } from './statistics';
 /**
@@ -20,7 +21,7 @@ import { computeResidualMetrics, computeMultiAoiResidualMetrics, circularDiffere
 import { calculatePoint } from '../solver/calculator';
 
 export interface FitTargetReference {
-  type: 'layer_thickness' | 'layer_param' | 'substrate_param';
+  type: 'layer_thickness' | 'layer_param' | 'substrate_param' | 'oxide_thickness';
   layerIndex?: number;
   layerId?: string;
   layerName?: string;
@@ -120,6 +121,9 @@ export async function runAutoFit(options: RunFitOptions): Promise<FitEngineOutpu
     });
   });
 
+  const oxideVariable=clonedLayers.some(l=>l.thicknessFit)&&!hasFreeFormOptics(clonedLayers)?oxideThicknessVariable(clonedSubstrate):undefined;
+  if(oxideVariable){variables.push(oxideVariable);targets.push({type:'oxide_thickness',layerId:'substrate',layerName:'Substrate',paramId:'oxideThickness',paramName:oxideVariable.name,initialValue:oxideVariable.value,min:oxideVariable.min,max:oxideVariable.max,unit:'nm'});}
+
   // Check substrate model parameters
   Object.values(clonedSubstrate.parameters).forEach((param) => {
     if (param.fit) {
@@ -205,6 +209,8 @@ export async function runAutoFit(options: RunFitOptions): Promise<FitEngineOutpu
         target.paramId
       ) {
         clonedLayers[target.layerIndex].parameters[target.paramId].current = val;
+      } else if (target.type === 'oxide_thickness') {
+        clonedSubstrate.oxide!.thicknessNm=val;
       } else if (target.type === 'substrate_param' && target.paramId) {
         clonedSubstrate.parameters[target.paramId].current = val;
       }
@@ -339,7 +345,7 @@ export async function runAutoFit(options: RunFitOptions): Promise<FitEngineOutpu
     updatedSubstrate: clonedSubstrate,
     updatedPoints: finalPoints,
     fittingResult: {
-        substrateOxide:describeSubstrateOxide(clonedSubstrate),
+        substrateOxide:describeSubstrateOxide(clonedSubstrate,statistics),
       statistics,fitAdequacy:assessFitAdequacy(statistics,finalMetrics.weightingMode).fitAdequacy,fitAdequacyWarning:assessFitAdequacy(statistics,finalMetrics.weightingMode).warning,
       underdetermined:finalMetrics.underdetermined,mseWoollam:finalMetrics.mseWoollam,reducedChiSquare:finalMetrics.reducedChiSquare,chiSquare:finalMetrics.chiSquare,dof:finalMetrics.dof,
         weightingMode:finalMetrics.weightingMode,weightingWarning:finalMetrics.weightingWarning,

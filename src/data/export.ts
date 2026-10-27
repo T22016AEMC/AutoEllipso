@@ -54,9 +54,9 @@ export function opticalConstantsCsv(opticalConstants:import('../fitting/freeForm
   }
 
   const rows: string[] = [];
-  const oxideHeader=substrateOxide?',substrate_oxide_enabled,substrate_oxide_thickness_nm,substrate_oxide_material,substrate_oxide_name,substrate_oxide_reference,substrate_oxide_source,substrate_oxide_license,substrate_oxide_min_nm,substrate_oxide_max_nm':'';
+  const oxideHeader=substrateOxide?',substrate_oxide_enabled,substrate_oxide_thickness_nm,substrate_oxide_material,substrate_oxide_name,substrate_oxide_reference,substrate_oxide_source,substrate_oxide_license,substrate_oxide_min_nm,substrate_oxide_max_nm,substrate_oxide_thickness_mode,substrate_oxide_std_error_nm,substrate_oxide_ci95_low_nm,substrate_oxide_ci95_high_nm,substrate_oxide_fit_min_nm,substrate_oxide_fit_max_nm,substrate_oxide_boundary_hit':'';
   const csvCell=(value:unknown)=>'"'+String(value??'').replaceAll('"','""')+'"';
-  const oxideCells=substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,substrateOxide.reference,substrateOxide.source,substrateOxide.license,...(substrateOxide.rangeNm??['',''])].map(csvCell).join(','):'';
+  const oxideCells=substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,substrateOxide.reference,substrateOxide.source,substrateOxide.license,...(substrateOxide.rangeNm??['','']),substrateOxide.fit?'fitted':'fixed',substrateOxide.stdError??'',...(substrateOxide.ci95??['','']),substrateOxide.minNm??'',substrateOxide.maxNm??'',substrateOxide.boundaryHit??false].map(csvCell).join(','):'';
   const hasOrigin=source==='free_form'&&opticalConstants.some(p=>p.freeFormOrigin!==undefined);
   rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':'')+oxideHeader);
   for (const pt of opticalConstants) {
@@ -190,7 +190,7 @@ export function exportFittedParametersJson(
     oscillatorParameters: paramRecord,
     multiStartSummary: pipelineData?.multiStartSummary ?? project.fittingResult?.multiStartSummary ?? null,
     substrateOxideAtFit:project.fittingResult?.substrateOxide,
-    substrateOxide:describeSubstrateOxide(project.substrate),
+    substrateOxide:describeSubstrateOxide(project.substrate,project.fittingResult?.statistics),
     substrate: {
       oxide:project.substrate.oxide,
       name: project.substrate.name,
@@ -225,7 +225,7 @@ export function exportFullFitResultCsv(
 export function exportProjectJson(project: EllipsometryProject): void {
   const jsonStr = JSON.stringify({
     ...project,
-    substrateOxide:describeSubstrateOxide(project.substrate),
+    substrateOxide:describeSubstrateOxide(project.substrate,project.fittingResult?.statistics),
     deltaConventionVersion: 2,
     experimentData: project.experimentData ? {
       ...project.experimentData,

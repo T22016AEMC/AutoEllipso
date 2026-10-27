@@ -104,7 +104,7 @@ export interface Layer {
 }
 
 export interface Substrate {
-  oxide?: {enabled:boolean;thicknessNm:number;material:string;userSet?:boolean};
+  oxide?: {enabled:boolean;thicknessNm:number;material:string;userSet?:boolean;fit?:boolean;minNm?:number;maxNm?:number};
   name: string;
   materialType: 'tabulated' | 'cauchy' | 'constant';
   modelId: string;
@@ -112,6 +112,7 @@ export interface Substrate {
 }
 
 export interface SubstrateOxideInfo {
+  fit?:boolean;minNm?:number;maxNm?:number;stdError?:number|null;ci95?:[number,number]|null;boundaryHit?:boolean;warning?:string;
   enabled:boolean;thicknessNm:number;material:string;name:string;reference:string;source:string;license:string;rangeNm?:[number,number];
 }
 

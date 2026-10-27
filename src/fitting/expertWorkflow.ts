@@ -1,4 +1,5 @@
 import {describeSubstrateOxide} from '../solver/substrateOxide';
+import {oxideThicknessVariable,hasFreeFormOptics} from './oxideFit';
 import {assessFitAdequacy} from './freeFormOptics';
 import {createKkBsplineModel,fitKkEpsilon2,kkSplineGrid} from '../models/kkBspline';
 import type {PeakInitialization} from '../models/peakInitialization';
@@ -185,7 +186,7 @@ export function deletePeak(layer:Layer,index:number):Layer {
 }
 
 export interface ExpertProgress {iteration:number;bestMse:number;currentMse:number;start:number;totalStarts:number}
-interface Ref { kind:'thickness'|'layer'|'substrate';index:number;key:string }
+interface Ref { kind:'thickness'|'layer'|'substrate'|'oxide';index:number;key:string }
 function collect(p:EllipsometryProject):{vars:OptimizationVariable[];refs:Ref[]} {
   const vars:OptimizationVariable[]=[],refs:Ref[]=[];
   function add(id:string,value:number,min:number,max:number,ref:Ref) {if(max===min)return;vars.push({id,name:id,value,min,max});refs.push(ref);}
@@ -199,11 +200,13 @@ function collect(p:EllipsometryProject):{vars:OptimizationVariable[];refs:Ref[]}
     }
   });
   for(const [key,v] of Object.entries(p.substrate.parameters))if(v.fit)add('substrate.'+key,v.current,v.min,v.max,{kind:'substrate',index:0,key});
+  const oxide=refs.some(r=>r.kind==='thickness')&&!hasFreeFormOptics(p.layers)?oxideThicknessVariable(p.substrate):undefined;
+  if(oxide)add(oxide.id,oxide.value,oxide.min,oxide.max,{kind:'oxide',index:0,key:'oxideThickness'});
   return {vars,refs};
 }
 function apply(p:EllipsometryProject,refs:Ref[],vector:number[]):void {
   refs.forEach((r,i)=>{if(r.kind==='thickness')p.layers[r.index].thickness=vector[i];
-    else if(r.kind==='layer')p.layers[r.index].parameters[r.key].current=vector[i];else p.substrate.parameters[r.key].current=vector[i];});
+    else if(r.kind==='layer')p.layers[r.index].parameters[r.key].current=vector[i];else if(r.kind==='oxide')p.substrate.oxide!.thicknessNm=vector[i];else p.substrate.parameters[r.key].current=vector[i];});
 }
 function residual(p:EllipsometryProject,points:EllipsometryDataPoint[]):number[] {
   return points.flatMap(pt=>{const c=calculatePoint(p.ambient,p.layers,p.substrate,pt.wavelength,pt.aoi);
@@ -273,7 +276,7 @@ export async function fitExpert(project:EllipsometryProject,global=false,onProgr
   if(!verified)throw new Error('Final forward verification failed');
   const statistics=shouldStop()?undefined:computeFitStatistics(vars.map((v,i)=>({...v,splineCoefficient:isSplineCoefficient(refs[i].key)||/^c\d+$/.test(refs[i].key)})),best,
     vector=>{apply(p,refs,vector);return residual(p,points);},{weights,regularizationResidualsFn:reg(best).length?reg:undefined});
-  final.fittingResult={substrateOxide:describeSubstrateOxide(final.substrate),fitAdequacy:assessFitAdequacy(statistics,metrics.weightingMode).fitAdequacy,fitAdequacyWarning:assessFitAdequacy(statistics,metrics.weightingMode).warning,initialization:session(p).initialization??project.fittingResult?.initialization,statistics,mseWoollam:metrics.mseWoollam,reducedChiSquare:metrics.reducedChiSquare,chiSquare:metrics.chiSquare,dof:metrics.dof,underdetermined:metrics.underdetermined,
+  final.fittingResult={substrateOxide:describeSubstrateOxide(final.substrate,statistics),fitAdequacy:assessFitAdequacy(statistics,metrics.weightingMode).fitAdequacy,fitAdequacyWarning:assessFitAdequacy(statistics,metrics.weightingMode).warning,initialization:session(p).initialization??project.fittingResult?.initialization,statistics,mseWoollam:metrics.mseWoollam,reducedChiSquare:metrics.reducedChiSquare,chiSquare:metrics.chiSquare,dof:metrics.dof,underdetermined:metrics.underdetermined,
         weightingMode:metrics.weightingMode,weightingWarning:metrics.weightingWarning,
     convergenceStatus:shouldStop()?'cancelled':bestStatus,improved:bestObjective<initialObjective,converged:!shouldStop()&&bestConverged,numParameters:vars.length,perAoiMseWoollam:Object.fromEntries(Object.entries(metrics.perAoi).map(([a,m])=>[a,m.mseWoollam])),status:shouldStop()?'stopped':metrics.rawMse<10?'target_achieved':'target_not_achieved',iterations,
     initialMse:initial,finalMse:metrics.rawMse,initialRmse:Math.sqrt(initial),finalRmse:metrics.rawRmse,
@@ -281,7 +284,7 @@ export async function fitExpert(project:EllipsometryProject,global=false,onProgr
     targetMse:10,targetAchieved:metrics.rawMse<10,freshCalculationVerified:verified,executionTimeMs:performance.now()-startTime,
     selectedAois:metrics.selectedAois,fittingMode:metrics.fittingMode,perAoiMse:Object.fromEntries(Object.entries(metrics.perAoi).map(([a,m])=>[a,m.mse])),
     multiStartSummary:{totalStarts:vars.length?starts.length:0,validStarts,bestStartIndex,bestRawMse:metrics.rawMse,bestMseWoollam:metrics.mseWoollam},
-    parameters:refs.map((r,i)=>({layerId:r.kind==='substrate'?'substrate':p.layers[r.index].id,layerName:r.kind==='substrate'?'Substrate':p.layers[r.index].name,
+    parameters:refs.map((r,i)=>({layerId:(r.kind==='substrate'||r.kind==='oxide')?'substrate':p.layers[r.index].id,layerName:(r.kind==='substrate'||r.kind==='oxide')?'Substrate':p.layers[r.index].name,
       paramId:r.key||'thickness',paramName:vars[i].name,initialValue:vars[i].value,finalValue:best[i],min:vars[i].min,max:vars[i].max,unit:'',fitted:true})),
     message:`Expert：MSE_W=${metrics.mseWoollam.toPrecision(6)}；Raw MSE=${metrics.rawMse.toPrecision(6)} deg²；fitAdequacy=${assessFitAdequacy(statistics,metrics.weightingMode).fitAdequacy}；${assessFitAdequacy(statistics,metrics.weightingMode).warning??'依量測 σ 與 reduced χ² 評估為充分'}`};
   return final;
@@ -325,7 +328,7 @@ export async function runExpertStage(project:EllipsometryProject,stage:number,in
   if(stage===0||stage===5)p=freshForward(p);
   if(stage===5){const m=computeMultiAoiResidualMetrics(p.experimentData!.points,p.fittingConfig.activeFitAois,p.fittingConfig.fitWeighting,p.fittingConfig.psiWeight,p.fittingConfig.deltaWeight,collect(p).vars.length);
     p.fittingResult={...(project.fittingResult??{iterations:0,initialMse:m.rawMse,initialRmse:m.rawRmse,executionTimeMs:0,parameters:[]}),
-      substrateOxide:describeSubstrateOxide(p.substrate),mseWoollam:m.mseWoollam,reducedChiSquare:m.reducedChiSquare,chiSquare:m.chiSquare,dof:m.dof,underdetermined:m.underdetermined,
+      substrateOxide:describeSubstrateOxide(p.substrate,project.fittingResult?.statistics),mseWoollam:m.mseWoollam,reducedChiSquare:m.reducedChiSquare,chiSquare:m.chiSquare,dof:m.dof,underdetermined:m.underdetermined,
         weightingMode:m.weightingMode,weightingWarning:m.weightingWarning,
       converged:project.fittingResult?.converged??false,numParameters:collect(p).vars.length,perAoiMseWoollam:Object.fromEntries(Object.entries(m.perAoi).map(([a,v])=>[a,v.mseWoollam])),
       status:m.rawMse<10?'target_achieved':'target_not_achieved',finalMse:m.rawMse,finalRmse:m.rawRmse,rawMse:m.rawMse,
