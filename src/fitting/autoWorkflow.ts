@@ -1,3 +1,4 @@
+import {diagnoseTransparentResidual} from './transparentResidual';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
@@ -2046,11 +2047,13 @@ export async function runAutomatedEllipsometryFit(
     freshCalculationVerified,
   };
 
+  const transparentDisclosure=await diagnoseTransparentResidual({ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
   return {
     updatedLayers: finalLayers,
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
+      ...transparentDisclosure,
       substrateOxide:describeSubstrateOxide(substrate,statistics),
       initialization:winningCandidate.initialization,
       statistics,fitAdequacy:physicalAdequacy.fitAdequacy,fitAdequacyWarning:physicalAdequacy.warning,

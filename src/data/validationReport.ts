@@ -24,6 +24,8 @@ export function createValidationReport(project:EllipsometryProject) {
     fitAdequacy:assessment.fitAdequacy,fitAdequacyWarning:assessment.description,
     freeFormFitAdequacy:project.fittingResult?.freeFormFitAdequacy,freeFormFitAdequacyWarning:project.fittingResult?.freeFormFitAdequacyWarning,
     initialization:project.fittingResult?.initialization,
+    transparent_shortcut_used:project.fittingResult?.transparent_shortcut_used,transparent_shortcut_reason:project.fittingResult?.transparent_shortcut_reason,
+    transparentResidualDiagnostic:project.fittingResult?.transparentResidualDiagnostic,
     freeFormOpticalConstants:project.fittingResult?.freeFormOpticalConstants,
     freeFormWarning:project.fittingResult?.freeFormWarning,
     freeFormOrigin:project.fittingResult?.freeFormOrigin,freeFormRefinement:project.fittingResult?.freeFormRefinement,

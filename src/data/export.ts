@@ -1,3 +1,4 @@
+import type {TransparentDisclosure} from '../fitting/transparentResidual';
 import {unreliableUncertainty} from '../fitting/freeFormOptics';
 import {fitAssessment} from '../fitting/fitPresentation';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
@@ -42,13 +43,14 @@ export function exportOpticalConstantsCsv(
   opticalConstants: import('../fitting/freeFormOptics').OpticalConstantPoint[],
   filename: string = 'AutoEllipso_optical_constants.csv',
   source: 'physical'|'free_form' = 'physical',
-  substrateOxide?:SubstrateOxideInfo
+  substrateOxide?:SubstrateOxideInfo,
+  transparent?:TransparentDisclosure
 ): void {
   const target=filename.endsWith('.csv')?filename:filename+'.csv';
-  downloadFile(target,opticalConstantsCsv(opticalConstants,source,substrateOxide),'text/csv');
+  downloadFile(target,opticalConstantsCsv(opticalConstants,source,substrateOxide,transparent),'text/csv');
 }
 
-export function opticalConstantsCsv(opticalConstants:import('../fitting/freeFormOptics').OpticalConstantPoint[],source:'physical'|'free_form'='physical',substrateOxide?:SubstrateOxideInfo):string {
+export function opticalConstantsCsv(opticalConstants:import('../fitting/freeFormOptics').OpticalConstantPoint[],source:'physical'|'free_form'='physical',substrateOxide?:SubstrateOxideInfo,transparent?:TransparentDisclosure):string {
   if (!opticalConstants || opticalConstants.length === 0) {
     throw new Error('無可匯出的光學常數數據 (No optical constants available)。');
   }
@@ -57,12 +59,14 @@ export function opticalConstantsCsv(opticalConstants:import('../fitting/freeForm
   const oxideHeader=substrateOxide?',substrate_oxide_enabled,substrate_oxide_thickness_nm,substrate_oxide_material,substrate_oxide_name,substrate_oxide_reference,substrate_oxide_source,substrate_oxide_license,substrate_oxide_min_nm,substrate_oxide_max_nm,substrate_oxide_thickness_mode,substrate_oxide_std_error_nm,substrate_oxide_ci95_low_nm,substrate_oxide_ci95_high_nm,substrate_oxide_fit_min_nm,substrate_oxide_fit_max_nm,substrate_oxide_boundary_hit':'';
   const csvCell=(value:unknown)=>'"'+String(value??'').replaceAll('"','""')+'"';
   const oxideCells=substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,substrateOxide.reference,substrateOxide.source,substrateOxide.license,...(substrateOxide.rangeNm??['','']),substrateOxide.fit?'fitted':'fixed',substrateOxide.stdError??'',...(substrateOxide.ci95??['','']),substrateOxide.minNm??'',substrateOxide.maxNm??'',substrateOxide.boundaryHit??false].map(csvCell).join(','):'';
+  const transparentHeader=transparent?',transparent_shortcut_used,transparent_shortcut_reason':'';
+  const transparentCells=transparent?','+[transparent.transparent_shortcut_used??'',transparent.transparent_shortcut_reason??'未記錄透明捷徑診斷'].map(csvCell).join(','):'';
   const hasOrigin=source==='free_form'&&opticalConstants.some(p=>p.freeFormOrigin!==undefined);
-  rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':'')+oxideHeader);
+  rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':'')+oxideHeader+transparentHeader);
   for (const pt of opticalConstants) {
     if(![pt.wavelength,pt.n,pt.k].every(Number.isFinite)||pt.kSigma!=null&&(!Number.isFinite(pt.kSigma)||pt.kSigma<0))throw new Error('Optical constants export requires finite values');
     // 17 significant digits preserve IEEE-754 doubles on CSV round-trip, including very small k.
-    rows.push(`${pt.wavelength},${pt.n.toPrecision(17)},${pt.k.toExponential(16)},${pt.kSigma==null?'':pt.kSigma.toExponential(16)},${[pt.belowDetection?'below_detection':'',unreliableUncertainty(pt.fitAdequacy)?'unreliable':'',pt.underdetermined?'underdetermined':''].filter(Boolean).join(';')},${source}${hasOrigin?','+(pt.freeFormOrigin??''):''}${oxideCells}`);
+    rows.push(`${pt.wavelength},${pt.n.toPrecision(17)},${pt.k.toExponential(16)},${pt.kSigma==null?'':pt.kSigma.toExponential(16)},${[pt.belowDetection?'below_detection':'',unreliableUncertainty(pt.fitAdequacy)?'unreliable':'',pt.underdetermined?'underdetermined':''].filter(Boolean).join(';')},${source}${hasOrigin?','+(pt.freeFormOrigin??''):''}${oxideCells}${transparentCells}`);
   }
   return rows.join('\n');
 }
@@ -78,7 +82,7 @@ export function exportFittedCurveCsv(project: EllipsometryProject): void {
 
   const rows: string[] = [];
   const metrics=computeMultiAoiResidualMetrics(project.experimentData.points,project.fittingConfig.activeFitAois,project.fittingConfig.fitWeighting,project.fittingConfig.psiWeight,project.fittingConfig.deltaWeight,project.fittingResult?.numParameters??project.fittingResult?.parameters.filter(p=>p.fitted).length??0);
-  rows.push('Wavelength,AOI,Psi Experimental,Psi Calculated,Psi Residual,Delta Experimental,Delta Calculated,Delta Residual,MSE Woollam,Reduced Chi Square,Chi Square,DOF,Weighting Mode,AOI MSE Woollam');
+  rows.push('Wavelength,AOI,Psi Experimental,Psi Calculated,Psi Residual,Delta Experimental,Delta Calculated,Delta Residual,MSE Woollam,Reduced Chi Square,Chi Square,DOF,Weighting Mode,AOI MSE Woollam,transparent_shortcut_used,transparent_shortcut_reason');
 
   for (const pt of project.experimentData.points) {
     const psiCalc = pt.psiCalc ?? '';
@@ -87,7 +91,7 @@ export function exportFittedCurveCsv(project: EllipsometryProject): void {
     const deltaRes = pt.deltaResidual ?? '';
 
     rows.push(
-      `${pt.wavelength},${pt.aoi},${pt.psiExp},${psiCalc},${psiRes},${pt.deltaExp},${deltaCalc},${deltaRes},${metrics.mseWoollam},${metrics.reducedChiSquare},${metrics.chiSquare},${metrics.dof},${metrics.weightingMode},${metrics.perAoi[pt.aoi]?.mseWoollam??''}`
+      `${pt.wavelength},${pt.aoi},${pt.psiExp},${psiCalc},${psiRes},${pt.deltaExp},${deltaCalc},${deltaRes},${metrics.mseWoollam},${metrics.reducedChiSquare},${metrics.chiSquare},${metrics.dof},${metrics.weightingMode},${metrics.perAoi[pt.aoi]?.mseWoollam??''},${project.fittingResult?.transparent_shortcut_used??''},"${(project.fittingResult?.transparent_shortcut_reason??'未記錄透明捷徑診斷').replaceAll('"','""')}"`
     );
   }
 
@@ -135,6 +139,8 @@ export function exportFittedParametersJson(
     freeFormUnderdetermined:project.fittingResult?.freeFormUnderdetermined,
     freeFormFitAdequacy:project.fittingResult?.freeFormFitAdequacy,freeFormFitAdequacyWarning:project.fittingResult?.freeFormFitAdequacyWarning,
     initialization:project.fittingResult?.initialization,
+    transparent_shortcut_used:project.fittingResult?.transparent_shortcut_used,transparent_shortcut_reason:project.fittingResult?.transparent_shortcut_reason,
+    transparentResidualDiagnostic:project.fittingResult?.transparentResidualDiagnostic,
     statistics:project.fittingResult?.statistics,convergenceStatus:project.fittingResult?.convergenceStatus,
     freeFormOpticalConstants:project.fittingResult?.freeFormOpticalConstants,
     finalOpticalConstants:project.fittingResult?.finalOpticalConstants,

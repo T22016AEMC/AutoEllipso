@@ -22,6 +22,7 @@
 - TL Eg 取首次超過峰高 2% 的能量，再依資料下限／第一峰 0.95 倍與模型 bounds 初始化。若低能邊界外推與 Eg<E0 衝突，以 TL 域為優先，E0 至少 Eg+0.05；因此受域／box bounds 限制的邊界種子可能不保留完整 15% 外推位置，已列入實作決定。
 - 上升到邊界時提供外側 15% 範圍的 E0 建議，記錄 edgePeak；單調曲線的內部峰數仍為 0。無峰／平坦時沿用單振子 fallback，不報錯。
 - 為保留既有透明樣品行為，`max k<0.035 && max ε₂<0.18` 時仍使用舊透明單振子搜尋，method 明列 `transparent-legacy-fallback`。偵測器輸出仍保留在 metadata，不把這個例外隱藏成新增多峰初始化。
+  - 歷史狀態註記（Stage 4.11 稽核）：此分支已於 Stage 4.1、commit 5d73894ce3faae3d6988eb75818abce1057206e5 移除，現行程式不依低 k 跳過峰偵測；詳見 STAGE4_1_REPORT.md 與 STAGE4_11_REPORT.md。
 - `dielectricBackground` 是共同的 ε∞ 差值平均函式。新多峰路徑使用長波 15% 的 ε₁ 減去所有振子貢獻；既有透明 fallback 保留其原擬合樣本與單位振幅搜尋。
 - Automatic 與 Expert preparePhysical 接入共同種子產生器；手動 mixed model 的既有直接接續分支保留。Expert peak handoff 沿用 Gaussian 模板的 3 槽容量；未增加既有模型的第四個振子參數模板。
 - `FittingResult.initialization` 保存 peaksDetected、peaks（energy/height/prominence/width/edgePeak）、oscillatorsUsed、edgePeak、method；Validation Report 與參數 JSON 匯出同欄位。專案 schema/version 未變，欄位可選。
