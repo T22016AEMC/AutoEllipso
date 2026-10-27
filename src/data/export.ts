@@ -225,6 +225,7 @@ export function exportFullFitResultCsv(
 export function exportProjectJson(project: EllipsometryProject): void {
   const jsonStr = JSON.stringify({
     ...project,
+    substrateOxide:describeSubstrateOxide(project.substrate),
     deltaConventionVersion: 2,
     experimentData: project.experimentData ? {
       ...project.experimentData,

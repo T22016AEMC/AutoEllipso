@@ -1,4 +1,5 @@
 import {describeSubstrateOxide} from './solver/substrateOxide';
+import {createUserProject,projectWithImportedCsv} from './data/userProjects';
 import {defaultOpticalExport} from './fitting/fitPresentation';
 /**
  * Thin-Film Ellipsometry Fitting Tool - Main Application
@@ -18,7 +19,6 @@ import {
   createSiO2OnSiProject,
   createMultiAoiSiO2OnSiProject,
   createTiO2OnSiProject,
-  createBlankProject,
 } from './data/defaultProjects';
 import { calculateSpectrum } from './solver/calculator';
 import {
@@ -59,7 +59,8 @@ import type { Progress } from './workers/protocol';
 
 export default function App() {
   // Initialize with standard 100 nm SiO2 on Si benchmark sample
-  const compute = useBrowserCompute(() => location.hash==='#empty'?createBlankProject():createSiO2OnSiProject());
+  const compute = useBrowserCompute(() => location.hash==='#empty'?createUserProject():createSiO2OnSiProject());
+  const csvStartsUserProject=useRef(true);
   const { project, setProject } = compute;
   const importSequence = useRef(0);
   const [resultViewRevision, setResultViewRevision] = useState(0);
@@ -270,6 +271,7 @@ export default function App() {
 
   // Project Templates
   const handleNewProject = (template: 'sio2_multi' | 'sio2' | 'tio2' | 'blank') => {
+    csvStartsUserProject.current=true;
     importSequence.current++;
     setResultViewRevision(v=>v+1);
     if (template === 'sio2_multi') {
@@ -285,7 +287,7 @@ export default function App() {
       setProject(p);
       setSelectedTarget(p.layers[0]?.id || 'layer_tio2');
     } else {
-      const p = createBlankProject();
+      const p = createUserProject();
       setProject(p);
       setSelectedTarget(p.layers[0]?.id || 'ambient');
     }
@@ -314,6 +316,7 @@ export default function App() {
         const content = event.target?.result as string;
         let legacyProject = false;
         const loadedProj = importProjectJson(content, () => { legacyProject = true; });
+        csvStartsUserProject.current=false;
         // Forward evaluation is performed in the dedicated browser worker.
         setProject(loadedProj);
         setResultViewRevision(v=>v+1);
@@ -345,24 +348,7 @@ export default function App() {
   const handleImportCsvSuccess = (dataset: ExperimentDataset) => {
     importSequence.current++;
     setResultViewRevision(v=>v+1);
-    const calculatedPoints=dataset.points;
-
-    setProject((prev) => ({
-      ...prev,
-      updatedAt: new Date().toISOString(),
-      experimentData: {
-        ...dataset,
-        points: calculatedPoints,
-      },
-      fittingConfig: {
-        ...prev.fittingConfig,
-        activeFitAois: dataset.angles,
-      },
-      visualizationSettings: {
-        ...prev.visualizationSettings,
-        selectedAoi: dataset.angles.length === 1 ? dataset.angles[0] : 'all',
-      },
-    }));
+    setProject(prev=>projectWithImportedCsv(prev,dataset,csvStartsUserProject.current));
   };
 
   // Layer stack operations
@@ -652,7 +638,7 @@ export default function App() {
       <div className="ui1-surface privacy-bar flex flex-wrap gap-3 items-center px-4 py-1 bg-slate-900 text-slate-200 text-sm">
         <span className="text-xs">V{APP_VERSION} · {BUILD_COMMIT.slice(0,8)} · 資料只在本分頁記憶體；未儲存、不上傳。</span>
         <button className="px-2 py-1 border border-slate-600 rounded" disabled={compute.busy} onClick={handleValidationReport}>Download Validation Report</button>
-        <button className="px-2 py-1 border border-slate-600 rounded" onClick={()=>{compute.cancel();importSequence.current++;setMode('automatic');setProject(createBlankProject());setSelectedTarget('ambient');location.hash='empty';location.reload();}}>清除本分頁資料</button>
+        <button className="px-2 py-1 border border-slate-600 rounded" onClick={()=>{compute.cancel();importSequence.current++;setMode('automatic');setProject(createUserProject());setSelectedTarget('ambient');location.hash='empty';location.reload();}}>清除本分頁資料</button>
         {compute.forwardPending && <span role="status" className="text-amber-300">完整 TMM 重算中；目前 Ψ/Δ 曲線為上一輪。</span>}
         {manualForwardError && <span role="alert" className="text-red-400">{manualForwardError}</span>}
       </div>

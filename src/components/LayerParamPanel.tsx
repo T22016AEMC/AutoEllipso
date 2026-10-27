@@ -8,6 +8,7 @@ import { Sliders, HelpCircle, Check, Info, ChevronDown, ChevronUp } from 'lucide
 import { Layer, Ambient, Substrate, ParameterValue } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
 import { materialRegistry } from '../materialRegistry/materialRegistry';
+import {DEFAULT_OXIDE_MATERIAL,getOxideMaterial} from '../optics/oxideMaterials';
 
 interface LayerParamPanelProps {
   selectedTarget: string | 'ambient' | 'substrate';
@@ -100,6 +101,9 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
   if (selectedTarget === 'substrate') {
     const substrateModels = modelRegistry.getSubstrateModels();
     const currentModel = modelRegistry.get(substrate.modelId);
+    const oxide=substrate.oxide??{enabled:false,thicknessNm:2,material:DEFAULT_OXIDE_MATERIAL};
+    const oxideSource=getOxideMaterial(oxide.material);
+    const isSilicon=substrate.modelId==='tabulated_si';
 
     const handleSubstrateModelChange = (newModelId: string) => {
       const newParams = modelRegistry.createParameterSet(newModelId);
@@ -107,6 +111,7 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
         ...substrate,
         modelId: newModelId,
         parameters: newParams,
+        ...(substrate.oxide&&newModelId!=='tabulated_si'?{oxide:{...substrate.oxide,enabled:false}}:{}),
       });
     };
 
@@ -163,6 +168,21 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
                 {currentModel.description}
               </p>
             )}
+          </div>
+
+          <div className="rounded border border-slate-700 p-3 space-y-2" data-testid="substrate-oxide-settings">
+            <label className="flex items-center gap-2 font-medium text-slate-200">
+              <input type="checkbox" aria-label="基板氧化層" checked={isSilicon&&oxide.enabled} disabled={!isSilicon}
+                onChange={e=>onUpdateSubstrate({...substrate,oxide:{...oxide,enabled:e.target.checked}})}/>
+              基板氧化層
+            </label>
+            <label className="block text-slate-400">固定厚度（nm）
+              <input type="number" aria-label="氧化層固定厚度（nm）" min="0" max="5" step="0.1" value={oxide.thicknessNm} disabled={!isSilicon}
+                onChange={e=>{const value=Number(e.target.value);if(Number.isFinite(value))onUpdateSubstrate({...substrate,oxide:{...oxide,thicknessNm:Math.max(0,Math.min(5,value))}});}}
+                className="mt-1 w-full bg-slate-800 border border-slate-700 rounded px-2.5 py-1.5 text-slate-100 font-mono text-xs focus:outline-none focus:border-cyan-500"/>
+            </label>
+            <p className="text-[11px] text-slate-400">{oxideSource.name}</p>
+            {!isSilicon&&<p className="text-[11px] text-slate-400">此設定適用於 Si 基板。</p>}
           </div>
 
           {/* Dynamic substrate parameters if any */}
