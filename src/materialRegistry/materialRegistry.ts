@@ -8,6 +8,7 @@
  * verified physical parameter baselines, and scientific citations.
  */
 import { MaterialDefinition } from '../types/ellipsometry';
+import { SI_FINAL_RANGE, SI_FINAL_REFERENCE } from '../optics/materials';
 
 export const STANDARD_MATERIALS: MaterialDefinition[] = [
   {
@@ -107,8 +108,8 @@ export const STANDARD_MATERIALS: MaterialDefinition[] = [
     description: 'Single-crystal silicon wafer substrate with prominent E1 and E2 critical point band transitions.',
     defaultModelId: 'tabulated_si',
     defaultParameters: {},
-    reference: 'Aspnes, D. E., & Studna, A. A. (1983). Dielectric functions of Si. Phys. Rev. B, 27(2), 985.',
-    validRange: { minWavelengthNm: 250, maxWavelengthNm: 1200 },
+    reference: SI_FINAL_REFERENCE,
+    validRange: SI_FINAL_RANGE,
   },
   {
     id: 'mat_bk7',

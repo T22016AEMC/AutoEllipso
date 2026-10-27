@@ -1,79 +1,71 @@
-/**
- * Standard Optical Materials Library and Tabulated Refractive Indices
- * Grounded in authentic scientific literature (Aspnes & Studna 1983, Palik, Green 2008).
- */
+/** Si-final: Herzinger et al., J. Appl. Phys. 83, 3323 (1998), doi:10.1063/1.367101. */
 import { OpticalConstants } from '../types/ellipsometry';
+import { HC_EV_NM, dielectricToRefractiveIndex } from '../models/base';
+import { SI_FINAL_DATA } from './siFinalData';
 
-// Reference Silicon (c-Si) data points: [wavelength_nm, n, k]
-// Standard Herzinger / Aspnes & Studna / Palik spectroscopic ellipsometry reference (190 nm - 1000 nm)
-export const SI_SUBSTRATE_DATA: [number, number, number][] = [
-  [190, 0.90, 2.45],
-  [200, 1.02, 2.68],
-  [210, 1.18, 2.92],
-  [220, 1.34, 3.16],
-  [230, 1.45, 3.34],
-  [240, 1.51, 3.48],
-  [250, 1.57, 3.56],
-  [275, 2.05, 4.41],
-  [300, 3.51, 5.28],
-  [325, 5.04, 3.42],
-  [350, 5.56, 3.01],
-  [365, 6.52, 2.69],
-  [375, 6.01, 1.34],
-  [400, 5.57, 0.38],
-  [425, 4.95, 0.20],
-  [450, 4.67, 0.13],
-  [475, 4.46, 0.089],
-  [500, 4.29, 0.065],
-  [525, 4.17, 0.049],
-  [550, 4.08, 0.038],
-  [575, 4.00, 0.030],
-  [600, 3.94, 0.024],
-  [632.8, 3.88, 0.019],
-  [650, 3.85, 0.016],
-  [700, 3.78, 0.012],
-  [750, 3.73, 0.009],
-  [800, 3.69, 0.006],
-  [850, 3.65, 0.004],
-  [900, 3.63, 0.002],
-  [950, 3.60, 0.001],
-  [1000, 3.58, 0.0005],
-];
+export const SI_FINAL_REFERENCE = 'Herzinger et al. (1998). Ellipsometric determination of optical constants for silicon and thermally grown silicon dioxide via a multi-sample, multi-wavelength, multi-angle investigation. J. Appl. Phys. 83, 3323–3336. doi:10.1063/1.367101.';
+export const SI_FINAL_RANGE = {
+  minEnergyEv: SI_FINAL_DATA[0][0],
+  maxEnergyEv: SI_FINAL_DATA[SI_FINAL_DATA.length - 1][0],
+  minWavelengthNm: HC_EV_NM / SI_FINAL_DATA[SI_FINAL_DATA.length - 1][0],
+  maxWavelengthNm: HC_EV_NM / SI_FINAL_DATA[0][0],
+};
 
-// Linear interpolation helper
-export function interpolateOpticalData(
-  table: [number, number, number][],
-  targetWavelength: number
-): OpticalConstants {
-  if (table.length === 0) return { n: 1, k: 0 };
-  if (targetWavelength <= table[0][0]) {
-    return { n: table[0][1], k: table[0][2] };
+// Wavelength/n/k view retained for the existing stage4_9a diagnostic knot inventory.
+// Runtime lookup below interpolates the original epsilon table, never this view.
+export const SI_SUBSTRATE_DATA: [number, number, number][] = SI_FINAL_DATA.map(([energy, eps1, eps2]) => {
+  const {n, k} = dielectricToRefractiveIndex(eps1, eps2);
+  return [HC_EV_NM / energy, n, k] as [number, number, number];
+}).reverse();
+
+// PCHIP: Fritsch–Butland weighted harmonic interior slopes and limited one-sided endpoints.
+// https://docs.scipy.org/doc/scipy/reference/generated/scipy.interpolate.PchipInterpolator.html
+const energies = SI_FINAL_DATA.map(row => row[0]);
+const widths = energies.slice(1).map((e, i) => e - energies[i]);
+function pchipSlopes(column: 1 | 2): number[] {
+  const secants = widths.map((h, i) => (SI_FINAL_DATA[i + 1][column] - SI_FINAL_DATA[i][column]) / h);
+  function endpoint(h0: number, h1: number, d0: number, d1: number): number {
+    const slope = ((2 * h0 + h1) * d0 - h0 * d1) / (h0 + h1);
+    if (Math.sign(slope) !== Math.sign(d0)) return 0;
+    if (Math.sign(d0) !== Math.sign(d1) && Math.abs(slope) > 3 * Math.abs(d0)) return 3 * d0;
+    return slope;
   }
-  if (targetWavelength >= table[table.length - 1][0]) {
-    const last = table[table.length - 1];
-    return { n: last[1], k: last[2] };
-  }
-
-  // Find interval
-  for (let i = 0; i < table.length - 1; i++) {
-    const [w0, n0, k0] = table[i];
-    const [w1, n1, k1] = table[i + 1];
-    if (targetWavelength >= w0 && targetWavelength <= w1) {
-      const t = (targetWavelength - w0) / (w1 - w0);
-      const n = n0 + t * (n1 - n0);
-      const k = k0 + t * (k1 - k0);
-      return { n, k };
+  const last = secants.length - 1;
+  const slopes = [endpoint(widths[0], widths[1], secants[0], secants[1])];
+  for (let i = 1; i <= last; i++) {
+    const before = secants[i - 1], after = secants[i];
+    if (before === 0 || after === 0 || Math.sign(before) !== Math.sign(after)) slopes.push(0);
+    else {
+      const w1 = 2 * widths[i] + widths[i - 1], w2 = widths[i] + 2 * widths[i - 1];
+      slopes.push((w1 + w2) / (w1 / before + w2 / after));
     }
   }
-
-  return { n: table[0][1], k: table[0][2] };
+  slopes.push(endpoint(widths[last], widths[last - 1], secants[last], secants[last - 1]));
+  return slopes;
 }
+const eps1Slopes = pchipSlopes(1), eps2Slopes = pchipSlopes(2);
 
-/**
- * Silicon (c-Si) optical constants lookup
- */
+/** Interpolate epsilon1/epsilon2 in photon energy, then convert epsilon to n + ik. */
 export function getSiliconOpticalConstants(wavelengthNm: number): OpticalConstants {
-  return interpolateOpticalData(SI_SUBSTRATE_DATA, wavelengthNm);
+  if (!Number.isFinite(wavelengthNm) || wavelengthNm < SI_FINAL_RANGE.minWavelengthNm || wavelengthNm > SI_FINAL_RANGE.maxWavelengthNm) {
+    throw new RangeError(`Si-final wavelength ${wavelengthNm} nm outside supported range [${SI_FINAL_RANGE.minWavelengthNm}, ${SI_FINAL_RANGE.maxWavelengthNm}] nm (0.2–6.6 eV); extrapolation and endpoint fallback are disabled.`);
+  }
+  const energy = HC_EV_NM / wavelengthNm;
+  let lo = 0, hi = energies.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >>> 1;
+    if (energies[mid] <= energy) lo = mid;
+    else hi = mid;
+  }
+  const h = widths[lo], t = (energy - energies[lo]) / h;
+  const t2 = t * t, t3 = t2 * t;
+  function epsilon(column: 1 | 2, slopes: number[]): number {
+    return (2 * t3 - 3 * t2 + 1) * SI_FINAL_DATA[lo][column]
+      + (t3 - 2 * t2 + t) * h * slopes[lo]
+      + (-2 * t3 + 3 * t2) * SI_FINAL_DATA[hi][column]
+      + (t3 - t2) * h * slopes[hi];
+  }
+  return dielectricToRefractiveIndex(epsilon(1, eps1Slopes), epsilon(2, eps2Slopes));
 }
 
 /**

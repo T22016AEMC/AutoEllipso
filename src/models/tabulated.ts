@@ -3,24 +3,19 @@
  * Provides crystalline Silicon (Si), Glass (BK7), or constant (n, k) values.
  */
 import { ModelDefinition, OpticalConstants } from '../types/ellipsometry';
-import { getSiliconOpticalConstants, getGlassOpticalConstants } from '../optics/materials';
+import { getSiliconOpticalConstants, getGlassOpticalConstants, SI_FINAL_RANGE, SI_FINAL_REFERENCE } from '../optics/materials';
 
 export const TabulatedSiModel: ModelDefinition = {
   id: 'tabulated_si',
   name: 'Crystalline Silicon (c-Si)',
   type: 'tabulated',
   category: 'tabulated',
-  description: 'Standard empirical optical constants for crystalline Silicon substrate (Aspnes & Studna, Green).',
-  reference: 'Aspnes, D. E., & Studna, A. A. (1983). Dielectric functions and optical parameters of Si, Ge, GaP, GaAs, GaSb, InP, InAs, and InSb from 1.5 to 6.0 eV. Phys. Rev. B, 27(2), 985.',
-  equation: 'Interpolated from empirical reference data table',
-  equationDoc: 'Interpolated from empirical reference data table',
-  validRange: {
-    minWavelengthNm: 250,
-    maxWavelengthNm: 1200,
-    minEnergyEv: 1.0,
-    maxEnergyEv: 5.0,
-  },
-  version: '1.0.0',
+  description: 'Si-final crystalline silicon dielectric function (Herzinger et al., 1998); PCHIP in photon energy, no extrapolation.',
+  reference: SI_FINAL_REFERENCE,
+  equation: 'ε(E) = PCHIP(E, ε₁) + i PCHIP(E, ε₂); n + ik = √ε',
+  equationDoc: '636 Si-final points, 0.2–6.6 eV; interpolate dielectric components in energy; throw outside the data range.',
+  validRange: SI_FINAL_RANGE,
+  version: '1.1.0',
   fitSupported: false,
   isVerified: true,
   parameters: [],
@@ -34,10 +29,10 @@ export const TabulatedSiModel: ModelDefinition = {
     return getSiliconOpticalConstants(wavelengthNm).k;
   },
   calculateEpsilon: (wavelengthNm: number): { eps1: number; eps2: number } => {
-    const { n, k } = getSiliconOpticalConstants(wavelengthNm);
+    const { eps1, eps2 } = getSiliconOpticalConstants(wavelengthNm);
     return {
-      eps1: n * n - k * k,
-      eps2: 2 * n * k,
+      eps1: eps1!,
+      eps2: eps2!,
     };
   },
 };
