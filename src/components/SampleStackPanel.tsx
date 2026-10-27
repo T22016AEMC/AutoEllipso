@@ -7,6 +7,7 @@
  */
 
 import React from 'react';
+import {SubstrateOxideControls} from './SubstrateOxideControls';
 import {
   Layers,
   Plus,
@@ -28,6 +29,8 @@ interface SampleStackPanelProps {
   ambient: Ambient;
   layers: Layer[];
   substrate: Substrate;
+  onUpdateSubstrate?: (substrate:Substrate)=>void;
+  oxideNotice?:string;
   selectedLayerId: string | 'ambient' | 'substrate';
   onSelectLayer: (id: string | 'ambient' | 'substrate') => void;
   onAddLayer: () => void;
@@ -43,6 +46,8 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
   ambient,
   layers,
   substrate,
+  onUpdateSubstrate,
+  oxideNotice,
   selectedLayerId,
   onSelectLayer,
   onAddLayer,
@@ -318,6 +323,10 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
             <span className="font-mono text-cyan-300">
               {modelRegistry.get(substrate.modelId)?.name || substrate.modelId}
             </span>
+          </div>
+          <div className="mt-3">
+            <SubstrateOxideControls substrate={substrate} onChange={value=>onUpdateSubstrate?.(value)} prefix="樣品結構：" testId="stack-substrate-oxide-settings"/>
+            {oxideNotice&&<p role="status" data-testid="oxide-default-notice" className="mt-2 text-[11px] text-cyan-600">{oxideNotice}</p>}
           </div>
         </div>
       </div>

@@ -9,9 +9,10 @@ export function createUserProject():EllipsometryProject {
 }
 
 /** CSV starts a user project unless it is replacing measurements in an imported JSON project. */
-export function projectWithImportedCsv(project:EllipsometryProject,dataset:ExperimentDataset,applyUserDefaults=true):EllipsometryProject {
+export function projectWithImportedCsv(project:EllipsometryProject,dataset:ExperimentDataset,applyUserDefaults=true,resetUntouchedOxide=false):EllipsometryProject {
   return {...project,updatedAt:new Date().toISOString(),fittingResult:null,
-    substrate:applyUserDefaults&&project.substrate.modelId==='tabulated_si'&&!project.substrate.oxide
+    // New UI rule uses persisted userSet; existing callers retain their previous import semantics.
+    substrate:applyUserDefaults&&project.substrate.modelId==='tabulated_si'&&(resetUntouchedOxide?!project.substrate.oxide?.userSet:!project.substrate.oxide)
       ?withSubstrateOxide(project.substrate):project.substrate,
     experimentData:dataset,
     fittingConfig:{...project.fittingConfig,activeFitAois:dataset.angles},

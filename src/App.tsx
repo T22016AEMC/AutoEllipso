@@ -60,7 +60,7 @@ import type { Progress } from './workers/protocol';
 export default function App() {
   // Initialize with standard 100 nm SiO2 on Si benchmark sample
   const compute = useBrowserCompute(() => location.hash==='#empty'?createUserProject():createSiO2OnSiProject());
-  const csvStartsUserProject=useRef(true);
+  const [oxideNotice,setOxideNotice]=useState('');
   const { project, setProject } = compute;
   const importSequence = useRef(0);
   const [resultViewRevision, setResultViewRevision] = useState(0);
@@ -271,7 +271,7 @@ export default function App() {
 
   // Project Templates
   const handleNewProject = (template: 'sio2_multi' | 'sio2' | 'tio2' | 'blank') => {
-    csvStartsUserProject.current=true;
+    setOxideNotice('');
     importSequence.current++;
     setResultViewRevision(v=>v+1);
     if (template === 'sio2_multi') {
@@ -316,7 +316,7 @@ export default function App() {
         const content = event.target?.result as string;
         let legacyProject = false;
         const loadedProj = importProjectJson(content, () => { legacyProject = true; });
-        csvStartsUserProject.current=false;
+        setOxideNotice('');
         // Forward evaluation is performed in the dedicated browser worker.
         setProject(loadedProj);
         setResultViewRevision(v=>v+1);
@@ -348,7 +348,8 @@ export default function App() {
   const handleImportCsvSuccess = (dataset: ExperimentDataset) => {
     importSequence.current++;
     setResultViewRevision(v=>v+1);
-    setProject(prev=>projectWithImportedCsv(prev,dataset,csvStartsUserProject.current));
+    if(project.substrate.modelId==='tabulated_si'&&!project.substrate.oxide?.userSet)setOxideNotice('已套用預設 2 nm 氧化層');
+    setProject(prev=>projectWithImportedCsv(prev,dataset,true,true));
   };
 
   // Layer stack operations
@@ -487,6 +488,7 @@ export default function App() {
   };
 
   const handleUpdateSubstrate = (updatedSubstrate: Substrate) => {
+    if(updatedSubstrate.oxide?.userSet)setOxideNotice('');
     const updatedPoints=project.experimentData?.points??[];
 
     setProject((prev) => ({
@@ -660,6 +662,8 @@ export default function App() {
       <nav className="ui1-surface mobile-workspace-nav" aria-label="Workspace sections"><a href="#spectra-panel">Ψ/Δ 圖表</a><a href="#stack-panel">膜層</a><a href="#parameter-panel">參數</a></nav>
       <div className="workspace flex-1 flex overflow-hidden min-h-0">
         <SampleStackPanel
+          onUpdateSubstrate={handleUpdateSubstrate}
+          oxideNotice={oxideNotice}
           sampleStructure={project.fittingConfig.sampleStructure ?? 'single_layer'}
           onToggleSampleStructure={(mode) =>
             setProject((prev) => ({
