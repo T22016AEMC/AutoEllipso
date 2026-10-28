@@ -164,7 +164,7 @@ export default function App() {
     try {
       if (!project.expert && project.fittingResult && finalOpticalConstants && finalOpticalConstants.length > 0) {
         const selected=defaultOpticalExport({...project.fittingResult,finalOpticalConstants});
-        exportOpticalConstantsCsv(selected.points!,'AutoEllipso_optical_constants.csv',selected.source,project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate),project.fittingResult??{});
+        exportOpticalConstantsCsv(selected.points!,'AutoEllipso_optical_constants.csv',selected.source,project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate),project.fittingResult??{},project.fittingResult?.genOsc);
         return;
       }
 
@@ -189,7 +189,7 @@ export default function App() {
         const opt = modelDef.calculate(wl, paramRecord);
         return { wavelength: wl, n: opt.n, k: opt.k };
       });
-      exportOpticalConstantsCsv(pointsNk.map(q=>({...q,fitAdequacy:project.fittingResult?.fitAdequacy})), `${project.name}_${targetLayer.name}_nk`,'physical',project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate),project.fittingResult??{});
+      exportOpticalConstantsCsv(pointsNk.map(q=>({...q,fitAdequacy:project.fittingResult?.fitAdequacy})), `${project.name}_${targetLayer.name}_nk`,'physical',project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate),project.fittingResult??{},project.fittingResult?.genOsc);
     } catch (err: any) {
       alert('匯出 n/k 失敗: ' + err.message);
     }

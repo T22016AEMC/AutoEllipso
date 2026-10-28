@@ -191,6 +191,7 @@ export interface FittedParameterResult {
 }
 
 export interface FittingResult extends TransparentDisclosure {
+  genOsc?:import('../fitting/genOscWorkflow').GenOscResult;
   substrateOxide?:SubstrateOxideInfo;
   underdetermined?: boolean;
   freeFormUnderdetermined?: boolean;

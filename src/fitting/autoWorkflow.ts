@@ -1,4 +1,5 @@
 import {diagnoseTransparentResidual} from './transparentResidual';
+import {runGenOscReference,discloseGenOscComparison} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
@@ -69,6 +70,7 @@ export type WorkflowStage =
   | 'stage1_cauchy'
   | 'stage2_bspline'
   | 'stage_bspline_diagnostic'
+  | 'stage_gen_osc'
   | 'stage3_physicalizing'
   | 'stage_thickness_search'
   | 'stage4_multilayer_optimizing'
@@ -1281,6 +1283,10 @@ export async function runAutomatedEllipsometryFit(
   // STEP 5, 6, 7: Physical Model Initialization, Effective Global Thickness Search
   //               & >= 20 Independent Multi-Start Joint Optimization
   // =========================================================================
+  const genOsc=await runGenOscReference({ambient,layers:bsplineLayers,substrate,points:fittingPoints,config,primaryLayerIndex,
+    spectrum:bsplineContinuousSpectrum,thicknessNm:finalBsplineThickness,shouldStop,
+    onProgress:message=>reportProgress({stage:'stage_gen_osc',stageName:'Gen-Osc（僅參考）',stepNumber:4,progressPercent:50,message})});
+  // Deliberately do not feed the reference's curve, thickness, oxide, or parameters into any later stage.
   const candidateModelIds: string[] = isAutoSelection
     ? ['gaussian', 'lorentz', 'tauc_lorentz', 'drude']
     : [selectedPhysicalModelId];
@@ -2048,11 +2054,14 @@ export async function runAutomatedEllipsometryFit(
   };
 
   const transparentDisclosure=await diagnoseTransparentResidual({ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
+  discloseGenOscComparison(genOsc,{modelId:finalModelId,parameters:winningCandidate.parametersRecord.filter(p=>p.fitted).length,
+    rawMse:finalMetrics.rawMse,chiSquare:finalMetrics.chiSquare,observations:2*finalFittingPoints.length});
   return {
     updatedLayers: finalLayers,
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
+      genOsc,
       ...transparentDisclosure,
       substrateOxide:describeSubstrateOxide(substrate,statistics),
       initialization:winningCandidate.initialization,

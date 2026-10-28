@@ -1,5 +1,42 @@
 # Scientific references
 
+## Automatic Gen-Osc reference (4.13b)
+
+The reference stage uses ε(E)=b0+Σχj(E)+s Ep²/(Ep²−E²), with E and Ep in eV,
+dimensionless dielectric functions, wavelength in vacuum nm, and the shared
+hc=1239.841984 eV·nm. b0 is the single constant ε∞/ε1 offset; fitting two
+independent constant offsets would be exactly redundant. The positive UV pole
+lies strictly outside the measurement band (Ep ≥ 1.5 Emax). It is the zero-damping
+causal limit, with positive-frequency absorption πF/(2Ep) δ(E−Ep), F=s Ep²;
+its in-band ε2 is zero but its KK contribution to ε1 is retained. The new pole
+helper is independently checked against finite-damping Lorentz limits and
+numerical KK integration, not implemented by passing zero damping to a helper.
+
+Gaussian, Lorentz, Tauc–Lorentz and Drude contributions delegate to the existing
+analytic model implementations without copying their formulas. Gaussian uses
+the Dawson transform of the odd Gaussian absorption pair; Lorentz and Drude
+use their causal complex dielectric functions. Tauc–Lorentz uses G. E. Jellison
+and F. A. Modine, “Parameterization of the optical functions of amorphous
+materials in the interband region,” Appl. Phys. Lett. 69, 371–373 (1996),
+[DOI 10.1063/1.118064](https://doi.org/10.1063/1.118064), including its 1996 erratum.
+Amplitudes retain each existing kernel's convention; they are not interchangeable
+across line shapes. The Drude amplitude is plasma energy in eV.
+Specifically, Gaussian ε2=A[exp(−((E−E0)/σ)²)−exp(−((E+E0)/σ)²)]
+and Δε1=2A/√π[D((E+E0)/σ)−D((E−E0)/σ)], D being Dawson's integral.
+Lorentz χ=A E0/(E0²−E²−iΓE); Drude χ=−wp²/(E²+iΓE).
+TL ε2=A E0 C(E−Eg)²/{E[(E²−E0²)²+C²E²]} above Eg, zero below;
+ε1 is the linked analytic Jellison–Modine transform, including the erratum.
+
+The [J.A. Woollam CompleteEASE brochure](https://www.jawoollam.com/download/pdfs/completeease-brochure.pdf)
+describes the mixed-oscillator Gen-Osc concept. This implementation is our
+independent deterministic reference workflow, not a reproduction of a proprietary
+optimizer. Existing selected physical models, Expert, oxide physics and default
+optical export are unchanged. BIC uses the existing splineBic likelihood rule:
+known σ → χ²+p ln N; absent σ → N ln(RSS/N)+p ln N with existing residual weights.
+p counts all unlocked structural parameters, including boundary parameters;
+an exactly zero oscillator is removed and refitted before its parameters cease
+to count. Nonconverged reference candidates are explicitly provisional.
+
 ## Crystalline silicon substrate: Si-final (4.9c-2)
 
 C. M. Herzinger, B. Johs, W. A. McGahan, J. A. Woollam, and W. Paulson,
