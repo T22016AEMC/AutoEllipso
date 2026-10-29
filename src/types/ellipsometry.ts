@@ -190,8 +190,19 @@ export interface FittedParameterResult {
   confidenceInterval?: number;
 }
 
-export interface FittingResult extends TransparentDisclosure {
+export type PhysicalStartGroup = 'A' | 'B';
+export interface AutomaticPipelineDisclosure {
+  bsplineMethod?: 'm1_v3';
+  winningStartGroup?: PhysicalStartGroup;
+  physicalCandidates?: {
+    modelId:string;startGroup:PhysicalStartGroup;rawMse:number;weightedMse:number;
+    thicknessNm:number;converged:boolean;status:ConvergenceStatus;
+  }[];
+}
+
+export interface FittingResult extends TransparentDisclosure, AutomaticPipelineDisclosure {
   genOsc?:import('../fitting/genOscWorkflow').GenOscResult;
+  genOscByModel?:import('../fitting/genOscWorkflow').GenOscResult[];
   substrateOxide?:SubstrateOxideInfo;
   underdetermined?: boolean;
   freeFormUnderdetermined?: boolean;
@@ -259,6 +270,8 @@ export interface FittingResult extends TransparentDisclosure {
   selectedAois?: number[];
   perAoiMse?: Record<number, number>;
   bsplineDiagnostic?: {
+    method?: 'm1_v3';
+    rangeExpansionHistory?: import('../fitting/splineRefinement').SplineStageResult[];
     skipped?: boolean;
     warning?: string;
     sourceModel?: string;

@@ -1,5 +1,6 @@
 import {diagnoseTransparentResidual} from './transparentResidual';
-import {runGenOscReference,discloseGenOscComparison} from './genOscWorkflow';
+import {parameterizeGenOsc} from './genOscWorkflow';
+import type {GenOscResult} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
@@ -19,11 +20,13 @@ import {freeFormCurve,compareOpticalModels,assessFitAdequacy} from './freeFormOp
  *          ↓
  *   Cauchy 0-point (Transparent region baseline n(λ) and initial thickness basin)
  *          ↓
- *   Adaptive B-spline n/k (Progressive 8 → 12 → 16 → 20 → 24 → 32 → 40 knots with 2nd-order smoothness regularization)
+ *   B-spline M1 range expansion + V3 energy-uniform control points (original cubic basis and knot ladder)
  *          ↓
  *   B-spline Diagnostic (Raw MSE, Regularization Penalty, Total Objective, RMSE, Psi RMSE, Delta RMSE)
  *          ↓
- *   User Selected Physical Model (Gaussian / Lorentz / Tauc-Lorentz / Drude / Automatic)
+ *   Gen-Osc n/k parameterization of each selected registry model
+ *          ↓
+ *   Physical A/B starts (Gen-Osc / original peak detection), each retaining global search and multi-start
  *          ↓
  *   Physical Constraints (n >= 1, k >= 0, d > 0, E0 > Eg, etc.)
  *          ↓
@@ -44,6 +47,7 @@ import {
   EllipsometryDataPoint,
   FittingConfig,
   FittingResult,
+  PhysicalStartGroup,
   FittedParameterResult,
   ParameterValue,
 } from '../types/ellipsometry';
@@ -59,7 +63,6 @@ import {
 import { ConvergenceStatus, FIT_NUMERICS } from './numerics';
 import { optimizeBoundedLM as runBoundedLM, OptimizationVariable } from './optimizer';
 import {
-  generateAdaptiveKnots,
   evaluateAdaptiveSpline,
   computeBsplineSmoothness,
 } from '../models/bspline';
@@ -107,6 +110,7 @@ export interface WorkflowProgress {
 export interface ModelComparisonResult {
   modelId: string;
   modelName: string;
+  startGroup: PhysicalStartGroup;
   finalMse: number;
   finalRmse: number;
   psiRmse: number;
@@ -136,6 +140,8 @@ export interface PipelineAuditData {
     rawMse: number;
   };
   bspline: {
+    method: 'm1_v3';
+    rangeExpansionHistory: KnotStageRecord[];
     skipped?: boolean;
     warning?: string;
     sourceModel?: string;
@@ -154,6 +160,7 @@ export interface PipelineAuditData {
     deltaRmse: number;
     knotRefinementHistory: KnotStageRecord[];
   };
+  winningStartGroup:PhysicalStartGroup;
   selectedPhysicalModel: string;
   physicalModelParameters: Record<string, number>;
   finalThicknessNm: number;
@@ -843,74 +850,17 @@ export async function runAutomatedEllipsometryFit(
   const evalBaselineN = (w: number) =>
     cauchyDef.calculateN(w, { A: finalCauchyA, B: finalCauchyB, C: finalCauchyC });
 
-  // If Cauchy full-spectrum MSE is large (> 2.0), run a fast 1-oscillator Kramers-Kronig pre-fit
-  // so B-spline starts from a realistic smooth complex (n(λ), k(λ)) baseline in UV-absorbing films
-  let prefitSpectrumMap: ((w: number) => { n: number; k: number }) | null = null;
-  let bsplineInitialThickness = finalCauchyThickness;
-
-  if (cauchyFinalMse > 2.0) {
-    const tlDef = modelRegistry.get('tauc_lorentz')!;
-    const tempLayers: Layer[] = JSON.parse(JSON.stringify(workingLayers));
-    tempLayers[primaryLayerIndex].modelId = 'tauc_lorentz';
-    tempLayers[primaryLayerIndex].parameters = modelRegistry.createParameterSet('tauc_lorentz');
-    tempLayers[primaryLayerIndex].thickness = finalCauchyThickness;
-
-    const estEpsInf = Math.max(1.2, Math.min(8.0, finalCauchyA * finalCauchyA - 1.5));
-    const preVars: OptimizationVariable[] = [
-      {
-        id: 'thickness',
-        name: 'd',
-        value: finalCauchyThickness,
-        min: Math.max(tMin, finalCauchyThickness * 0.9),
-        max: Math.min(tMax, finalCauchyThickness * 1.1),
-      },
-      { id: 'eps_inf', name: 'eps_inf', value: estEpsInf, min: 1.0, max: 12.0 },
-      { id: 'A', name: 'A', value: 115.0, min: 5.0, max: 500.0 },
-      { id: 'E0', name: 'E0', value: 3.68, min: 1.5, max: 8.5 },
-      { id: 'C', name: 'C', value: 1.5, min: 0.2, max: 4.5 },
-      { id: 'Eg', name: 'Eg', value: 3.05, min: 0.5, max: 6.2 },
-    ];
-
-    const preOpt = await optimizeBoundedLM(
-      preVars,
-      (p: number[]) => {
-        tempLayers[primaryLayerIndex].thickness = p[0];
-        tempLayers[primaryLayerIndex].parameters['eps_inf'].current = p[1];
-        tempLayers[primaryLayerIndex].parameters['A'].current = p[2];
-        tempLayers[primaryLayerIndex].parameters['E0'].current = Math.max(p[5] + 0.15, p[3]);
-        tempLayers[primaryLayerIndex].parameters['C'].current = p[4];
-        tempLayers[primaryLayerIndex].parameters['Eg'].current = p[5];
-        const r: number[] = [];
-        for (const pt of fastScanPoints) {
-          const c = calculatePoint(ambient, tempLayers, substrate, pt.wavelength, pt.aoi);
-          r.push(c.psiDeg - pt.psiExp);
-          r.push(circularDifferenceDeg(c.deltaDeg, pt.deltaExp));
-        }
-        return r;
-      },
-      { maxIterations: 22, tolerance: 1e-5, residualWeights:residualWeights(fastScanPoints,config).weights, shouldStop }
-    );
-    totalOptimizerIterations += preOpt.iterations;
-
-    if (preOpt.finalWeightedCost < cauchyMetrics.weightedMse * 0.7) {
-      bsplineInitialThickness = preOpt.finalParams[0];
-      const preRec = {
-        eps_inf: preOpt.finalParams[1],
-        A: preOpt.finalParams[2],
-        E0: Math.max(preOpt.finalParams[5] + 0.15, preOpt.finalParams[3]),
-        C: preOpt.finalParams[4],
-        Eg: preOpt.finalParams[5],
-      };
-      prefitSpectrumMap = (w: number) => {
-        const opt = tlDef.calculate(w, preRec);
-        return { n: Math.max(1.0, opt.n), k: Math.max(0.0, opt.k) };
-      };
-    }
-  }
-
+  // M1 starts from the existing Cauchy result; Automatic no longer runs TL prefit.
+  const bsplineInitialThickness = finalCauchyThickness;
+  const rangeExpansionHistory: KnotStageRecord[] = [];
   // Progressive Knot Refinement Schedule: Stage 1 (8) -> Stage 2 (12) -> Stage 3 (16) -> Stage 4 (20)
   const maxAllowedKnots = Math.max(8, Math.min(40, config.maxBsplineKnots ?? config.knotCount ?? 40));
   const allKnotStages = [...SPLINE_STAGES];
+  // Retain the validated scan's conversion and operation order for bitwise compatibility.
+  const maxFitEnergy=1239.841984/fitWlMin;
+  const cauchyWindowMaxEnergy=Math.min(maxFitEnergy,Math.max(...cauchyScanPts.map(p=>1239.841984/p.wavelength)));
+  const expansionWindows=[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy))})).filter(w=>w.lower>fitWlMin);
+  const splinePlan=[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin}))];
 
   // Regularization weights:
   //   regularizedObjective = rawMse + lambdaN * smoothN + lambdaK * smoothK
@@ -919,12 +869,12 @@ export async function runAutomatedEllipsometryFit(
   let previousBic:number|undefined;
   let refinementStopped=false;
 
-  let activeKnots: number[] = generateAdaptiveKnots(fitWlMin, fitWlMax, 8);
+  let activeKnots: number[] = Array.from({length:8},(_,i)=>i===0?fitWlMin:i===7?fitWlMax:1/(1/fitWlMin+(1/fitWlMax-1/fitWlMin)*i/7));
   let activeNCoeffs: number[] = activeKnots.map((wl) =>
-    prefitSpectrumMap ? prefitSpectrumMap(wl).n : evalBaselineN(wl)
+    evalBaselineN(wl)
   );
   let activeKCoeffs: number[] = activeKnots.map((wl) =>
-    prefitSpectrumMap ? Math.max(1e-12, prefitSpectrumMap(wl).k) : 1e-3
+    1e-3
   );
   let activeBsplineThickness = bsplineInitialThickness;
   let activeBsplineRawMse = cauchyFinalMse;
@@ -943,30 +893,32 @@ export async function runAutomatedEllipsometryFit(
   bsplineLayers[primaryLayerIndex].modelId = 'bspline';
   bsplineLayers[primaryLayerIndex].thicknessFit = true;
 
-  for (let stageIdx = 0; stageIdx < allKnotStages.length; stageIdx++) {
+  for(let stepIndex=0;stepIndex<splinePlan.length;stepIndex++){
+    const rangeStep=splinePlan[stepIndex],stageIdx=rangeStep.index,isExpansionWindow=rangeStep.prefix;
+    const stageFittingPoints=fittingPoints.filter(p=>p.wavelength>=rangeStep.lower);
     if (shouldStop?.()) throw new Error('使用者中止擬合');
 
-    const stageKnotCount = allKnotStages[stageIdx];
+    const stageKnotCount = rangeStep.knots;
     // Conservative admission: all candidate coefficients may become interior during fitting.
     const candidateParameters=1+2*stageKnotCount;
-    const skipReason=stageKnotCount>maxAllowedKnots?'Configured knot limit '+maxAllowedKnots:refinementStopped?'BIC evidence improvement ≤ 10':candidateParameters>fittingPoints.length?
-      'Candidate free parameter count '+candidateParameters+' exceeds half of '+(2*fittingPoints.length)+' data residuals':undefined;
-    if(skipReason){knotRefinementHistory.push({knots:stageKnotCount,skipped:true,skipReason,selected:false,elapsedMs:0});continue;}
+    const skipReason=stageKnotCount>maxAllowedKnots?'Configured knot limit '+maxAllowedKnots:(!isExpansionWindow&&refinementStopped)?'BIC evidence improvement ≤ 10':candidateParameters>stageFittingPoints.length?
+      'Candidate free parameter count '+candidateParameters+' exceeds half of '+(2*stageFittingPoints.length)+' data residuals':undefined;
+    if(skipReason){(isExpansionWindow?rangeExpansionHistory:knotRefinementHistory).push({knots:stageKnotCount,skipped:true,skipReason,selected:false,elapsedMs:0});continue;}
     const stageStarted=performance.now();
-    const stageKnots = generateAdaptiveKnots(fitWlMin, fitWlMax, stageKnotCount);
+    const stageKnots = Array.from({length:stageKnotCount},(_,i)=>i===0?rangeStep.lower:i===stageKnotCount-1?fitWlMax:1/(1/rangeStep.lower+(1/fitWlMax-1/rangeStep.lower)*i/(stageKnotCount-1)));
 
     // Interpolate initial N and K coefficients from previous stage spline (or baseline for Stage 1)
     let initNCoeffs: number[];
     let initKCoeffs: number[];
-    if (stageIdx === 0) {
-      initNCoeffs = stageKnots.map((wl) => (prefitSpectrumMap ? prefitSpectrumMap(wl).n : evalBaselineN(wl)));
-      initKCoeffs = stageKnots.map((wl) => (prefitSpectrumMap ? Math.max(1e-12, prefitSpectrumMap(wl).k) : 1e-3));
+    if (stepIndex === 0) {
+      initNCoeffs = stageKnots.map((wl) => (evalBaselineN(wl)));
+      initKCoeffs = stageKnots.map((wl) => (1e-3));
     } else {
       initNCoeffs = stageKnots.map((wl) =>
-        Math.max(1.0, evaluateAdaptiveSpline(wl, activeKnots, activeNCoeffs))
+        Math.max(1.0, evaluateAdaptiveSpline(Math.max(activeKnots[0],Math.min(activeKnots[activeKnots.length-1],wl)), activeKnots, activeNCoeffs))
       );
       initKCoeffs = stageKnots.map((wl) =>
-        Math.max(1e-12, evaluateAdaptiveSpline(wl, activeKnots, activeKCoeffs))
+        Math.max(1e-12, evaluateAdaptiveSpline(Math.max(activeKnots[0],Math.min(activeKnots[activeKnots.length-1],wl)), activeKnots, activeKCoeffs))
       );
     }
 
@@ -974,13 +926,13 @@ export async function runAutomatedEllipsometryFit(
 
     reportProgress({
       stage: 'stage2_bspline',
-      stageName: `Adaptive B-spline Stage ${stageIdx + 1} (${stageKnotCount} knots)`,
+      stageName: isExpansionWindow||stageIdx===0?`B-spline 範圍擴展 ${Math.round(rangeStep.fraction*100)}% (${stageKnotCount} 節點)`:`B-spline 能量節點階梯 (${stageKnotCount} 節點)`,
       stepNumber: 3,
-      progressPercent: 26 + stageIdx * 5,
+      progressPercent: 26 + Math.min(19,stepIndex*2),
       bsplineKnots: stageKnotCount,
       currentMse: activeBsplineMseWoollam,
       currentThickness: activeBsplineThickness,
-      message: `[3/8] B-spline 階梯加密 Stage ${stageIdx + 1} (${stageKnotCount} knots)：二階平滑正則化聯立擬合...`,
+      message: `[3/8] B-spline M1/V3：範圍 ${rangeStep.lower.toFixed(1)}–${fitWlMax.toFixed(1)} nm，${stageKnotCount} 節點；膜厚與 n/k 聯立擬合...`,
     });
 
     // Build clean parameter dictionary containing ONLY active knots 0 .. stageKnotCount-1
@@ -1052,7 +1004,7 @@ export async function runAutomatedEllipsometryFit(
     bsplineLayers[primaryLayerIndex].parameters = stageParamDict;
     bsplineLayers[primaryLayerIndex].thickness = activeBsplineThickness;
 
-    const mExpObs = Math.max(1, fittingPoints.length * 2);
+    const mExpObs = Math.max(1, stageFittingPoints.length * 2);
     const scaleN = Math.sqrt(mExpObs * lambdaN);
     const scaleK = Math.sqrt(mExpObs * lambdaK);
 
@@ -1064,7 +1016,7 @@ export async function runAutomatedEllipsometryFit(
         bsplineLayers[primaryLayerIndex].parameters[`K${i}`].current = params[1 + stageKnotCount + i];
       }
       const residuals: number[] = [];
-      for (const pt of fittingPoints) {
+      for (const pt of stageFittingPoints) {
         const calc = calculatePoint(ambient, bsplineLayers, substrate, pt.wavelength, pt.aoi);
         residuals.push(calc.psiDeg - pt.psiExp);
         residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
@@ -1088,7 +1040,7 @@ export async function runAutomatedEllipsometryFit(
     };
 
     const stageOpt = await optimizeBoundedLM(stageVars, bsplineExpResidualFn, {
-      residualWeights:residualWeights(fittingPoints,config).weights,
+      residualWeights:residualWeights(stageFittingPoints,config).weights,
       maxIterations: 22,
       tolerance: 1e-5,
       regularizationResidualsFn: bsplineRegResidualFn,
@@ -1097,11 +1049,11 @@ export async function runAutomatedEllipsometryFit(
         totalOptimizerIterations++;
         reportProgress({
           stage: 'stage2_bspline',
-          stageName: `Adaptive B-spline (${stageKnotCount} knots)`,
+          stageName: isExpansionWindow||stageIdx===0?`B-spline 範圍擴展 ${Math.round(rangeStep.fraction*100)}% (${stageKnotCount} 節點)`:`B-spline 能量節點階梯 (${stageKnotCount} 節點)`,
           stepNumber: 3,
-          progressPercent: 26 + stageIdx * 5 + Math.min(4, iter * 0.2),
+          progressPercent: 26 + Math.min(19,stepIndex*2+Math.min(1,iter*0.05)),
           bsplineKnots: stageKnotCount,
-          currentMse: Math.sqrt(weightedCost!*2*fittingPoints.length/Math.max(1,2*fittingPoints.length-stageVars.length)),
+          currentMse: Math.sqrt(weightedCost!*2*stageFittingPoints.length/Math.max(1,2*stageFittingPoints.length-stageVars.length)),
           currentThickness: bsplineLayers[primaryLayerIndex].thickness,
           message: `[3/8] B-spline (${stageKnotCount} knots) #${iter}: d=${bsplineLayers[primaryLayerIndex].thickness.toFixed(2)} nm, Raw MSE=${rawMseVal.toFixed(4)}, Reg=${(regPenVal ?? 0).toFixed(4)}`,
         });
@@ -1118,18 +1070,18 @@ export async function runAutomatedEllipsometryFit(
       bsplineLayers[primaryLayerIndex].parameters[`K${i}`].current = stageK[i];
     }
 
-    const stageEval = calculateSpectrum(ambient, bsplineLayers, substrate, fittingPoints);
+    const stageEval = calculateSpectrum(ambient, bsplineLayers, substrate, stageFittingPoints);
     const stageEffectiveParameters=effectiveSplineParameters(stageVars,stageOpt.finalParams);
     const stageMetrics = computeResidualMetrics(stageEval, config.fitWeighting, psiWeight, deltaWeight, stageEffectiveParameters);
-    const bic=splineBic(2*fittingPoints.length,stageEffectiveParameters,stageMetrics.chiSquare,
-      stageMetrics.rawMse*2*fittingPoints.length,stageMetrics.weightingMode==='sigma');
+    const bic=splineBic(2*stageFittingPoints.length,stageEffectiveParameters,stageMetrics.chiSquare,
+      stageMetrics.rawMse*2*stageFittingPoints.length,stageMetrics.weightingMode==='sigma');
     const deltaBic=previousBic===undefined?null:previousBic-bic;
     const stageRawMse = stageMetrics.rawMse;
     const smoothInfo = computeBsplineSmoothness(stageN, stageK, lambdaN, lambdaK);
     const stageRegPenalty = stageOpt.finalRegularizationPenalty;
     const stageTotalObj = stageMetrics.weightedMse + stageRegPenalty;
 
-    knotRefinementHistory.push({
+    (isExpansionWindow?rangeExpansionHistory:knotRefinementHistory).push({
       knots: stageKnotCount,skipped:false,selected:false,elapsedMs:performance.now()-stageStarted,
       iterations:stageOpt.iterations,status:stageOpt.status,converged:stageOpt.converged,
       mseWoollam:stageMetrics.mseWoollam,reducedChiSquare:stageMetrics.reducedChiSquare,
@@ -1143,10 +1095,10 @@ export async function runAutomatedEllipsometryFit(
     });
 
     log(
-      `[3/8] B-spline Stage ${stageIdx + 1} (${stageKnotCount} knots): d = ${stageT.toFixed(2)} nm, Raw MSE = ${stageRawMse.toFixed(4)}, Reg Penalty = ${stageRegPenalty.toFixed(4)}, Total Obj = ${stageTotalObj.toFixed(4)}`
+      `[3/8] B-spline ${isExpansionWindow?'範圍擴展 '+Math.round(rangeStep.fraction*100)+'%':'Stage '+(stageIdx+1)} (${stageKnotCount} knots): d = ${stageT.toFixed(2)} nm, Raw MSE = ${stageRawMse.toFixed(4)}, Reg Penalty = ${stageRegPenalty.toFixed(4)}, Total Obj = ${stageTotalObj.toFixed(4)}`
     );
 
-    if (bestSplineStage(knotRefinementHistory) === knotRefinementHistory.length-1) {
+    if (isExpansionWindow || bestSplineStage(knotRefinementHistory) === knotRefinementHistory.length-1) {
       bestSplineVariables=structuredClone(stageVars);
       bestSplineResidual=bsplineExpResidualFn;
       bestSplineRegularization=bsplineRegResidualFn;
@@ -1164,9 +1116,8 @@ export async function runAutomatedEllipsometryFit(
     }
     const keepRefining=continueSplineRefinement(previousBic,bic);
     log('[3/8] BIC='+bic+', ΔBIC='+deltaBic+', M_eff='+stageEffectiveParameters+
-      (keepRefining?'：繼續加密':'：ΔBIC ≤ 10，停止加密'));
-    previousBic=bic;
-    refinementStopped=!keepRefining;
+      (isExpansionWindow?'：擴展窗診斷，繼續至完整範圍':keepRefining?'：繼續加密':'：ΔBIC ≤ 10，停止加密'));
+    if(!isExpansionWindow){previousBic=bic;refinementStopped=!keepRefining;}
   }
   const selectedStage=bestSplineStage(knotRefinementHistory);
   const freeFormWarning=selectedStage<0
@@ -1280,13 +1231,11 @@ export async function runAutomatedEllipsometryFit(
   }
 
   // =========================================================================
+
   // STEP 5, 6, 7: Physical Model Initialization, Effective Global Thickness Search
   //               & >= 20 Independent Multi-Start Joint Optimization
   // =========================================================================
-  const genOsc=await runGenOscReference({ambient,layers:bsplineLayers,substrate,points:fittingPoints,config,primaryLayerIndex,
-    spectrum:bsplineContinuousSpectrum,thicknessNm:finalBsplineThickness,shouldStop,
-    onProgress:message=>reportProgress({stage:'stage_gen_osc',stageName:'Gen-Osc（僅參考）',stepNumber:4,progressPercent:50,message})});
-  // Deliberately do not feed the reference's curve, thickness, oxide, or parameters into any later stage.
+  const genOscByModel:GenOscResult[]=[];
   const candidateModelIds: string[] = isAutoSelection
     ? ['gaussian', 'lorentz', 'tauc_lorentz', 'drude']
     : [selectedPhysicalModelId];
@@ -1298,6 +1247,7 @@ export async function runAutomatedEllipsometryFit(
   );
 
   interface CandidateEvaluation {
+    startGroup:PhysicalStartGroup;
     oxideThicknessNm?:number;
     initialization?:PeakInitialization;
     modelId: string;
@@ -1328,21 +1278,26 @@ export async function runAutomatedEllipsometryFit(
     const cModelDef = modelRegistry.get(cModelId);
     if (!cModelDef) continue;
 
+    const gen=await parameterizeGenOsc({modelId:cModelId,spectrum:bsplineContinuousSpectrum,bsplineThicknessNm:finalBsplineThickness,
+      maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,
+      shouldStop,onProgress:message=>reportProgress({stage:'stage_gen_osc',stageName:'Gen-Osc 參數化',stepNumber:4,progressPercent:50,message,currentModelName:cModelDef.name})});
+    genOscByModel.push(gen);
+
+
+    // Each group retains its own original global-thickness search and perturbation schedule.
+    for (const startGroup of ['A', 'B'] as const) {
+    let initialization:PeakInitialization|undefined;
+    const basePhysicalParams=startGroup==='A'?gen.parameters:modelRegistry.initializePhysicalModelFromBSpline(cModelId,bsplineContinuousSpectrum,undefined,{maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,onInitialization:v=>initialization=v});
+    if(startGroup==='A')initialization=gen.initialization;
+
     reportProgress({
       stage: 'stage3_physicalizing',
-      stageName: `Physical Model: ${cModelDef.name}`,
+      stageName: `物理雙起點 ${startGroup}：${cModelDef.name}`,
       stepNumber: 5,
       progressPercent: 54,
       currentModelName: cModelDef.name,
       message: `[5/8] 自 B-spline 光譜萃取物理特徵並建立【${cModelDef.name}】初始參數...`,
     });
-
-    let initialization:PeakInitialization|undefined;
-    const basePhysicalParams = modelRegistry.initializePhysicalModelFromBSpline(
-      cModelId,
-      bsplineContinuousSpectrum,undefined,{maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,
-        onInitialization:v=>initialization=v}
-    );
 
     const requestedComplexity = config.oscillatorComplexity ?? 'auto';
     const initialOscCount = requestedComplexity === 'auto' ? initialization?.oscillatorsUsed??1 : requestedComplexity;
@@ -1358,7 +1313,7 @@ export async function runAutomatedEllipsometryFit(
     // =======================================================================
     reportProgress({
       stage: 'stage_thickness_search',
-      stageName: `Global Thickness Search: ${cModelDef.name}`,
+      stageName: `全域膜厚搜尋 ${startGroup}：${cModelDef.name}`,
       stepNumber: 6,
       progressPercent: 60,
       currentModelName: cModelDef.name,
@@ -1497,7 +1452,7 @@ export async function runAutomatedEllipsometryFit(
     // =======================================================================
     reportProgress({
       stage: 'stage_multistart',
-      stageName: `Multi-Start Joint Optimization: ${cModelDef.name}`,
+      stageName: `物理多起點 ${startGroup}：${cModelDef.name}`,
       stepNumber: 7,
       progressPercent: 68,
       currentModelName: cModelDef.name,
@@ -1620,7 +1575,7 @@ export async function runAutomatedEllipsometryFit(
           if (iter % 4 === 0) {
             reportProgress({
               stage: 'stage_multistart',
-              stageName: `Multi-Start Optimization: ${cModelDef.name}`,
+              stageName: `物理多起點 ${startGroup}：${cModelDef.name}`,
               stepNumber: 7,
               progressPercent: 68 + Math.min(20, Math.round(((startIdx + 1) / minIndependentStarts) * 20)),
               currentMse: Math.sqrt(weightedCost!*2*ptsForStart.length/Math.max(1,2*ptsForStart.length-activeVars.length)),
@@ -1785,6 +1740,7 @@ export async function runAutomatedEllipsometryFit(
 
     if(fitOxide){const v=oxideThicknessVariable(substrate)!;candidateParamsRecord.push({layerId:'substrate',layerName:'Substrate',paramId:'oxideThickness',paramName:v.name,initialValue:oxideSeed!,finalValue:substrate.oxide!.thicknessNm,min:v.min,max:v.max,unit:'nm',fitted:true});}
     evaluatedCandidates.push({
+      startGroup,
       ...(fitOxide?{oxideThicknessNm:substrate.oxide!.thicknessNm}:{}),
       initialization,
       modelId: cModelId,
@@ -1803,6 +1759,7 @@ export async function runAutomatedEllipsometryFit(
       multiStartRuns,
       bestStartIndex: bestStartState.startIndex,
     });
+    }
   }
 
   evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
@@ -2017,6 +1974,7 @@ export async function runAutomatedEllipsometryFit(
       rawMse: cauchyFinalMse,
     },
     bspline: {
+      method:'m1_v3',rangeExpansionHistory,
       skipped:freeFormWarning?true:undefined,warning:freeFormWarning,
       sourceModel:freeFormWarning?'cauchy':undefined,
       nodeWavelengths: activeKnots,
@@ -2033,6 +1991,7 @@ export async function runAutomatedEllipsometryFit(
       deltaRmse: bsplineDeltaRmse,
       knotRefinementHistory,
     },
+    winningStartGroup:winningCandidate.startGroup,
     selectedPhysicalModel: MODEL_NAMES[finalModelId] || finalModelDef.name,
     physicalModelParameters: finalParamRecord,
     finalThicknessNm: finalThickness,
@@ -2054,14 +2013,15 @@ export async function runAutomatedEllipsometryFit(
   };
 
   const transparentDisclosure=await diagnoseTransparentResidual({ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
-  discloseGenOscComparison(genOsc,{modelId:finalModelId,parameters:winningCandidate.parametersRecord.filter(p=>p.fitted).length,
-    rawMse:finalMetrics.rawMse,chiSquare:finalMetrics.chiSquare,observations:2*finalFittingPoints.length});
+
   return {
     updatedLayers: finalLayers,
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
-      genOsc,
+      bsplineMethod:'m1_v3',winningStartGroup:winningCandidate.startGroup,
+      physicalCandidates:evaluatedCandidates.map(c=>({modelId:c.modelId,startGroup:c.startGroup,rawMse:c.rawMse,weightedMse:c.weightedMse,thicknessNm:c.thickness,converged:c.converged,status:c.convergenceStatus})),
+      genOsc:genOscByModel.find(g=>g.modelId===finalModelId),genOscByModel,
       ...transparentDisclosure,
       substrateOxide:describeSubstrateOxide(substrate,statistics),
       initialization:winningCandidate.initialization,
@@ -2104,6 +2064,7 @@ export async function runAutomatedEllipsometryFit(
       selectedAois: activeAois,
       perAoiMse,
       bsplineDiagnostic: {
+        method:'m1_v3',rangeExpansionHistory,
         skipped:freeFormWarning?true:undefined,warning:freeFormWarning,
         sourceModel:freeFormWarning?'cauchy':undefined,
         rawMse: bsplineFinalMse,
@@ -2131,6 +2092,7 @@ export async function runAutomatedEllipsometryFit(
     finalThickness,
     finalOpticalConstants:finalOpticalConstants.map(p=>({...p,fitAdequacy:physicalAdequacy.fitAdequacy,underdetermined:finalMetrics.underdetermined})),
     modelComparisons: evaluatedCandidates.map((c) => ({
+      startGroup: c.startGroup,
       modelId: c.modelId,
       modelName: c.modelName,
       finalMse: c.rawMse,

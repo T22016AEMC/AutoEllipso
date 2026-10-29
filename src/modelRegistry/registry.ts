@@ -1,5 +1,4 @@
 import {createKkBsplineModel} from '../models/kkBspline';
-import {GenOscModel} from '../models/genOsc';
 import {initializeDetectedPeaks,PeakInitialization} from '../models/peakInitialization';
 /**
  * Model Registry / Optical Model Database
@@ -57,7 +56,6 @@ class ModelRegistry {
    * Retrieve a model definition by ID
    */
   get(id: string): ModelDefinition | undefined {
-    if(id==='genosc_reference')return GenOscModel;
     return this.models.get(id);
   }
 

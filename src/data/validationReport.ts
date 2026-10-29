@@ -1,4 +1,5 @@
 import type {EllipsometryProject} from '../types/ellipsometry';
+import {isGenOscParameterization} from '../fitting/genOscWorkflow';
 import {APP_VERSION,BUILD_COMMIT,BUILD_TIME} from '../version';
 import {calculateSpectrum} from '../solver/calculator';
 import {computeMultiAoiResidualMetrics} from '../fitting/residual';
@@ -17,7 +18,10 @@ export function createValidationReport(project:EllipsometryProject) {
   const assessment=fitAssessment({...project.fittingResult,weightingMode:metrics.weightingMode});
   const wavelengths=Array.from(new Set(input.map(p=>p.wavelength))).sort((a,b)=>a-b);
   return {
-    genOsc:project.fittingResult?.genOsc,
+    bsplineMethod:project.fittingResult?.bsplineMethod,
+    winningStartGroup:project.fittingResult?.winningStartGroup,
+    physicalCandidates:project.fittingResult?.physicalCandidates,
+    genOsc:isGenOscParameterization(project.fittingResult?.genOsc)?project.fittingResult.genOsc:undefined,genOscByModel:project.fittingResult?.genOscByModel,
     substrateOxide:describeSubstrateOxide(project.substrate,project.fittingResult?.statistics),substrateOxideAtFit:project.fittingResult?.substrateOxide,
     application:'AutoEllipso',version:APP_VERSION,buildCommit:BUILD_COMMIT,buildTime:BUILD_TIME,generatedAt:new Date().toISOString(),
     underdetermined:metrics.underdetermined,underdeterminedWarning:metrics.underdetermined?'欠定：總觀測數 − 參數數 ≤ 0；數值保留，不應直接判讀充分性':undefined,

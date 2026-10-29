@@ -1,42 +1,5 @@
 # Scientific references
 
-## Automatic Gen-Osc reference (4.13b)
-
-The reference stage uses ε(E)=b0+Σχj(E)+s Ep²/(Ep²−E²), with E and Ep in eV,
-dimensionless dielectric functions, wavelength in vacuum nm, and the shared
-hc=1239.841984 eV·nm. b0 is the single constant ε∞/ε1 offset; fitting two
-independent constant offsets would be exactly redundant. The positive UV pole
-lies strictly outside the measurement band (Ep ≥ 1.5 Emax). It is the zero-damping
-causal limit, with positive-frequency absorption πF/(2Ep) δ(E−Ep), F=s Ep²;
-its in-band ε2 is zero but its KK contribution to ε1 is retained. The new pole
-helper is independently checked against finite-damping Lorentz limits and
-numerical KK integration, not implemented by passing zero damping to a helper.
-
-Gaussian, Lorentz, Tauc–Lorentz and Drude contributions delegate to the existing
-analytic model implementations without copying their formulas. Gaussian uses
-the Dawson transform of the odd Gaussian absorption pair; Lorentz and Drude
-use their causal complex dielectric functions. Tauc–Lorentz uses G. E. Jellison
-and F. A. Modine, “Parameterization of the optical functions of amorphous
-materials in the interband region,” Appl. Phys. Lett. 69, 371–373 (1996),
-[DOI 10.1063/1.118064](https://doi.org/10.1063/1.118064), including its 1996 erratum.
-Amplitudes retain each existing kernel's convention; they are not interchangeable
-across line shapes. The Drude amplitude is plasma energy in eV.
-Specifically, Gaussian ε2=A[exp(−((E−E0)/σ)²)−exp(−((E+E0)/σ)²)]
-and Δε1=2A/√π[D((E+E0)/σ)−D((E−E0)/σ)], D being Dawson's integral.
-Lorentz χ=A E0/(E0²−E²−iΓE); Drude χ=−wp²/(E²+iΓE).
-TL ε2=A E0 C(E−Eg)²/{E[(E²−E0²)²+C²E²]} above Eg, zero below;
-ε1 is the linked analytic Jellison–Modine transform, including the erratum.
-
-The [J.A. Woollam CompleteEASE brochure](https://www.jawoollam.com/download/pdfs/completeease-brochure.pdf)
-describes the mixed-oscillator Gen-Osc concept. This implementation is our
-independent deterministic reference workflow, not a reproduction of a proprietary
-optimizer. Existing selected physical models, Expert, oxide physics and default
-optical export are unchanged. BIC uses the existing splineBic likelihood rule:
-known σ → χ²+p ln N; absent σ → N ln(RSS/N)+p ln N with existing residual weights.
-p counts all unlocked structural parameters, including boundary parameters;
-an exactly zero oscillator is removed and refitted before its parameters cease
-to count. Nonconverged reference candidates are explicitly provisional.
-
 ## Crystalline silicon substrate: Si-final (4.9c-2)
 
 C. M. Herzinger, B. Johs, W. A. McGahan, J. A. Woollam, and W. Paulson,
@@ -147,3 +110,39 @@ or a universal bound. This comparison quantifies source-to-source optical-consta
 differences and does not isolate density; thermally grown or native SiO2 may
 differ slightly in density from fused silica, with a small effect expected for
 1–3 nm layers under the approved material choice.
+
+## Automatic Gen-Osc parameterization (4.14)
+
+Stage 4.13b reference optics, mixed oscillators and UV poles have been removed.
+Gen-Osc now parameterizes the B-spline n/k draft using the selected registry
+model, its unchanged native parameters/bounds and calculateEpsilon, followed
+by the shared dielectric-to-index conversion. It does not fit Psi/Delta,
+thickness or oxide. Each auto-selection candidate is parameterized separately.
+Existing Gaussian (Dawson), Lorentz, Tauc-Lorentz (analytic Jellison-Modine)
+and Drude formulas are reused; no new dispersion formula is introduced.
+The registry model reference strings retain the physical source citations.
+
+Residuals are [n_model-n_draft, k_model-k_draft] per wavelength. The current
+B-spline draft has no paired sigma_n/sigma_k; uniform weights are used.
+If paired finite positive point errors are supplied, existing LM residual
+weights use their reciprocals; no noise estimator is added. Model selection
+always uses the existing unknown-sigma splineBic formula N ln(RSS/N)+p ln N,
+N=2*point count, p=unlocked native parameters. Within Delta BIC 10 of the
+minimum converged fit, the fewest oscillators are selected. Exact zero-amplitude
+slots of identical line shape are compacted and recounted, with no amplitude
+threshold, altered bound, noise floor or changed BIC formula.
+Converged TL candidates are additionally checked with the existing native
+joint-domain validator; projected trial curves do not make invalid persisted
+parameters eligible for selection. The original parameter bounds are unchanged.
+
+The original central-difference optimizer is restored byte-for-byte to 8fb9490.
+A failed/cancelled parameterization is disclosed, and failed or nonconverged
+searches retain the original peak-detection initializer. Only the Automatic
+physical initialization receives the new parameters; all subsequent thickness
+search, multi-start perturbation/rematching and free-form schedules remain
+unchanged. Legacy 4.13b JSON metadata is retained on import but not displayed.
+## Stage 4.16e：Automatic M1/V3 與物理雙起點
+
+Automatic 的 B-spline 從 Cauchy 實際使用的長波區開始，依剩餘能量跨度的 0/25/50/75/100% 逐步擴展；新納入區段由上一窗邊緣曲線值延伸，膜厚全程聯立擬合。控制點依能量均勻配置、以波長遞增儲存，仍使用原波長 cubicBasis，未變更 Expert 或共用節點預設。
+完整範圍仍依原 8→12→16→20→24→32→40 階梯與 BIC 規則選擇；原係數邊界、平滑權重與 LM 保持。Automatic 不再使用 TL prefit。
+每個候選模型先依 Stage 4.14 對 B-spline n/k 參數化（非 Ψ/Δ reference），再分別由 A（Gen-Osc，失敗時依原規則退回峰偵測）與 B（原峰偵測）執行原全域膜厚與多起點流程。以原全資料 weighted MSE 與穩定排序選出最低成本候選，不增加新的評分或樣品例外；起點組別及 `m1_v3` 方法碼隨結果與匯出保留。

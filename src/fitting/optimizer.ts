@@ -17,8 +17,6 @@ export interface OptimizationVariable {
 }
 
 export interface OptimizerOptions {
-  /** Gen-Osc coarse/reference fits opt in; existing callers retain central differences. */
-  differenceScheme?: 'central'|'forward';
   residualWeights?: number[];
   maxIterations?: number;
   /** Explicit relative cost tolerance (legacy option); omitted uses shared ftol = 1e-9. */
@@ -62,13 +60,13 @@ export interface OptimizerResult {
 }
 
 /** Unweighted residual Jacobian in normalized u-space; exported for analytic regression tests. */
-export function centralDifferenceJacobian(variables:OptimizationVariable[],params:number[],residualFn:(p:number[])=>number[],isAngularResidual=(i:number)=>i%2===1,scheme:'central'|'forward'='central'):number[][] {
+export function centralDifferenceJacobian(variables:OptimizationVariable[],params:number[],residualFn:(p:number[])=>number[],isAngularResidual=(i:number)=>i%2===1):number[][] {
   const base=residualFn(params),J=base.map(()=>variables.map(()=>0));
   variables.forEach((v,j)=>{
     const span=v.max-v.min;if(span<=0)return;
     const u=Math.max(0,Math.min(1,(params[j]-v.min)/span));
     const hu=Math.max(1e-5*span,1e-4*Math.abs(params[j]),1e-12)/span;
-    const central=scheme==='central'&&u-hu>=0&&u+hu<=1;
+    const central=u-hu>=0&&u+hu<=1;
     const forward=central||u+hu<=1||(u-hu<0&&1-u>=u);
     const step=central?hu:Math.min(hu,forward?1-u:u);
     if(step<=0)return;
@@ -199,7 +197,7 @@ export async function optimizeBoundedLM(
     // Difference unweighted degrees first, then apply weights (never wrap weighted Delta).
     const J=centralDifferenceJacobian(variables,currentParams,params=>{
       const state=evaluateFullState(params);return [...state.expRes,...state.regRes];
-    },i=>isAngularIdx(i,mExp),options.differenceScheme).map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
+    },i=>isAngularIdx(i,mExp)).map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
 
     const mScale=Math.sqrt(mExp);
     const g=variables.map((_,j)=>J.reduce((sum,row,i)=>sum+row[j]*currentResiduals[i],0)/mExp);
