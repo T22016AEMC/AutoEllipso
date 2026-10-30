@@ -21,7 +21,8 @@ import {
   RotateCcw,
   Sparkles,
 } from 'lucide-react';
-import { FittingConfig } from '../types/ellipsometry';
+import { EllipsometryDataPoint,FittingConfig } from '../types/ellipsometry';
+import {automaticStartingRange} from '../fitting/automaticRange';
 
 interface FittingStrategyModalProps {
   isOpen: boolean;
@@ -30,6 +31,8 @@ interface FittingStrategyModalProps {
   onUpdateConfig: (config: FittingConfig) => void;
   onStartFit: () => void;
   isFitting: boolean;
+  points?:EllipsometryDataPoint[];
+  aois?:number[];
 }
 
 export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
@@ -39,6 +42,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
   onUpdateConfig,
   onStartFit,
   isFitting,
+  points=[],aois=[],
 }) => {
   if (!isOpen) return null;
 
@@ -53,6 +57,12 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
   const psiWeight = config.psiWeight ?? 1.0;
   const deltaWeight = config.deltaWeight ?? 1.0;
   const finalModel = config.finalPhysicalModelSelection ?? 'auto';
+  const lo=config.fitWavelengthMin??(points.length?Math.min(...points.map(p=>p.wavelength)):undefined);
+  const hi=config.fitWavelengthMax??(points.length?Math.max(...points.map(p=>p.wavelength)):undefined);
+  const selectedAois=config.activeFitAois??aois,selectedPoints=points.filter(p=>selectedAois.includes(p.aoi));
+  const startingRange=lo!==undefined&&hi!==undefined?automaticStartingRange(config,selectedPoints,lo,hi):undefined;
+  const fitLo=lo??NaN,fitHi=hi??NaN;
+  const invalidRange=!(fitLo>0&&fitHi>fitLo)||selectedPoints.filter(p=>p.wavelength>=fitLo&&p.wavelength<=fitHi).length<6;
 
   const handleResetDefaults = () => {
     onUpdateConfig({
@@ -71,6 +81,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
       psiWeight: 1.0,
       deltaWeight: 1.0,
       finalPhysicalModelSelection: 'auto',
+      startingWavelengthMin:undefined,startingWavelengthMax:undefined,
     });
   };
 
@@ -110,6 +121,21 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
 
         {/* Content Body */}
         <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-200 divide-y divide-slate-800">
+          <div className="space-y-2">
+            <p className="font-semibold">目前擬合範圍：{lo??'—'}–{hi??'—'} nm；AOI：{selectedAois.join(' / ')||'未選擇'}°</p>
+            <div className="grid grid-cols-2 gap-3">
+              <label>擬合最小波長 (nm)<input aria-label="擬合最小波長" type="number" step="any" value={lo??''} onChange={e=>onUpdateConfig({...config,fitWavelengthMin:e.target.value===''?undefined:Number(e.target.value)})} className="block w-full bg-slate-800 border rounded p-1"/></label>
+              <label>擬合最大波長 (nm)<input aria-label="擬合最大波長" type="number" step="any" value={hi??''} onChange={e=>onUpdateConfig({...config,fitWavelengthMax:e.target.value===''?undefined:Number(e.target.value)})} className="block w-full bg-slate-800 border rounded p-1"/></label>
+            </div>
+            <fieldset><legend>擬合 AOI</legend><div className="flex gap-3">{aois.map(a=><label key={a}><input type="checkbox" checked={selectedAois.includes(a)} onChange={e=>onUpdateConfig({...config,activeFitAois:e.target.checked?[...selectedAois,a].sort((x,y)=>x-y):selectedAois.filter(v=>v!==a)})}/>{a}°</label>)}</div></fieldset>
+            <div className="grid grid-cols-2 gap-3">
+              <label>Cauchy／擴展起始最小波長 (nm)<input aria-label="起始最小波長" type="number" step="any" placeholder="自動" value={config.startingWavelengthMin??''} onChange={e=>onUpdateConfig({...config,startingWavelengthMin:e.target.value===''?undefined:Number(e.target.value)})} className="block w-full bg-slate-800 border rounded p-1"/></label>
+              <label>Cauchy／擴展起始最大波長 (nm)<input aria-label="起始最大波長" type="number" step="any" placeholder="自動" value={config.startingWavelengthMax??''} onChange={e=>onUpdateConfig({...config,startingWavelengthMax:e.target.value===''?undefined:Number(e.target.value)})} className="block w-full bg-slate-800 border rounded p-1"/></label>
+            </div>
+            <p>留空＝自動。請選擇膜層透明的波段，例如有機膜常用 300–900 nm</p>
+            {startingRange?.warning&&<p role="alert" className="text-amber-300">{startingRange.warning}</p>}
+            {invalidRange&&<p role="alert" className="text-red-300">擬合範圍須有效，且所選 AOI／範圍至少包含6個量測點。</p>}
+          </div>
           {/* 1. Sample Structure Switch */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">
@@ -366,7 +392,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
                 onClose();
                 onStartFit();
               }}
-              disabled={isFitting}
+              disabled={isFitting||invalidRange}
               className={`px-5 py-1.5 rounded-md text-xs font-bold text-white shadow-lg flex items-center space-x-1.5 transition-all ${
                 mode === 'aggressive'
                   ? 'bg-gradient-to-r from-rose-600 to-orange-500 hover:from-rose-500 hover:to-orange-400'

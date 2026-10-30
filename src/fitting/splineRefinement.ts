@@ -3,6 +3,7 @@ import type {OptimizationVariable} from './optimizer';
 
 export const SPLINE_STAGES=[8,12,16,20,24,32,40] as const;
 export interface SplineStageResult {
+  wavelengthRangeNm?:[number,number];
   knots:number; skipped:boolean; skipReason?:string; selected:boolean; elapsedMs:number;
   iterations?:number; status?:string; converged?:boolean; mseWoollam?:number; reducedChiSquare?:number;
   effectiveParameters?:number; bic?:number; deltaBic?:number|null;

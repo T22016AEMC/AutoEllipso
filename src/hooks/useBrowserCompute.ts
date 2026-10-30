@@ -3,8 +3,9 @@ import type {Dispatch,SetStateAction} from 'react';
 import type {EllipsometryProject} from '../types/ellipsometry';
 import type {Operation,Progress} from '../workers/protocol';
 import {ComputationClient,aborted} from '../workers/client';
+import {changedFitInputs,invalidateFit} from '../data/fitExecution';
 const isAbort=(e:unknown)=>typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError';
-function inputsChanged(a:EllipsometryProject,b:EllipsometryProject){return a.id!==b.id||a.ambient!==b.ambient||a.layers!==b.layers||a.substrate!==b.substrate||a.experimentData!==b.experimentData||a.fittingConfig!==b.fittingConfig||a.expert?.smoothing!==b.expert?.smoothing;}
+const expertInputsChanged=(a:EllipsometryProject,b:EllipsometryProject)=>a.id!==b.id||a.ambient!==b.ambient||a.layers!==b.layers||a.substrate!==b.substrate||a.experimentData!==b.experimentData||a.fittingConfig!==b.fittingConfig||a.expert?.smoothing!==b.expert?.smoothing;
 export function useBrowserCompute(initial:()=>EllipsometryProject) {
   // This ref is updated only by apply(), never by a speculative React render.
   // Concurrent rendering must not restore an older input snapshot.
@@ -29,9 +30,9 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
   },[]);
   const setProject:Dispatch<SetStateAction<EllipsometryProject>>=useCallback(update=>{
     const previous=current.current,next=typeof update==='function'?update(previous):update;
-    const changed=inputsChanged(previous,next);
+    const expert=!!next.expert,reasons=expert?[]:changedFitInputs(previous,next),changed=expert?expertInputsChanged(previous,next):reasons.length>0;
     if(changed){revision.current++;fit.current.cancel('Inputs changed; stale fitting result discarded');}
-    apply(changed?{...next,fittingResult:null}:next);
+    apply(changed?(expert?{...next,fittingResult:null}:invalidateFit(previous,next,reasons)):next);
     if(changed)refresh(70);
   },[refresh]);
   const run=useCallback(async(operation:Exclude<Operation,'forward'|'tests'>,stage?:number,layerIndex?:number,onProgress?:(p:Progress)=>void)=>{
@@ -46,7 +47,7 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
         const p=current.current,w=output.project;
         apply({...p,layers:w.layers,substrate:w.substrate,ambient:w.ambient,
           experimentData:p.experimentData?{...p.experimentData,points:w.experimentData!.points}:null,
-          fittingResult:w.fittingResult,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert});
+          fittingResult:w.fittingResult,mainResultSource:w.mainResultSource,automaticFit:w.automaticFit,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert});
       }
       return output;
     }catch(e){if(!isAbort(e)&&mounted.current)setError(String(e));throw e;}

@@ -45,7 +45,8 @@ async function execute(message:StartMessage) {
             points:project.experimentData?.points??[],config:project.fittingConfig,
             targetModelId:project.fittingConfig.finalPhysicalModelSelection==='auto'?'auto':project.fittingConfig.finalPhysicalModelSelection||project.layers[0]?.modelId||'gaussian',
             selectedAois:project.fittingConfig.activeFitAois,onProgress,shouldStop});
-          result.workflow=fit;result.project={...project,layers:fit.updatedLayers,substrate:fit.updatedSubstrate,experimentData:project.experimentData?{...project.experimentData,points:fit.updatedPoints}:null,fittingResult:fit.fittingResult};
+          result.workflow=fit;result.project={...project,layers:fit.updatedLayers,substrate:fit.updatedSubstrate,experimentData:project.experimentData?{...project.experimentData,points:fit.updatedPoints}:null,fittingResult:fit.fittingResult,
+            mainResultSource:'physical',automaticFit:{execution:fit.fittingResult.execution,result:fit.fittingResult}};
         }
       } else throw new Error('Unknown operation');
     }

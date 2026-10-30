@@ -152,6 +152,8 @@ export function exportFittedParametersJson(
   const deltaRmse = pts.length > 0 ? Math.sqrt(sumDeltaSq / pts.length) : 0;
 
   const exportData = {
+    mainResultSource:project.expert?undefined:'physical',automaticExecution:project.fittingResult?.execution??project.automaticFit?.execution,
+    invalidation:project.automaticFit?.invalidation,
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,
     physicalCandidates:project.fittingResult?.physicalCandidates,
@@ -253,6 +255,7 @@ export function exportFullFitResultCsv(
 export function exportProjectJson(project: EllipsometryProject): void {
   const jsonStr = JSON.stringify({
     ...project,
+    ...(!project.expert?{mainResultSource:'physical'}:{}),
     substrateOxide:describeSubstrateOxide(project.substrate,project.fittingResult?.statistics),
     deltaConventionVersion: 2,
     experimentData: project.experimentData ? {

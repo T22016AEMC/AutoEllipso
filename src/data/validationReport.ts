@@ -18,6 +18,13 @@ export function createValidationReport(project:EllipsometryProject) {
   const assessment=fitAssessment({...project.fittingResult,weightingMode:metrics.weightingMode});
   const wavelengths=Array.from(new Set(input.map(p=>p.wavelength))).sort((a,b)=>a-b);
   return {
+    ...(!project.expert?{mainResultSource:'physical' as const,
+    resultStatus:project.fittingResult?'valid':project.automaticFit?.invalidation?'invalidated':'unfitted',
+    automaticExecution:project.fittingResult?.execution??project.automaticFit?.execution??null,
+    currentFittingConfig:structuredClone(project.fittingConfig),
+    mainResultSummary:project.fittingResult?.execution?.summary??null,
+    invalidation:project.automaticFit?.invalidation??null,
+    historicalAutomaticResult:project.automaticFit?.invalidation?project.automaticFit.result:undefined}:{}),
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,
     physicalCandidates:project.fittingResult?.physicalCandidates,
@@ -52,7 +59,7 @@ export function createValidationReport(project:EllipsometryProject) {
     weightingMode:metrics.weightingMode,weightingWarning:metrics.weightingWarning,converged:project.fittingResult?.converged??false,
     perAoiMseWoollam:Object.fromEntries(Object.entries(metrics.perAoi).map(([a,m])=>[a,m.mseWoollam])),
     finalRawMse:metrics.rawMse,psiRmse:Math.sqrt(metrics.psiMse),deltaRmse:Math.sqrt(metrics.deltaMse),individualAoiMse:metrics.perAoi,
-    finalComparison:comparison,fittingStatus:project.fittingResult?.convergenceStatus??'manual',legacyStatusDeprecated:true,fittingResult:project.fittingResult,
+    finalComparison:comparison,fittingStatus:project.fittingResult?.convergenceStatus??(project.automaticFit?.invalidation?'invalidated':'manual'),legacyStatusDeprecated:true,fittingResult:project.fittingResult,
     finalFreshForwardVerified:true,rawMseDefinition:'sum(Psi residual^2 + shortest circular Delta residual^2) / (2 * point count), in degree^2',
   };
 }

@@ -156,6 +156,8 @@ export interface FittingConfig {
   fitWavelengthMin?: number; // Fitting wavelength lower bound in nm (default: 190)
   fitWavelengthMax?: number; // Fitting wavelength upper bound in nm (default: 900)
   activeFitAois?: number[]; // Selected AOIs participating in fitting (defaults to all available)
+  startingWavelengthMin?: number; // Automatic only; both absent retain the original Cauchy/M1 rule.
+  startingWavelengthMax?: number;
   // Aggressive / Forced Fit Controls
   fittingStrategy?: 'standard' | 'aggressive';
   /** @deprecated Legacy compatibility field; not a fit-adequacy criterion. */
@@ -201,6 +203,8 @@ export interface AutomaticPipelineDisclosure {
 }
 
 export interface FittingResult extends TransparentDisclosure, AutomaticPipelineDisclosure {
+  mainResultSource?: 'physical';
+  execution?: AutomaticExecution;
   genOsc?:import('../fitting/genOscWorkflow').GenOscResult;
   genOscByModel?:import('../fitting/genOscWorkflow').GenOscResult[];
   substrateOxide?:SubstrateOxideInfo;
@@ -314,6 +318,8 @@ export interface VisualizationSettings {
 }
 
 export interface EllipsometryProject {
+  mainResultSource?:'physical';
+  automaticFit?: {execution?:AutomaticExecution;result:FittingResult;invalidation?:{changedAt:string;reasons:string[]}};
   deltaConventionVersion?: number; // 2: standard measured/instrument Delta convention
   expert?: import('../fitting/expertWorkflow').ExpertSession;
   id: string;
@@ -330,4 +336,19 @@ export interface EllipsometryProject {
   fittingConfig: FittingConfig;
   fittingResult: FittingResult | null;
   visualizationSettings: VisualizationSettings;
+}
+
+export interface AutomaticStartingRange {
+  source:'automatic'|'configured'|'fallback';
+  requested?:[number|undefined,number|undefined];
+  effective?:[number,number];
+  warning?:string;
+}
+export interface AutomaticExecution {
+  startedAt:string;completedAt?:string;buildCommit:string;
+  fittingConfig:FittingConfig;selectedAois:number[];fitRangeNm:[number,number];
+  startingRange:AutomaticStartingRange;
+  ambient:Ambient;initialLayers:Layer[];substrate:Substrate;targetModelId:string;
+  inputDataHash:{algorithm:'SHA-256';canonicalization:string;value:string};
+  summary?:{thicknessNm:number[];rawMse:number;mseWoollam:number;mainResultSource:'physical'};
 }

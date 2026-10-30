@@ -8,13 +8,13 @@ export function fitAssessment(result:Pick<FittingResult,'statistics'|'weightingM
   return {fitAdequacy:assessment.fitAdequacy,description:assessment.warning??descriptions[assessment.fitAdequacy]};
 }
 
-/** Raw-MSE ties retain the physical model; both exports remain available. */
+/** Automatic's primary result is the fitted physical model; free-form is an explicit comparison export. */
 export function defaultOpticalExport(result:FittingResult) {
   const comparison=result.opticalModelComparison;
-  const source=comparison&&result.freeFormOpticalConstants?.length&&comparison.freeForm.rawMse<comparison.physical.rawMse?'free_form':'physical';
-  const rawMse=comparison?.[source==='free_form'?'freeForm':'physical'].rawMse;
-  const underdetermined=source==='free_form'?result.freeFormUnderdetermined:result.underdetermined;
-  const adequacy=source==='free_form'?result.freeFormFitAdequacy:fitAssessment(result).fitAdequacy;
-  const points=(source==='free_form'?result.freeFormOpticalConstants:result.finalOpticalConstants)?.map(p=>({...p,fitAdequacy:adequacy,underdetermined:p.underdetermined??underdetermined}));
-  return {source,rawMse,points,label:`預設：${source==='free_form'?'自由形式':'物理模型'}（較低 Raw MSE：${rawMse?.toPrecision(6)??'無比較值'}）`} as const;
+  const source:'physical'|'free_form'='physical';
+  const rawMse=comparison?.physical.rawMse;
+  const underdetermined=result.underdetermined;
+  const adequacy=fitAssessment(result).fitAdequacy;
+  const points=result.finalOpticalConstants?.map(p=>({...p,fitAdequacy:adequacy,underdetermined:p.underdetermined??underdetermined}));
+  return {source,rawMse:rawMse??result.rawMse,points,label:'主結果與預設：物理模型；自由形式僅供對照（非因果自由形式）'} as const;
 }

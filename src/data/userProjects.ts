@@ -5,7 +5,7 @@ import {withSubstrateOxide} from '../solver/substrateOxide';
 /** UI-only defaults; engine, benchmarks and imported JSON keep their existing semantics. */
 export function createUserProject():EllipsometryProject {
   const project=createBlankProject();
-  return {...project,substrate:withSubstrateOxide(project.substrate)};
+  return {...project,fittingConfig:{...project.fittingConfig,fitWavelengthMin:undefined,fitWavelengthMax:undefined},substrate:withSubstrateOxide(project.substrate)};
 }
 
 /** CSV starts a user project unless it is replacing measurements in an imported JSON project. */
@@ -15,6 +15,6 @@ export function projectWithImportedCsv(project:EllipsometryProject,dataset:Exper
     substrate:applyUserDefaults&&project.substrate.modelId==='tabulated_si'&&(resetUntouchedOxide?!project.substrate.oxide?.userSet:!project.substrate.oxide)
       ?withSubstrateOxide(project.substrate):project.substrate,
     experimentData:dataset,
-    fittingConfig:{...project.fittingConfig,activeFitAois:dataset.angles},
+    fittingConfig:{...project.fittingConfig,fitWavelengthMin:dataset.wavelengthMin,fitWavelengthMax:dataset.wavelengthMax,activeFitAois:[...dataset.angles]},
     visualizationSettings:{...project.visualizationSettings,selectedAoi:dataset.angles.length===1?dataset.angles[0]:'all'}};
 }

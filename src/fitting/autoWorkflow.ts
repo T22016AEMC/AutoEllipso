@@ -1,4 +1,6 @@
 import {diagnoseTransparentResidual} from './transparentResidual';
+import {automaticStartingRange} from './automaticRange';
+import {captureAutomaticExecution} from '../data/fitExecution';
 import {parameterizeGenOsc} from './genOscWorkflow';
 import type {GenOscResult} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
@@ -642,6 +644,15 @@ export async function runAutomatedEllipsometryFit(
   const fittingPoints = datasetPoints.filter(
     (p) => activeAois.includes(p.aoi) && p.wavelength >= fitWlMin && p.wavelength <= fitWlMax
   );
+  if(!Number.isFinite(fitWlMin)||!Number.isFinite(fitWlMax)||fitWlMin<=0||fitWlMin>=fitWlMax||fittingPoints.length<6)throw new Error('擬合範圍無效或少於6個量測點');
+  for(const layer of workingLayers)if(layer.modelId==='bspline'&&layer.parameters._knot0===undefined) {
+    for(const [id,current] of [['_fitWavelengthMin',fitWlMin],['_fitWavelengthMax',fitWlMax]] as const)
+      layer.parameters[id]={id,name:id,unit:'nm',current,initial:current,min:current,max:current,fit:false};
+  }
+  const startingRange=automaticStartingRange(config,fittingPoints,fitWlMin,fitWlMax);
+  const execution=await captureAutomaticExecution({ambient,layers,substrate:inputSubstrate,points,config,targetModelId:rawModelId,
+    selectedAois:activeAois,fitRangeNm:[fitWlMin,fitWlMax],startingRange});
+  if(startingRange.warning)log('⚠ '+startingRange.warning);
   const fastScanPoints = getSubsampledPoints(fittingPoints, 28);
 
   const tMin = Math.max(0.1, config.minThickness ?? primaryLayer.thicknessMin ?? 0.1);
@@ -707,7 +718,11 @@ export async function runAutomatedEllipsometryFit(
   // Existing Stage 1 long-wavelength window; it does not classify or constrain the subsequent k curve.
   const longWavelengthThreshold = Math.max(420, fitWlMin + 0.4 * (fitWlMax - fitWlMin));
   const longWavelengthPoints = fittingPoints.filter((p) => p.wavelength >= longWavelengthThreshold);
-  const cauchyScanPts = longWavelengthPoints.length >= 6 ? longWavelengthPoints : fastScanPoints;
+  const cauchyScanPts = startingRange.source==='configured'
+    ?fittingPoints.filter(p=>p.wavelength>=startingRange.effective![0]&&p.wavelength<=startingRange.effective![1])
+    :longWavelengthPoints.length >= 6 ? longWavelengthPoints : fastScanPoints;
+  if(startingRange.source!=='configured')execution.startingRange.effective=[Math.min(...cauchyScanPts.map(p=>p.wavelength)),Math.max(...cauchyScanPts.map(p=>p.wavelength))];
+  const cauchyRefinementPoints=startingRange.source==='configured'?cauchyScanPts:fittingPoints;
 
   // 2D coarse scan over thickness and refractive index A so both low-n (SiO2 ~ 1.46) and high-n (TiO2 ~ 2.4) find their true basin
   const candidateAs = [1.45, 1.65, 1.95, 2.35];
@@ -791,7 +806,7 @@ export async function runAutomatedEllipsometryFit(
       cauchyLayers[primaryLayerIndex].parameters['B'].current = params[2];
       cauchyLayers[primaryLayerIndex].parameters['C'].current = params[3];
       const residuals: number[] = [];
-      for (const pt of fittingPoints) {
+      for (const pt of cauchyRefinementPoints) {
         const calc = calculatePoint(ambient, cauchyLayers, substrate, pt.wavelength, pt.aoi);
         residuals.push(calc.psiDeg - pt.psiExp);
         residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
@@ -800,7 +815,7 @@ export async function runAutomatedEllipsometryFit(
     },
     {
       maxIterations: 25,
-      residualWeights:residualWeights(fittingPoints,config).weights,
+      residualWeights:residualWeights(cauchyRefinementPoints,config).weights,
       tolerance: 1e-5,
       shouldStop,
       onIteration: (iter, cost, _prev, _params, _raw, _reg, weightedCost) => {
@@ -810,7 +825,7 @@ export async function runAutomatedEllipsometryFit(
           stageName: 'Cauchy 0-point Initialization',
           stepNumber: 2,
           progressPercent: 16 + Math.min(8, iter * 0.35),
-          currentMse: Math.sqrt(weightedCost!*2*fittingPoints.length/Math.max(1,2*fittingPoints.length-cauchyFullVars.length)),
+          currentMse: Math.sqrt(weightedCost!*2*cauchyRefinementPoints.length/Math.max(1,2*cauchyRefinementPoints.length-cauchyFullVars.length)),
           currentThickness: cauchyLayers[primaryLayerIndex].thickness,
           message: `[2/8] Cauchy 優化中: 膜厚 = ${cauchyLayers[primaryLayerIndex].thickness.toFixed(2)} nm, Raw MSE = ${cost.toFixed(4)}`,
         });
@@ -859,8 +874,12 @@ export async function runAutomatedEllipsometryFit(
   // Retain the validated scan's conversion and operation order for bitwise compatibility.
   const maxFitEnergy=1239.841984/fitWlMin;
   const cauchyWindowMaxEnergy=Math.min(maxFitEnergy,Math.max(...cauchyScanPts.map(p=>1239.841984/p.wavelength)));
-  const expansionWindows=[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy))})).filter(w=>w.lower>fitWlMin);
-  const splinePlan=[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin}))];
+  const expansionWindows=startingRange.source==='configured'
+    ?[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,
+      lower:i===0?startingRange.effective![0]:startingRange.effective![0]===fitWlMin?fitWlMin:1239.841984/(1239.841984/startingRange.effective![0]+fraction*(maxFitEnergy-1239.841984/startingRange.effective![0])),
+      upper:i===0?startingRange.effective![1]:startingRange.effective![1]===fitWlMax?fitWlMax:1239.841984/(1239.841984/startingRange.effective![1]+fraction*(1239.841984/fitWlMax-1239.841984/startingRange.effective![1]))})).filter(w=>w.lower>fitWlMin||w.upper<fitWlMax)
+    :[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy)),upper:fitWlMax})).filter(w=>w.lower>fitWlMin);
+  const splinePlan=[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin,upper:fitWlMax}))];
 
   // Regularization weights:
   //   regularizedObjective = rawMse + lambdaN * smoothN + lambdaK * smoothK
@@ -895,7 +914,7 @@ export async function runAutomatedEllipsometryFit(
 
   for(let stepIndex=0;stepIndex<splinePlan.length;stepIndex++){
     const rangeStep=splinePlan[stepIndex],stageIdx=rangeStep.index,isExpansionWindow=rangeStep.prefix;
-    const stageFittingPoints=fittingPoints.filter(p=>p.wavelength>=rangeStep.lower);
+    const stageFittingPoints=fittingPoints.filter(p=>p.wavelength>=rangeStep.lower&&p.wavelength<=rangeStep.upper);
     if (shouldStop?.()) throw new Error('使用者中止擬合');
 
     const stageKnotCount = rangeStep.knots;
@@ -905,7 +924,7 @@ export async function runAutomatedEllipsometryFit(
       'Candidate free parameter count '+candidateParameters+' exceeds half of '+(2*stageFittingPoints.length)+' data residuals':undefined;
     if(skipReason){(isExpansionWindow?rangeExpansionHistory:knotRefinementHistory).push({knots:stageKnotCount,skipped:true,skipReason,selected:false,elapsedMs:0});continue;}
     const stageStarted=performance.now();
-    const stageKnots = Array.from({length:stageKnotCount},(_,i)=>i===0?rangeStep.lower:i===stageKnotCount-1?fitWlMax:1/(1/rangeStep.lower+(1/fitWlMax-1/rangeStep.lower)*i/(stageKnotCount-1)));
+    const stageKnots = Array.from({length:stageKnotCount},(_,i)=>i===0?rangeStep.lower:i===stageKnotCount-1?rangeStep.upper:1/(1/rangeStep.lower+(1/rangeStep.upper-1/rangeStep.lower)*i/(stageKnotCount-1)));
 
     // Interpolate initial N and K coefficients from previous stage spline (or baseline for Stage 1)
     let initNCoeffs: number[];
@@ -932,7 +951,7 @@ export async function runAutomatedEllipsometryFit(
       bsplineKnots: stageKnotCount,
       currentMse: activeBsplineMseWoollam,
       currentThickness: activeBsplineThickness,
-      message: `[3/8] B-spline M1/V3：範圍 ${rangeStep.lower.toFixed(1)}–${fitWlMax.toFixed(1)} nm，${stageKnotCount} 節點；膜厚與 n/k 聯立擬合...`,
+      message: `[3/8] B-spline M1/V3：範圍 ${rangeStep.lower.toFixed(1)}–${rangeStep.upper.toFixed(1)} nm，${stageKnotCount} 節點；膜厚與 n/k 聯立擬合...`,
     });
 
     // Build clean parameter dictionary containing ONLY active knots 0 .. stageKnotCount-1
@@ -950,6 +969,8 @@ export async function runAutomatedEllipsometryFit(
     };
 
     stageKnots.forEach((w,i)=>stageParamDict[`_knot${i}`]={id:`_knot${i}`,name:'Knot',unit:'nm',current:w,initial:w,min:150,max:2500,fit:false});
+    for(const [id,current] of [['_fitWavelengthMin',rangeStep.lower],['_fitWavelengthMax',rangeStep.upper]] as const)
+      stageParamDict[id]={id,name:id,unit:'nm',current,initial:current,min:current,max:current,fit:false};
     const stageVars: OptimizationVariable[] = [
       { id: 'thickness', name: 'Thickness', value: activeBsplineThickness, min: tMin, max: tMax },
     ];
@@ -1082,6 +1103,7 @@ export async function runAutomatedEllipsometryFit(
     const stageTotalObj = stageMetrics.weightedMse + stageRegPenalty;
 
     (isExpansionWindow?rangeExpansionHistory:knotRefinementHistory).push({
+      ...(startingRange.source==='configured'?{wavelengthRangeNm:[rangeStep.lower,rangeStep.upper] as [number,number]}:{}),
       knots: stageKnotCount,skipped:false,selected:false,elapsedMs:performance.now()-stageStarted,
       iterations:stageOpt.iterations,status:stageOpt.status,converged:stageOpt.converged,
       mseWoollam:stageMetrics.mseWoollam,reducedChiSquare:stageMetrics.reducedChiSquare,
@@ -1162,6 +1184,8 @@ export async function runAutomatedEllipsometryFit(
 
   finalBsplineParamDict._knotCount={id:'_knotCount',name:'Count',unit:'',current:activeKnots.length,initial:activeKnots.length,min:4,max:40,fit:false};
   activeKnots.forEach((w,i)=>finalBsplineParamDict[`_knot${i}`]={id:`_knot${i}`,name:'Knot',unit:'nm',current:w,initial:w,min:150,max:2500,fit:false});
+  for(const [id,current] of [['_fitWavelengthMin',fitWlMin],['_fitWavelengthMax',fitWlMax]] as const)
+    finalBsplineParamDict[id]={id,name:id,unit:'nm',current,initial:current,min:current,max:current,fit:false};
   bsplineLayers[primaryLayerIndex].parameters = finalBsplineParamDict;
   for(const variable of bestSplineVariables)if(variable.id!=='thickness') {
     finalBsplineParamDict[variable.id].min=variable.min;
@@ -1840,8 +1864,8 @@ export async function runAutomatedEllipsometryFit(
   }
 
   const finalOpticalConstants: { wavelength: number; n: number; k: number }[] = [];
-  const minW = Math.max(190, fitWlMin);
-  const maxW = Math.min(1200, fitWlMax);
+  const minW = fitWlMin;
+  const maxW = fitWlMax;
 
   for (let w = minW; w <= maxW; w += 1.0) {
     const opt = finalModelDef.calculate(w, finalParamRecord);
@@ -1853,6 +1877,7 @@ export async function runAutomatedEllipsometryFit(
   }
 
   // Only the selected final model gets a new final-point Jacobian (all measured fit points).
+  if(finalOpticalConstants.at(-1)!.wavelength<maxW)finalOpticalConstants.push({wavelength:maxW,...finalModelDef.calculate(maxW,finalParamRecord)});
   const statisticsLayers:Layer[]=JSON.parse(JSON.stringify(finalLayers));
   const statisticalVariables=winningCandidate.parametersRecord.filter(p=>p.fitted).map(p=>{
     if(p.layerId==='substrate')return {...oxideThicknessVariable(substrate)!,locked:p.max===p.min};
@@ -2013,12 +2038,15 @@ export async function runAutomatedEllipsometryFit(
   };
 
   const transparentDisclosure=await diagnoseTransparentResidual({ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
+  execution.completedAt=new Date().toISOString();
+  execution.summary={thicknessNm:finalLayers.map(l=>l.thickness),rawMse:finalMetrics.rawMse,mseWoollam:finalMetrics.mseWoollam,mainResultSource:'physical'};
 
   return {
     updatedLayers: finalLayers,
     updatedSubstrate: substrate,
     updatedPoints: finalAllPoints,
     fittingResult: {
+      mainResultSource:'physical',execution,
       bsplineMethod:'m1_v3',winningStartGroup:winningCandidate.startGroup,
       physicalCandidates:evaluatedCandidates.map(c=>({modelId:c.modelId,startGroup:c.startGroup,rawMse:c.rawMse,weightedMse:c.weightedMse,thicknessNm:c.thickness,converged:c.converged,status:c.convergenceStatus})),
       genOsc:genOscByModel.find(g=>g.modelId===finalModelId),genOscByModel,

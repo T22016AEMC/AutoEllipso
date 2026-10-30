@@ -82,6 +82,19 @@ function OpticalPlot({kind,curves,view}:{kind:'n'|'k';curves:Curve[];view:PlotDi
   </div>;
 }
 
+export function OpticalComparisonCurves({result}:{result:FittingResult}) {
+  const curves=useMemo(()=>[
+    {name:'物理主結果',color:'var(--accent)',dashed:false,points:result.finalOpticalConstants??[]},
+    {name:'僅供對照（非因果自由形式）',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants??[]},
+  ],[result]);
+  const wavelengths=curves.flatMap(c=>c.points.map(p=>p.wavelength));
+  if(!wavelengths.length)return null;
+  const lo=Math.min(...wavelengths),hi=Math.max(...wavelengths);
+  const view:PlotDisplay={xRange:[lo,hi>lo?hi:lo+1],activePlot:'n',manualY:{},
+    onActivate:()=>{},onAutoRange:()=>{},kLog:false,onKLogChange:()=>{}};
+  return <div className="plot-grid"><OpticalPlot kind="n" curves={curves} view={view}/><OpticalPlot kind="k" curves={curves} view={view}/></div>;
+}
+
 export function OpticalConstantsPanel({project,busy,view}:{project:EllipsometryProject;busy:boolean;view:PlotDisplay}) {
   const [layer,setLayer]=useState(0);
   const {activeFitAois:ignored,...otherConfig}=project.fittingConfig;
@@ -89,16 +102,16 @@ export function OpticalConstantsPanel({project,busy,view}:{project:EllipsometryP
   const inputs=useMemo(()=>({}),[project.id,project.layers,project.ambient,project.substrate,project.experimentData?.filename,project.experimentData?.importedAt,configKey]);
   const cached=useRef<{inputs:object;result:FittingResult|null}|null>(null);
   // AOI-only selections clear the shared result; n/k is independent of those selections.
-  const result=project.fittingResult??(cached.current?.inputs===inputs?cached.current.result:null);
+  const result=project.fittingResult??(project.expert&&cached.current?.inputs===inputs?cached.current.result:null);
   useEffect(()=>{cached.current={inputs,result};},[inputs,result]);
   const selected=project.layers[layer]?layer:0;
   const curves=useMemo(()=>{
     if(busy||!result)return [];
     const entries:Curve[]=[];
     if(selected===0&&result.finalOpticalConstants?.length)entries.push({name:'物理模型',color:'var(--accent)',dashed:false,points:result.finalOpticalConstants});
-    if(selected===(result.freeFormModel?.primaryLayerIndex??0)&&result.freeFormOpticalConstants?.length)entries.push({name:'自由形式',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants});
+    if(project.expert&&selected===(result.freeFormModel?.primaryLayerIndex??0)&&result.freeFormOpticalConstants?.length)entries.push({name:'自由形式',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants});
     return entries.map(c=>({...c,points:[...c.points].sort((a,b)=>a.wavelength-b.wavelength)}));
-  },[result,selected,busy]);
+  },[result,selected,busy,project.expert]);
   return <section className="nk-section" aria-label="光學常數曲線">
     {project.layers.length>1&&<label className="nk-layer">層 <select aria-label="光學常數層" value={selected} onChange={event=>setLayer(Number(event.target.value))}>{project.layers.map((l,i)=><option key={l.id} value={i}>{l.name}</option>)}</select></label>}
     <div className="plot-grid"><OpticalPlot kind="n" curves={curves} view={view}/><OpticalPlot kind="k" curves={curves} view={view}/></div>

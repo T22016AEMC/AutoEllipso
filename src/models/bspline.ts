@@ -152,7 +152,12 @@ function getEffectiveKnotsAndCount(params:Record<string,number>,prefix:'N'|'K'):
   let defined=0;while(params[`${prefix}${defined}`]!==undefined&&defined<limit)defined++;
   const count=params._knotCount>=4?Math.min(limit,Math.round(params._knotCount)):
     defined>=4&&defined<limit?defined:8;
-  const knots=params._knot0!==undefined?Array.from({length:count},(_,i)=>params[`_knot${i}`]):generateAdaptiveKnots(190,900,count);
+  const automaticRange=params._fitWavelengthMin!==undefined||params._fitWavelengthMax!==undefined;
+  if(automaticRange&&!(Number.isFinite(params._fitWavelengthMin)&&Number.isFinite(params._fitWavelengthMax)&&params._fitWavelengthMin>0&&params._fitWavelengthMax>params._fitWavelengthMin))throw new Error('Invalid Automatic spline wavelength range');
+  // Automatic serializes its range; legacy Expert projects retain their existing fallback.
+  const knots=params._knot0!==undefined?Array.from({length:count},(_,i)=>params[`_knot${i}`]):automaticRange
+    ?Array.from({length:count},(_,i)=>params._fitWavelengthMin+(params._fitWavelengthMax-params._fitWavelengthMin)*i/(count-1))
+    :generateAdaptiveKnots(190,900,count);
   return {knots,count};
 }
 

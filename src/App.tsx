@@ -95,8 +95,11 @@ export default function App() {
   const [liveParams, setLiveParams] = useState<{ name: string; value: number }[]>([]);
   const [paramHistory, setParamHistory] = useState<{ [name: string]: number[] }>({});
   const [workflowProgress, setWorkflowProgress] = useState<WorkflowProgress | null>(null);
-  const [pipelineData, setPipelineData] = useState<any>(null);
-  const [finalOpticalConstants, setFinalOpticalConstants] = useState<{ wavelength: number; n: number; k: number }[]>([]);
+  const [pipelineCache,setPipelineCache]=useState<{result:EllipsometryProject['fittingResult'];data:any}|null>(null);
+  const pipelineData=project.fittingResult&&pipelineCache?.result===project.fittingResult?pipelineCache.data:null;
+  const finalOpticalConstants=project.fittingResult?.finalOpticalConstants??[];
+  useEffect(()=>{if(!project.expert&&project.automaticFit?.invalidation&&!project.fittingResult){setWorkflowProgress(null);setResultModalOpen(false);}},[project.expert,project.automaticFit,project.fittingResult]);
+  const requireCurrentFit=()=>{if(!project.expert&&project.automaticFit?.invalidation&&!project.fittingResult)throw new Error('Automatic 結果已失效，請重新擬合；驗證報告可查看失效原因。');};
   const shouldStopRef = useRef<boolean>(false);
 
   // Hidden file input for opening project JSON
@@ -148,8 +151,7 @@ export default function App() {
         if('stage' in progress){setWorkflowProgress(progress);if(progress.currentParams)recordProgressParams(progress.currentParams);}
         else if('paramValues' in progress)recordProgressParams(progress.paramValues);
       });
-      setFinalOpticalConstants(output.workflow?.finalOpticalConstants??[]);
-      setPipelineData(output.workflow?.pipelineData??null);setResultModalOpen(true);
+      setPipelineCache({result:output.project?.fittingResult??null,data:output.workflow?.pipelineData??null});setResultModalOpen(true);
     }catch(e){if(!(typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError'))alert('擬合失敗: '+String(e));}
     finally{automaticBusy.current=false;setIsFitting(false);}
   };
@@ -162,6 +164,7 @@ export default function App() {
   // Export Optical Constants (n, k) vs Wavelength CSV
   const handleExportNk = () => {
     try {
+      requireCurrentFit();
       if (!project.expert && project.fittingResult && finalOpticalConstants && finalOpticalConstants.length > 0) {
         const selected=defaultOpticalExport({...project.fittingResult,finalOpticalConstants});
         exportOpticalConstantsCsv(selected.points!,'AutoEllipso_optical_constants.csv',selected.source,project.fittingResult?.substrateOxide??describeSubstrateOxide(project.substrate),project.fittingResult??{},project.fittingResult?.genOsc);
@@ -198,6 +201,7 @@ export default function App() {
   // Export Fitted Curve CSV (AutoEllipso_fitted_curve.csv)
   const handleExportFittedCurve = async () => {
     try {
+      requireCurrentFit();
       exportFittedCurveCsv(await compute.ensureForward());
     } catch (err: any) {
       alert('匯出擬合曲線失敗: ' + err.message);
@@ -207,6 +211,7 @@ export default function App() {
   // Export Fitted Parameters JSON (AutoEllipso_fitted_parameters.json)
   const handleExportParametersJson = async () => {
     try {
+      requireCurrentFit();
       exportFittedParametersJson(await compute.ensureForward(), pipelineData);
     } catch (err: any) {
       alert('匯出擬合參數 JSON 失敗: ' + err.message);
@@ -216,6 +221,7 @@ export default function App() {
   // Export Full Fit Report CSV (Header with final thickness/parameters + Point-by-point columns)
   const handleExportFullReport = () => {
     try {
+      requireCurrentFit();
       const optMap = new Map<number, { n: number; k: number }>();
       if (finalOpticalConstants && finalOpticalConstants.length > 0) {
         for (const pt of finalOpticalConstants) {
@@ -321,7 +327,7 @@ export default function App() {
         setProject(loadedProj);
         setResultViewRevision(v=>v+1);
         setSelectedTarget(loadedProj.layers[0]?.id || 'ambient');
-        setPipelineData(null);setWorkflowProgress(null);setFinalOpticalConstants([]);setLiveCost(0);setPrevCost(null);setParamHistory({});setResultModalOpen(false);
+        setPipelineCache(null);setWorkflowProgress(null);setLiveCost(0);setPrevCost(null);setParamHistory({});setResultModalOpen(false);
         if (legacyProject) {
           await compute.ensureForward();
           if (sequence === importSequence.current) alert('此專案由舊版建立。舊版 Δ 計算慣例與量測儀器相反，模擬曲線已依新慣例重算；先前的擬合參數是在錯誤慣例下得到，請重新擬合。');
@@ -659,6 +665,11 @@ export default function App() {
           }}/></React.Suspense>}
       </section>
       <section id="automatic-mode-panel" className="mode-panel" role="tabpanel" aria-labelledby="automatic-mode-tab" hidden={mode !== 'automatic'}>
+      <div className="px-4 py-2 text-sm" role="status">
+        擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°；主結果：物理模型
+        {project.automaticFit?.invalidation&&<p role="alert" className="text-amber-400">上次 Automatic 結果已失效：{project.automaticFit.invalidation.reasons.join('、')}。請重新擬合；不沿用舊結果。</p>}
+        {project.fittingResult?.execution?.startingRange.warning&&<p role="alert" className="text-amber-400">{project.fittingResult.execution.startingRange.warning}</p>}
+      </div>
       <nav className="ui1-surface mobile-workspace-nav" aria-label="Workspace sections"><a href="#spectra-panel">Ψ/Δ 圖表</a><a href="#stack-panel">膜層</a><a href="#parameter-panel">參數</a></nav>
       <div className="workspace flex-1 flex overflow-hidden min-h-0">
         <SampleStackPanel
@@ -729,6 +740,8 @@ export default function App() {
         isOpen={strategyModalOpen}
         onClose={() => setStrategyModalOpen(false)}
         config={project.fittingConfig}
+        points={project.experimentData?.points??[]}
+        aois={project.experimentData?.angles??[]}
         onUpdateConfig={(newConfig) =>
           setProject((prev) => ({
             ...prev,
