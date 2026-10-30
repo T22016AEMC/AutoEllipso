@@ -34,6 +34,7 @@ type Refinement=Awaited<ReturnType<typeof refineFreeForm>>;
 /** Results are local until every step finishes; cancellation never publishes a partial selection. */
 export async function runFreeFormLadder(options:Parameters<typeof refineFreeForm>[0],mode:LadderSelection['mode'],
  onStep:(step:LadderStep,index:number,total:number)=>void) {
+ // Keep the existing 2n node-admission rule; NCS changes residual/statistical rows to 3n only.
  const N=2*options.points.length,settings=freeFormSteps(N),steps:LadderStep[]=[],results:Map<string,Refinement>=new Map();
  for(const [index,setting] of settings.entries()){
   if(options.shouldStop?.())throw new Error('使用者中止擬合');
@@ -43,7 +44,7 @@ export async function runFreeFormLadder(options:Parameters<typeof refineFreeForm
    if(options.shouldStop?.())throw new Error('使用者中止擬合');
    results.set(`${setting.count}/${setting.scale}`,out);
    step={...step,status:out.result.status,converged:out.result.converged,dof:out.statistics.dof,
-    rawRSS:out.metrics.rawMse*N,w:mode==='sigma'?out.metrics.mseWoollam:null,elapsedMs:out.elapsedMs};
+    rawRSS:options.objective==='ncs'?out.metrics.chiSquare:out.metrics.rawMse*N,w:mode==='sigma'?out.metrics.mseWoollam:null,elapsedMs:out.elapsedMs};
    step.legal=legalFreeForm(step,N);
   }catch(error){
    if(options.shouldStop?.())throw error;

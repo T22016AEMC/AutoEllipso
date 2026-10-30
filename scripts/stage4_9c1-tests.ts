@@ -49,8 +49,8 @@ export async function stage49c1Tests(test:Test){
   });
   await test('Stage4.9c1: default optical export uses lower raw MSE and physical ties',()=>{
     const p={wavelength:500,n:1.5,k:0},r:any={finalMse:0,finalOpticalConstants:[p],freeFormOpticalConstants:[{...p,n:1.6}],opticalModelComparison:{physical:{rawMse:2},freeForm:{rawMse:1}}};
-    assert.equal(defaultOpticalExport(r).source,'free_form');assert.equal(defaultOpticalExport(r).points![0].n,1.6);
-    assert.match(defaultOpticalExport(r).label,/預設：自由形式/);
+    assert.equal(defaultOpticalExport(r).source,'physical');assert.equal(defaultOpticalExport(r).points![0].n,1.5);
+    assert.match(defaultOpticalExport(r).label,/主結果.*預設.*物理模型/);
     r.opticalModelComparison.freeForm.rawMse=2;assert.equal(defaultOpticalExport(r).source,'physical');
     r.opticalModelComparison.freeForm.rawMse=3;assert.equal(defaultOpticalExport(r).source,'physical');
     const header=opticalConstantsCsv([p],'physical').split('\n')[0];assert.equal(header,'Wavelength,n,k,k_sigma,flag,source');

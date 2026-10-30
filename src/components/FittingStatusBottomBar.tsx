@@ -19,6 +19,7 @@ import { FittingResult } from '../types/ellipsometry';
 import { MultiAoiResidualMetrics, ResidualMetrics } from '../fitting/residual';
 
 interface FittingStatusBottomBarProps {
+  automaticObjective?:'ncs'|'psiDelta';
   metrics: MultiAoiResidualMetrics | ResidualMetrics;
   fittingResult: FittingResult | null;
   isFitting: boolean;
@@ -31,7 +32,7 @@ interface FittingStatusBottomBarProps {
 }
 
 export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
-  metrics,
+  metrics,automaticObjective,
   fittingResult,
   isFitting,
   currentIter,
@@ -60,7 +61,7 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
                 {isMultiAoi ? '全域多角度 (Multi-AOI) 擬合中...' : '最佳化擬合中...'} 迭代第 {currentIter} 次
               </span>
               <span className="text-slate-400 font-mono text-[11px]">
-                [MSE (Woollam): {liveCost.toFixed(5)} | 前次: {prevCost !== null && prevCost !== undefined ? prevCost.toFixed(5) : '—'}]
+                [{automaticObjective==='ncs'?'MSE(手冊定義,可與 CompleteEASE 比較)':'MSE (Woollam)'}: {liveCost.toFixed(5)} | 前次: {prevCost !== null && prevCost !== undefined ? prevCost.toFixed(5) : '—'}]
               </span>
             </div>
           ) : fittingResult ? (
@@ -111,7 +112,7 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
         {/* Center / Right: Numerical Statistical Metrics */}
         <div className="flex items-center space-x-3 font-mono">
           {/* Per-AOI MSE breakdown pills */}
-          {multiMetrics?.perAoi && Object.keys(multiMetrics.perAoi).length > 1 && (
+          {!fittingResult?.manualMse && multiMetrics?.perAoi && Object.keys(multiMetrics.perAoi).length > 1 && (
             <div className="hidden md:flex items-center space-x-1.5 text-[11px] border-r border-slate-800 pr-3">
               {Object.entries(multiMetrics.perAoi).map(([aoiStr, m]) => (
                 <span
@@ -126,15 +127,15 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
           )}
 
           <div className="flex items-center space-x-1 text-slate-400">
-            <span>MSE (Woollam):</span>
-            <span className="text-slate-100 font-bold">{(isFitting?liveCost:metrics.mseWoollam).toFixed(4)}</span>
-            <small>Raw MSE {metrics.rawMse.toFixed(4)} deg² · χ²ᵣ {metrics.reducedChiSquare.toFixed(4)}</small>
+            <span>{fittingResult?.manualMse?'MSE(手冊定義,可與 CompleteEASE 比較)':'MSE (Woollam)'}:</span>
+            <span className="text-slate-100 font-bold">{(isFitting?liveCost:fittingResult?.manualMse?fittingResult.manualMse.mse:metrics.mseWoollam)?.toFixed(4)??'—'}</span>
+            <small>Raw MSE {(fittingResult?.manualMse?fittingResult.rawMse??metrics.rawMse:metrics.rawMse).toFixed(4)} deg²{!fittingResult?.manualMse&&<> · χ²ᵣ {metrics.reducedChiSquare.toFixed(4)}</>}</small>
             <UnderdeterminedWarning value={metrics.underdetermined}/>
             {metrics.weightingWarning&&<small role="alert" title={metrics.weightingWarning} className="text-amber-300 max-w-56 truncate">{metrics.weightingWarning}</small>}
             {fittingResult?.converged===false&&<small className="text-amber-300">未收斂</small>}
           </div>
 
-          {'weightedMse' in metrics &&
+          {!fittingResult?.manualMse && 'weightedMse' in metrics &&
             metrics.weightedMse !== undefined &&
             Math.abs(metrics.weightedMse - (metrics.rawMse ?? metrics.mse)) > 1e-4 && (
               <div className="hidden lg:flex items-center space-x-1 text-slate-400 border-l border-slate-800 pl-2">

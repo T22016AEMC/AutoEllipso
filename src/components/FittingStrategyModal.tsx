@@ -69,7 +69,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
       ...config,
       sampleStructure: 'single_layer',
       fittingStrategy: 'aggressive',
-      targetMse: 10.0,
+      targetMse: 10.0,fitObjective:'ncs',
       maxOscillators: 3,
       knotCount: 40,
       maxBsplineKnots: 40,
@@ -121,6 +121,9 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
 
         {/* Content Body */}
         <div className="p-5 space-y-4 overflow-y-auto text-xs text-slate-200 divide-y divide-slate-800">
+          <label>擬合目標 <select aria-label="擬合目標" className="bg-slate-800" value={config.fitObjective??'ncs'} onChange={e=>onUpdateConfig({...config,fitObjective:e.target.value as 'ncs'|'psiDelta'})}>
+            <option value="ncs">NCS（手冊定義，預設）</option><option value="psiDelta">Ψ/Δ（舊行為，供對照）</option>
+          </select><p>NCS 不使用 σ、點權重或 Ψ/Δ 權重。</p></label>
           <div className="space-y-2">
             <p className="font-semibold">目前擬合範圍：{lo??'—'}–{hi??'—'} nm；AOI：{selectedAois.join(' / ')||'未選擇'}°</p>
             <div className="grid grid-cols-2 gap-3">
@@ -331,8 +334,8 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
 
           </div>
 
-          <label className="block pt-4 text-xs text-slate-300">擬合權重
-            <select aria-label="擬合權重" value={config.fitWeighting} onChange={e=>onUpdateConfig({...config,fitWeighting:e.target.value as FittingConfig['fitWeighting']})}
+          <label className="block pt-4 text-xs text-slate-300">擬合權重（僅 Ψ/Δ 對照使用）
+            <select disabled={(config.fitObjective??'ncs')==='ncs'} aria-label="擬合權重" value={config.fitWeighting} onChange={e=>onUpdateConfig({...config,fitWeighting:e.target.value as FittingConfig['fitWeighting']})}
               className="block w-full mt-1 bg-slate-800 border border-slate-700 rounded px-3 py-1.5">
               <option value="standard_deviation">依量測不確定度 σ（Woollam 標準，建議）</option>
               <option value="uniform">均勻權重</option><option value="psi_dominant">Ψ 優先</option>

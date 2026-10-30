@@ -95,12 +95,12 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
           <div className="result-metrics grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div className="p-3 surface-card rounded-lg border border-token">
               <span className="text-[10px] tone-muted uppercase font-mono block">
-                MSE (Woollam)
+                {fittingResult.manualMse?'MSE(手冊定義,可與 CompleteEASE 比較)':'MSE (Woollam)'}
               </span>
               <span
                 className="text-lg font-bold font-mono tone-primary"
               >
-                {fittingResult.mseWoollam?.toFixed(4)??'—'}
+                {(fittingResult.manualMse?.mse??fittingResult.mseWoollam)?.toFixed(4)??'—'}
               </span>
               <span className="text-[10px] tone-muted mt-0.5 block">Raw MSE {rawMse.toFixed(4)} deg² · χ²ᵣ {fittingResult.reducedChiSquare?.toFixed(4)??'—'}</span>
             </div>

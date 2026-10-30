@@ -1,3 +1,4 @@
+import {measurementResidual,FitObjective} from './measurementObjective';
 import type {Ambient,Layer,Substrate,EllipsometryDataPoint} from '../types/ellipsometry';
 import {modelRegistry} from '../modelRegistry/registry';
 import {calculatePoint} from '../solver/calculator';
@@ -18,7 +19,7 @@ export interface TransparentDisclosure {
 const median=(v:number[])=>{const s=[...v].sort((a,b)=>a-b);return s.length?(s[Math.floor(s.length/2)]+s[Math.floor((s.length-1)/2)])/2:0;};
 
 /** Independent k=0 fit on clones; diagnostic only, never selects or restricts the production fit. */
-export async function diagnoseTransparentResidual(options:{ambient:Ambient;layers:Layer[];substrate:Substrate;points:EllipsometryDataPoint[];primaryLayerIndex?:number;shouldStop?:()=>boolean}):Promise<TransparentDisclosure> {
+export async function diagnoseTransparentResidual(options:{objective?:FitObjective;ambient:Ambient;layers:Layer[];substrate:Substrate;points:EllipsometryDataPoint[];primaryLayerIndex?:number;shouldStop?:()=>boolean}):Promise<TransparentDisclosure> {
  let diagnostic:TransparentResidualDiagnostic;
  try {
   const {ambient,points}=options,index=options.primaryLayerIndex??0;
@@ -35,8 +36,9 @@ export async function diagnoseTransparentResidual(options:{ambient:Ambient;layer
   const residual=(v:number[])=>{film.thickness=v[0];['A','B','C'].forEach((k,i)=>film.parameters[k].current=v[i+1]);
    return points.flatMap(p=>{const c=calculatePoint(ambient,layers,substrate,p.wavelength,p.aoi);return [c.psiDeg-p.psiExp,circularDifferenceDeg(c.deltaDeg,p.deltaExp)];});};
   const supplied=points.every(p=>(p.psiSigma??0)>0&&(p.deltaSigma??0)>0&&Number.isFinite(p.psiSigma)&&Number.isFinite(p.deltaSigma));
-  const fit=await optimizeBoundedLM(vars,residual,{maxIterations:80,shouldStop:options.shouldStop,
-   residualWeights:supplied?points.flatMap(p=>[1/p.psiSigma!,1/p.deltaSigma!]):undefined});
+  const fitResidual=options.objective==='ncs'?(v:number[])=>{residual(v);return points.flatMap(p=>{const c=calculatePoint(ambient,layers,substrate,p.wavelength,p.aoi);return measurementResidual(c.psiDeg,c.deltaDeg,p,'ncs');});}:residual;
+  const fit=await optimizeBoundedLM(vars,fitResidual,{...(options.objective==='ncs'?{isAngularResidual:()=>false}:{}),maxIterations:80,shouldStop:options.shouldStop,
+   residualWeights:options.objective!=='ncs'&&supplied?points.flatMap(p=>[1/p.psiSigma!,1/p.deltaSigma!]):undefined});
   if(options.shouldStop?.())throw new Error('使用者中止擬合');
   if(!fit.converged)throw new Error('Independent k=0 Cauchy fit did not converge');
   const r=residual(fit.finalParams),energies=points.map(p=>1239.841984/p.wavelength),lo=Math.min(...energies),hi=Math.max(...energies),cut=hi-(hi-lo)/3;

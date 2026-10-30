@@ -39,9 +39,9 @@ export function freeFormCurve(wavelengths:number[],knots:number[],n:number[],k:n
   });
 }
 export function compareOpticalModels(free:OpticalConstantPoint[],physical:OpticalConstantPoint[],
-  freeMetrics:ResidualMetrics,physicalMetrics:ResidualMetrics,freeCount:number,physicalCount:number):OpticalModelComparison {
+  freeMetrics:ResidualMetrics,physicalMetrics:ResidualMetrics,freeCount:number,physicalCount:number,objective?:'ncs'|'psiDelta'):OpticalModelComparison {
   const summarize=(m:ResidualMetrics,count:number)=>{
-    const observations=2*m.totalPoints,rss=Math.max(1e-12,m.rawMse*observations);
+    const observations=(objective==='ncs'?3:2)*m.totalPoints,rss=Math.max(1e-12,objective==='ncs'?m.chiSquare:m.rawMse*observations);
     return {mseWoollam:m.mseWoollam,rawMse:m.rawMse,effectiveParameters:count,
       aic:observations*Math.log(rss/observations)+2*count,bic:observations*Math.log(rss/observations)+count*Math.log(observations)};
   };

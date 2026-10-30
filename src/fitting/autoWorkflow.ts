@@ -1,3 +1,4 @@
+import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,DEG2_TO_NCS,manualMse,bandMse} from './measurementObjective';
 import {diagnoseTransparentResidual} from './transparentResidual';
 import {automaticStartingRange} from './automaticRange';
 import {captureAutomaticExecution} from '../data/fitExecution';
@@ -56,9 +57,9 @@ import {
 import { modelRegistry } from '../modelRegistry/registry';
 import { calculateSpectrum, calculatePoint } from '../solver/calculator';
 import {
-  computeResidualMetrics,
+  computeResidualMetrics as legacyMetrics,
   computeMultiAoiResidualMetrics,
-  residualWeights,
+  residualWeights as legacyWeights,
   circularDifferenceDeg,
   findLargestResidualRegion,
 } from './residual';
@@ -577,15 +578,30 @@ export async function runAutomatedEllipsometryFit(
     shouldStop,
   } = options;
 
+  // 暫時換算，階段 3/5 依手冊重新檢討：25 (Cauchy rescue), 200 (B warning),
+  // targetMse ?? 10 (status/mismatch only, NEVER early stopping), 1e-3 (fresh cost difference).
+  // NCS compares RSS/(3n) against c*threshold; ratios (.25), ΔBIC=10 and LM numerics stay unchanged.
+  // The fresh cost-difference test is a heuristic: the residual bound does not bound differences of two costs.
+  const objective=resolvedObjective(config),useNcs=objective==='ncs',unit=useNcs?DEG2_TO_NCS:1;
+  const computeResidualMetrics:typeof legacyMetrics=(p,w,ps,de,m)=>objectiveMetrics(p,w,ps,de,m,objective);
+  const residualWeights:typeof legacyWeights=(p,c)=>objectiveWeights(p,c as FittingConfig,objective);
+  const thresholdDecisions:NonNullable<FittingResult['thresholdDecisions']>=[];
+  const recordThreshold=(name:string,rawValue:number,ncsValue:number,rawThreshold:number,less=false,inclusive=false)=>{
+    const ncsThreshold=DEG2_TO_NCS*rawThreshold;
+    thresholdDecisions.push({name,rawValue,ncsValue,rawThreshold,ncsThreshold,
+      psiDelta:less?(inclusive?rawValue<=rawThreshold:rawValue<rawThreshold):rawValue>rawThreshold,ncs:less?(inclusive?ncsValue<=ncsThreshold:ncsValue<ncsThreshold):ncsValue>ncsThreshold});
+  };
   const fitOxide=!!oxideThicknessVariable(inputSubstrate);
   const substrate=fitOxide?structuredClone(inputSubstrate):inputSubstrate;
   const oxideSeed=substrate.oxide?.thicknessNm;
-  const optimizeBoundedLM:typeof runBoundedLM=fitOxide?(v,r,o)=>optimizeWithSubstrateOxide(substrate,v,r,o??{}):runBoundedLM;
+  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,settings??{}):runBoundedLM(v,r,settings);};
   const logs: string[] = [];
   const log = (msg: string) => {
     logs.push(`[${new Date().toISOString().substring(11, 19)}] ${msg}`);
   };
 
+  // 暫時換算，階段 3/5 依手冊重新檢討。 targetMse remains a legacy degree² input.
+  // Equivalent manual threshold = 1000*sqrt(c*targetMse*3n/(3n-m)); not a fit-adequacy test.
   const TARGET_MSE = config.targetMse ?? 10.0;
   const isAggressiveMode = config.fittingStrategy !== 'standard';
   const psiWeight = config.psiWeight ?? 1.0;
@@ -781,8 +797,7 @@ export async function runAutomatedEllipsometryFit(
       const residuals: number[] = [];
       for (const pt of cauchyScanPts) {
         const calc = calculatePoint(ambient, cauchyLayers, substrate, pt.wavelength, pt.aoi);
-        residuals.push(calc.psiDeg - pt.psiExp);
-        residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
+        residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
       }
       return residuals;
     },
@@ -808,8 +823,7 @@ export async function runAutomatedEllipsometryFit(
       const residuals: number[] = [];
       for (const pt of cauchyRefinementPoints) {
         const calc = calculatePoint(ambient, cauchyLayers, substrate, pt.wavelength, pt.aoi);
-        residuals.push(calc.psiDeg - pt.psiExp);
-        residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
+        residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
       }
       return residuals;
     },
@@ -825,18 +839,25 @@ export async function runAutomatedEllipsometryFit(
           stageName: 'Cauchy 0-point Initialization',
           stepNumber: 2,
           progressPercent: 16 + Math.min(8, iter * 0.35),
-          currentMse: Math.sqrt(weightedCost!*2*cauchyRefinementPoints.length/Math.max(1,2*cauchyRefinementPoints.length-cauchyFullVars.length)),
+          currentMse: (useNcs?1000:1)*Math.sqrt(weightedCost!*(useNcs?3:2)*cauchyRefinementPoints.length/Math.max(1,(useNcs?3:2)*cauchyRefinementPoints.length-cauchyFullVars.length)),
           currentThickness: cauchyLayers[primaryLayerIndex].thickness,
-          message: `[2/8] Cauchy 優化中: 膜厚 = ${cauchyLayers[primaryLayerIndex].thickness.toFixed(2)} nm, Raw MSE = ${cost.toFixed(4)}`,
+          message: `[2/8] Cauchy 優化中: 膜厚 = ${cauchyLayers[primaryLayerIndex].thickness.toFixed(2)} nm, ${useNcs?'NCS mean squared residual':'Raw MSE'} = ${cost.toFixed(4)}`,
         });
       },
     }
   );
 
   // If full-spectrum Cauchy has large residual (strong UV absorption like TiO2), preserve long-wavelength normal-dispersion baseline
-  const useLongWlBaseline = cauchyFullOpt.finalRawMse > 25.0 && cauchyLongOpt.finalWeightedCost < cauchyFullOpt.finalWeightedCost * 0.25;
+  const auditCauchy=(v:number[],pts=cauchyRefinementPoints)=>{const l=structuredClone(cauchyLayers);l[primaryLayerIndex].thickness=v[0];['A','B','C'].forEach((k,i)=>l[primaryLayerIndex].parameters[k].current=v[i+1]);return calculateSpectrum(ambient,l,substrate,pts);};
+  const fullCauchyEval=auditCauchy(cauchyFullOpt.finalParams),longCauchyEval=auditCauchy(cauchyLongOpt.finalParams,cauchyScanPts);
+  const fullCauchyNcs=manualMse(fullCauchyEval),longCauchyNcs=manualMse(longCauchyEval);
+  recordThreshold('Cauchy full >25',legacyMetrics(fullCauchyEval).rawMse,manualMse(fullCauchyEval).rss/(3*fullCauchyEval.length),25);
+  const useLongWlBaseline = cauchyFullOpt.finalRawMse > 25.0*unit && cauchyLongOpt.finalWeightedCost < cauchyFullOpt.finalWeightedCost * 0.25;
   const chosenCauchyParams = useLongWlBaseline ? cauchyLongOpt.finalParams : cauchyFullOpt.finalParams;
 
+  thresholdDecisions.push({name:'Cauchy preserve long (combined)',rawValue:legacyMetrics(fullCauchyEval).rawMse,ncsValue:fullCauchyNcs.rss/(3*fullCauchyNcs.n),rawThreshold:25,ncsThreshold:25*DEG2_TO_NCS,
+    psiDelta:legacyMetrics(fullCauchyEval).rawMse>25&&legacyMetrics(longCauchyEval,config.fitWeighting,psiWeight,deltaWeight).weightedMse<legacyMetrics(fullCauchyEval,config.fitWeighting,psiWeight,deltaWeight).weightedMse*.25,
+    ncs:fullCauchyNcs.rss/(3*fullCauchyNcs.n)>25*DEG2_TO_NCS&&longCauchyNcs.rss/longCauchyNcs.n<fullCauchyNcs.rss/fullCauchyNcs.n*.25});
   const finalCauchyThickness = chosenCauchyParams[0];
   const finalCauchyA = chosenCauchyParams[1];
   const finalCauchyB = chosenCauchyParams[2];
@@ -949,7 +970,7 @@ export async function runAutomatedEllipsometryFit(
       stepNumber: 3,
       progressPercent: 26 + Math.min(19,stepIndex*2),
       bsplineKnots: stageKnotCount,
-      currentMse: activeBsplineMseWoollam,
+      currentMse: (useNcs?1000:1)*activeBsplineMseWoollam,
       currentThickness: activeBsplineThickness,
       message: `[3/8] B-spline M1/V3：範圍 ${rangeStep.lower.toFixed(1)}–${rangeStep.upper.toFixed(1)} nm，${stageKnotCount} 節點；膜厚與 n/k 聯立擬合...`,
     });
@@ -1025,9 +1046,9 @@ export async function runAutomatedEllipsometryFit(
     bsplineLayers[primaryLayerIndex].parameters = stageParamDict;
     bsplineLayers[primaryLayerIndex].thickness = activeBsplineThickness;
 
-    const mExpObs = Math.max(1, stageFittingPoints.length * 2);
-    const scaleN = Math.sqrt(mExpObs * lambdaN);
-    const scaleK = Math.sqrt(mExpObs * lambdaK);
+    const mExpObs = Math.max(1, stageFittingPoints.length * (useNcs?3:2));
+    const scaleN = Math.sqrt(mExpObs * lambdaN*unit);
+    const scaleK = Math.sqrt(mExpObs * lambdaK*unit);
 
     const bsplineExpResidualFn = (params: number[]) => {
       bsplineLayers[primaryLayerIndex].thickness = params[0];
@@ -1039,8 +1060,7 @@ export async function runAutomatedEllipsometryFit(
       const residuals: number[] = [];
       for (const pt of stageFittingPoints) {
         const calc = calculatePoint(ambient, bsplineLayers, substrate, pt.wavelength, pt.aoi);
-        residuals.push(calc.psiDeg - pt.psiExp);
-        residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
+        residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
       }
       return residuals;
     };
@@ -1074,9 +1094,9 @@ export async function runAutomatedEllipsometryFit(
           stepNumber: 3,
           progressPercent: 26 + Math.min(19,stepIndex*2+Math.min(1,iter*0.05)),
           bsplineKnots: stageKnotCount,
-          currentMse: Math.sqrt(weightedCost!*2*stageFittingPoints.length/Math.max(1,2*stageFittingPoints.length-stageVars.length)),
+          currentMse: (useNcs?1000:1)*Math.sqrt(weightedCost!*(useNcs?3:2)*stageFittingPoints.length/Math.max(1,(useNcs?3:2)*stageFittingPoints.length-stageVars.length)),
           currentThickness: bsplineLayers[primaryLayerIndex].thickness,
-          message: `[3/8] B-spline (${stageKnotCount} knots) #${iter}: d=${bsplineLayers[primaryLayerIndex].thickness.toFixed(2)} nm, Raw MSE=${rawMseVal.toFixed(4)}, Reg=${(regPenVal ?? 0).toFixed(4)}`,
+          message: `[3/8] B-spline (${stageKnotCount} knots) #${iter}: d=${bsplineLayers[primaryLayerIndex].thickness.toFixed(2)} nm, ${useNcs?'NCS mean squared residual':'Raw MSE'}=${rawMseVal.toFixed(4)}, Reg=${(regPenVal ?? 0).toFixed(4)}`,
         });
       },
     });
@@ -1094,8 +1114,8 @@ export async function runAutomatedEllipsometryFit(
     const stageEval = calculateSpectrum(ambient, bsplineLayers, substrate, stageFittingPoints);
     const stageEffectiveParameters=effectiveSplineParameters(stageVars,stageOpt.finalParams);
     const stageMetrics = computeResidualMetrics(stageEval, config.fitWeighting, psiWeight, deltaWeight, stageEffectiveParameters);
-    const bic=splineBic(2*stageFittingPoints.length,stageEffectiveParameters,stageMetrics.chiSquare,
-      stageMetrics.rawMse*2*stageFittingPoints.length,stageMetrics.weightingMode==='sigma');
+    const bic=splineBic((useNcs?3:2)*stageFittingPoints.length,stageEffectiveParameters,stageMetrics.chiSquare,
+      useNcs?stageMetrics.chiSquare:stageMetrics.rawMse*2*stageFittingPoints.length,stageMetrics.weightingMode==='sigma');
     const deltaBic=previousBic===undefined?null:previousBic-bic;
     const stageRawMse = stageMetrics.rawMse;
     const smoothInfo = computeBsplineSmoothness(stageN, stageK, lambdaN, lambdaK);
@@ -1201,9 +1221,9 @@ export async function runAutomatedEllipsometryFit(
   const finalBsplineThickness = activeBsplineThickness;
   const splineVector=[finalBsplineThickness,...activeNCoeffs,...activeKCoeffs];
   let freeFormStatistics=freeFormWarning?undefined:computeFitStatistics(bestSplineVariables.map(v=>({...v,splineCoefficient:/^[NK]\d+$/.test(v.id)})),
-    splineVector,bestSplineResidual,{weights:residualWeights(fittingPoints,config).weights,regularizationResidualsFn:bestSplineRegularization});
+    splineVector,bestSplineResidual,{...(useNcs?{isAngularResidual:()=>false}:{}),weights:residualWeights(fittingPoints,config).weights,regularizationResidualsFn:bestSplineRegularization});
   let freeFormModel=freeFormWarning?undefined:{primaryLayerIndex,layers:structuredClone(bsplineLayers),
-    variables:bestSplineVariables.map((v,i)=>({...v,value:splineVector[i]})),lambdaN,lambdaK};
+    variables:bestSplineVariables.map((v,i)=>({...v,value:splineVector[i]})),lambdaN:lambdaN*unit,lambdaK:lambdaK*unit};
   let freeFormCoefficientBounds=bestSplineVariables.filter(v=>v.id.startsWith('K')).map((v,i)=>{
     const value=activeKCoeffs[i],u=(value-v.min)/(v.max-v.min);
     return {id:v.id,value,min:v.min,max:v.max,boundaryHit:u<=FIT_NUMERICS.boundaryEpsilon||u>=1-FIT_NUMERICS.boundaryEpsilon};
@@ -1221,7 +1241,7 @@ export async function runAutomatedEllipsometryFit(
     stepNumber: 4,
     progressPercent: 46,
     bsplineKnots: activeKnots.length,
-    currentMse: activeBsplineMseWoollam,
+    currentMse: (useNcs?1000:1)*activeBsplineMseWoollam,
     currentThickness: finalBsplineThickness,
     message: '[4/8] B-spline 診斷：分離檢核 Raw MSE、平滑正則化懲罰項與總目標函數...',
   });
@@ -1235,7 +1255,7 @@ export async function runAutomatedEllipsometryFit(
   log(
     `[B-spline Diagnostic] Knots: ${activeKnots.length}, Thickness: ${finalBsplineThickness.toFixed(2)} nm, Raw MSE: ${bsplineFinalMse.toFixed(4)}, Reg Penalty: ${activeBsplineRegPenalty.toFixed(4)}, Total Objective: ${(bsplineFinalMse + activeBsplineRegPenalty).toFixed(4)}, Psi RMSE: ${bsplinePsiRmse.toFixed(3)}°, Delta RMSE: ${bsplineDeltaRmse.toFixed(3)}°`
   );
-  if (bsplineFinalMse > 200.0) {
+  if ((useNcs?bsplineMetrics.weightedMse:bsplineFinalMse) > 200.0*unit) {
     log(`⚠️ [B-spline 診斷警告] B-spline 本身無法擬合 (Raw MSE > 200)。問題在於實驗數據品質、AOI 偏差、基板模型或薄膜厚度盆地，而非振盪子模型選擇。`);
   }
 
@@ -1447,8 +1467,7 @@ export async function runAutomatedEllipsometryFit(
           const r: number[] = [];
           for (const pt of fastScanPoints) {
             const c = calculatePoint(ambient, relaxLayers, substrate, pt.wavelength, pt.aoi);
-            r.push(c.psiDeg - pt.psiExp);
-            r.push(circularDifferenceDeg(c.deltaDeg, pt.deltaExp));
+            r.push(...measurementResidual(c.psiDeg,c.deltaDeg,pt,objective));
           }
           return r;
         },
@@ -1583,8 +1602,7 @@ export async function runAutomatedEllipsometryFit(
         const residuals: number[] = [];
         for (const pt of ptsForStart) {
           const calc = calculatePoint(ambient, startLayers, substrate, pt.wavelength, pt.aoi);
-          residuals.push(calc.psiDeg - pt.psiExp);
-          residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
+          residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
         }
         return residuals;
       };
@@ -1602,12 +1620,12 @@ export async function runAutomatedEllipsometryFit(
               stageName: `物理多起點 ${startGroup}：${cModelDef.name}`,
               stepNumber: 7,
               progressPercent: 68 + Math.min(20, Math.round(((startIdx + 1) / minIndependentStarts) * 20)),
-              currentMse: Math.sqrt(weightedCost!*2*ptsForStart.length/Math.max(1,2*ptsForStart.length-activeVars.length)),
+              currentMse: (useNcs?1000:1)*Math.sqrt(weightedCost!*(useNcs?3:2)*ptsForStart.length/Math.max(1,(useNcs?3:2)*ptsForStart.length-activeVars.length)),
               currentThickness: startLayers[primaryLayerIndex].thickness,
               currentModelName: cModelDef.name,
               multiStartRun: startIdx + 1,
               totalMultiStartRuns: minIndependentStarts,
-              message: `[7/8] [${cModelDef.name}] Start #${startIdx + 1}/${minIndependentStarts}: d = ${startLayers[primaryLayerIndex].thickness.toFixed(2)} nm, Raw MSE = ${cost.toFixed(4)}`,
+              message: `[7/8] [${cModelDef.name}] Start #${startIdx + 1}/${minIndependentStarts}: d = ${startLayers[primaryLayerIndex].thickness.toFixed(2)} nm, ${useNcs?'NCS mean squared residual':'Raw MSE'} = ${cost.toFixed(4)}`,
             });
           }
         },
@@ -1682,8 +1700,7 @@ export async function runAutomatedEllipsometryFit(
           const residuals: number[] = [];
           for (const pt of fittingPoints) {
             const calc = calculatePoint(ambient, polishLayers, substrate, pt.wavelength, pt.aoi);
-            residuals.push(calc.psiDeg - pt.psiExp);
-            residuals.push(circularDifferenceDeg(calc.deltaDeg, pt.deltaExp));
+            residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
           }
           return residuals;
         },
@@ -1819,7 +1836,7 @@ export async function runAutomatedEllipsometryFit(
     (p) => activeAois.includes(p.aoi) && p.wavelength >= fitWlMin && p.wavelength <= fitWlMax
   );
 
-  const numActiveParams=winningCandidate.parametersRecord.length;
+  const numActiveParams=useNcs?winningCandidate.parametersRecord.filter(p=>p.fitted&&p.max>p.min).length:winningCandidate.parametersRecord.length;
 
   const finalMetrics = computeResidualMetrics(
     finalFittingPoints,
@@ -1831,15 +1848,18 @@ export async function runAutomatedEllipsometryFit(
   const { psiRmse: finalPsiRmse, deltaRmse: finalDeltaRmse } = computePsiDeltaRmse(finalFittingPoints);
 
   // Check discrepancy between optimizer state and fresh recalculation
-  const discrepancy = Math.abs(finalMetrics.rawMse - winningCandidate.rawMse);
-  const freshCalculationVerified = discrepancy < 1e-3;
+  const winningNcs=manualMse(winningCandidate.points);
+  const rawDiscrepancy=Math.abs(finalMetrics.rawMse-winningCandidate.rawMse);
+  const ncsDiscrepancy=Math.abs(manualMse(finalFittingPoints).rss/(3*finalFittingPoints.length)-winningNcs.rss/(3*winningNcs.n));
+  const discrepancy = useNcs?ncsDiscrepancy:rawDiscrepancy;
+  const freshCalculationVerified = discrepancy < 1e-3*unit;
   if (!freshCalculationVerified) {
     log(`⚠️ 數值警告: 正向回算與優化器終態存在數值差異 (${discrepancy.toExponential(2)})`);
   }
 
   // Physical Model Mismatch Diagnostic:
   // If B-spline MSE <= TARGET_MSE, but Physical Model MSE > TARGET_MSE:
-  const isPhysicalModelMismatch = bsplineFinalMse <= TARGET_MSE && finalMetrics.rawMse > TARGET_MSE;
+  const isPhysicalModelMismatch = (useNcs?bsplineMetrics.weightedMse:bsplineFinalMse) <= TARGET_MSE*unit && (useNcs?finalMetrics.weightedMse:finalMetrics.rawMse) > TARGET_MSE*unit;
   if (isPhysicalModelMismatch) {
     log(
       `⚠️ 【Physical Model Mismatch 警示】B-spline 能精準擬合實驗資料 (MSE = ${bsplineFinalMse.toFixed(2)})，但當前物理模型【${finalModelDef.name}】無法以現有振盪子數目充份再現光學常數。建議增加振盪子複雜度 (+1 oscillator)！`
@@ -1891,13 +1911,13 @@ export async function runAutomatedEllipsometryFit(
       const l=statisticsLayers.find(l=>l.id===record.layerId)!;
       if(record.paramId==='thickness')l.thickness=vector[i];else l.parameters[record.paramId].current=vector[i];});
     return finalFittingPoints.flatMap(pt=>{const c=calculatePoint(ambient,statisticsLayers,substrate,pt.wavelength,pt.aoi);
-      return [c.psiDeg-pt.psiExp,circularDifferenceDeg(c.deltaDeg,pt.deltaExp)];});
-  },{weights:residualWeights(finalFittingPoints,config).weights});
+      return measurementResidual(c.psiDeg,c.deltaDeg,pt,objective);});
+  },{...(useNcs?{isAngularResidual:()=>false}:{}),weights:residualWeights(finalFittingPoints,config).weights});
   let selectedFreeMetrics=computeResidualMetrics(bsplineEval,config.fitWeighting,psiWeight,deltaWeight,freeFormStatistics?.covariance.ids.length??0);
   const freeFormRefinement:FreeFormRefinement=freeFormWarning?{skipped:true,warning:freeFormWarning}:
     {origin:'ladder',ladder:{mseWoollam:selectedFreeMetrics.mseWoollam,rawMse:selectedFreeMetrics.rawMse}};
   if(freeFormWarning) {
-    const skipped=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,thicknessBounds:{min:tMin,max:tMax},shouldStop},
+    const skipped=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,objective,thicknessBounds:{min:tMin,max:tMax},shouldStop},
       finalMetrics.weightingMode==='sigma'?'sigma':'sigmaHat',()=>{});
     freeFormRefinement.ladderV2=skipped.selection;
   }
@@ -1907,8 +1927,8 @@ export async function runAutomatedEllipsometryFit(
     try {
       // The existing M2 is the identical (40,1) source; reuse it instead of fitting it twice.
       const fullLadder=freeFormSteps(2*fittingPoints.length)[0].count===40;
-      const sigma=finalMetrics.weightingMode==='sigma',N=2*fittingPoints.length;
-      const ladder=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,
+      const sigma=finalMetrics.weightingMode==='sigma',N=(useNcs?3:2)*fittingPoints.length;
+      const ladder=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,objective,
         outputWavelengths:freeWavelengths,thicknessBounds:{min:tMin,max:tMax},shouldStop},sigma?'sigma':'sigmaHat',(step,index,total)=>{
           reportProgress({stage:'stage_free_form_refine',stageName:'自由形式階梯',stepNumber:8,
             progressPercent:96+2*(index+1)/total,currentThickness:finalThickness,
@@ -1920,7 +1940,7 @@ export async function runAutomatedEllipsometryFit(
         status:refined.result.status,iterations:refined.result.iterations,elapsedMs:refined.elapsedMs};
       freeFormRefinement.ladderV2=ladder.selection;
       const score=(metrics:typeof selectedFreeMetrics)=>sigma?metrics.mseWoollam:
-        ladder.selection.sigmaHat2===null||metrics.dof<=0?null:Math.sqrt(metrics.rawMse*N/ladder.selection.sigmaHat2/metrics.dof);
+        ladder.selection.sigmaHat2===null||metrics.dof<=0?null:Math.sqrt((useNcs?metrics.chiSquare:metrics.rawMse*N)/ladder.selection.sigmaHat2/metrics.dof);
       const oldScore=score(selectedFreeMetrics),seedScore=refined?score(refined.metrics):null,newScore=ladder.output?score(ladder.output.metrics):null;
       freeFormRefinement.comparisonScores={ladder:oldScore,physical_seeded:seedScore,ladder_v2:newScore};
       freeFormRefinement.origin=refined?chooseFreeFormOrigin(oldScore??Infinity,seedScore??Infinity):'ladder';
@@ -1954,9 +1974,13 @@ export async function runAutomatedEllipsometryFit(
   const physicalComparisonCurve=freeWavelengths.map(wavelength=>({wavelength,...finalModelDef.calculate(wavelength,finalParamRecord)}));
   const opticalModelComparison=freeFormOpticalConstants?compareOpticalModels(freeFormOpticalConstants,physicalComparisonCurve,
     selectedFreeMetrics,
-    computeResidualMetrics(finalFittingPoints,config.fitWeighting,psiWeight,deltaWeight,physicalCount),freeCount,physicalCount):undefined;
+    computeResidualMetrics(finalFittingPoints,config.fitWeighting,psiWeight,deltaWeight,physicalCount),freeCount,physicalCount,objective):undefined;
 
-  const targetAchieved = finalMetrics.rawMse < TARGET_MSE;
+  recordThreshold('targetMse',finalMetrics.rawMse,manualMse(finalFittingPoints).rss/(3*finalFittingPoints.length),TARGET_MSE,true);
+  recordThreshold('B <= targetMse',bsplineFinalMse,manualMse(bsplineEval).rss/(3*bsplineEval.length),TARGET_MSE,true,true);
+  recordThreshold('B diagnostic',bsplineFinalMse,manualMse(bsplineEval).rss/(3*bsplineEval.length),200);
+  recordThreshold('fresh verification',rawDiscrepancy,ncsDiscrepancy,1e-3,true);
+  const targetAchieved = (useNcs?finalMetrics.weightedMse:finalMetrics.rawMse) < TARGET_MSE*unit;
   const finalStatus: FittingResult['status'] = targetAchieved ? 'target_achieved' : 'target_not_achieved';
 
   const statusMsg = `MSE_W=${finalMetrics.mseWoollam.toPrecision(6)}；Raw MSE=${finalMetrics.rawMse.toPrecision(6)} deg²；fitAdequacy=${physicalAdequacy.fitAdequacy}；${physicalAdequacy.warning??'依量測 σ 與 reduced χ² 評估為充分'}；模型：${finalModelDef.name}；膜厚：${finalThickness.toFixed(2)} nm`;
@@ -1970,7 +1994,7 @@ export async function runAutomatedEllipsometryFit(
     stageName: 'Fitting Completed',
     stepNumber: 8,
     progressPercent: 100,
-    currentMse: finalMetrics.mseWoollam,
+    currentMse: (useNcs?1000:1)*finalMetrics.mseWoollam,
     currentRmse: finalMetrics.rawRmse,
     currentThickness: finalThickness,
     currentModelName: finalModelDef.name,
@@ -2037,7 +2061,7 @@ export async function runAutomatedEllipsometryFit(
     freshCalculationVerified,
   };
 
-  const transparentDisclosure=await diagnoseTransparentResidual({ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
+  const transparentDisclosure=await diagnoseTransparentResidual({objective,ambient,layers:finalLayers,substrate,points:finalFittingPoints,primaryLayerIndex,shouldStop});
   execution.completedAt=new Date().toISOString();
   execution.summary={thicknessNm:finalLayers.map(l=>l.thickness),rawMse:finalMetrics.rawMse,mseWoollam:finalMetrics.mseWoollam,mainResultSource:'physical'};
 
@@ -2059,6 +2083,7 @@ export async function runAutomatedEllipsometryFit(
       freeFormStatistics,freeFormOpticalConstants,freeFormCoefficientBounds,opticalModelComparison,freeFormModel,
       finalOpticalConstants:physicalComparisonCurve.map(p=>({...p,fitAdequacy:physicalAdequacy.fitAdequacy,underdetermined:finalMetrics.underdetermined})),
       underdetermined:finalMetrics.underdetermined,freeFormUnderdetermined:selectedFreeMetrics.underdetermined,
+      fitObjective:objective,objectiveDefaulted:config.fitObjective===undefined,manualMse:manualMse(finalFittingPoints,numActiveParams),bandMse:bandMse(finalFittingPoints),thresholdDecisions,
       mseWoollam:finalMetrics.mseWoollam,reducedChiSquare:finalMetrics.reducedChiSquare,chiSquare:finalMetrics.chiSquare,dof:finalMetrics.dof,
       weightingMode:finalMetrics.weightingMode,weightingWarning:finalMetrics.weightingWarning,converged:winningCandidate.converged,improved:winningCandidate.improved,convergenceStatus:winningCandidate.convergenceStatus,
       perAoiMseWoollam:Object.fromEntries(Object.entries(computeMultiAoiResidualMetrics(finalFittingPoints,activeAois,config.fitWeighting,psiWeight,deltaWeight,numActiveParams).perAoi).map(([a,m])=>[a,m.mseWoollam])),

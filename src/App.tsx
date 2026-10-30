@@ -724,6 +724,7 @@ export default function App() {
 
       {/* Bottom Status & Optimizer Metrics Bar */}
       <FittingStatusBottomBar
+        automaticObjective={project.expert?undefined:project.fittingConfig.fitObjective??'ncs'}
         metrics={residualMetrics}
         fittingResult={project.fittingResult}
         isFitting={isFitting}

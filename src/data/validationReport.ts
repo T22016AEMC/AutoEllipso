@@ -1,3 +1,4 @@
+import {resolvedObjective,DEG2_TO_NCS} from '../fitting/measurementObjective';
 import type {EllipsometryProject} from '../types/ellipsometry';
 import {isGenOscParameterization} from '../fitting/genOscWorkflow';
 import {APP_VERSION,BUILD_COMMIT,BUILD_TIME} from '../version';
@@ -15,14 +16,19 @@ export function createValidationReport(project:EllipsometryProject) {
   const comparison=calculateSpectrum(project.ambient,project.layers,project.substrate,input);
   if(comparison.some(p=>![p.psiExp,p.deltaExp,p.psiCalc,p.deltaCalc].every(Number.isFinite)))throw new Error('Validation report requires finite measured and calculated spectra');
   const metrics=computeMultiAoiResidualMetrics(comparison,project.fittingConfig.activeFitAois,project.fittingConfig.fitWeighting,project.fittingConfig.psiWeight,project.fittingConfig.deltaWeight,project.fittingResult?.numParameters??project.fittingResult?.parameters.filter(p=>p.fitted).length??0);
-  const assessment=fitAssessment({...project.fittingResult,weightingMode:metrics.weightingMode});
+  const ncsResult=project.fittingResult?.fitObjective==='ncs'?project.fittingResult:undefined;
+  const assessment=fitAssessment({...project.fittingResult,weightingMode:ncsResult?'uniform':metrics.weightingMode});
   const wavelengths=Array.from(new Set(input.map(p=>p.wavelength))).sort((a,b)=>a-b);
   return {
-    ...(!project.expert?{mainResultSource:'physical' as const,
+    ...(!project.expert?{fitObjective:project.fittingResult?.fitObjective??resolvedObjective(project.fittingConfig),objectiveDefaulted:project.fittingResult?.objectiveDefaulted??project.fittingConfig.fitObjective===undefined,
+    manualMse:project.fittingResult?.manualMse??null,bandMse:project.fittingResult?.bandMse??null,n:project.fittingResult?.manualMse?.n??null,m:project.fittingResult?.manualMse?.m??null,MSE:project.fittingResult?.manualMse?.mse??null,thresholdDecisions:project.fittingResult?.thresholdDecisions,mainResultSource:'physical' as const,
     resultStatus:project.fittingResult?'valid':project.automaticFit?.invalidation?'invalidated':'unfitted',
     automaticExecution:project.fittingResult?.execution??project.automaticFit?.execution??null,
     currentFittingConfig:structuredClone(project.fittingConfig),
     mainResultSummary:project.fittingResult?.execution?.summary??null,
+    rawMse:project.fittingResult?.rawMse??null,
+    targetMseConversion:{status:'暫時換算，階段 3/5 依手冊重新檢討',legacyDegreeSquared:project.fittingResult?.execution?.fittingConfig.targetMse??project.fittingConfig.targetMse??10,
+      manualMseThreshold:project.fittingResult?.manualMse&&project.fittingResult.manualMse.dof>0?1000*Math.sqrt(DEG2_TO_NCS*(project.fittingResult.execution?.fittingConfig.targetMse??10)*3*project.fittingResult.manualMse.n/project.fittingResult.manualMse.dof):null},manualMseDefinition:'sqrt(NCS RSS/(3n-m))*1000; n counts wavelength × AOI; sigma and weights ignored; band MSE uses 3nb without m',
     invalidation:project.automaticFit?.invalidation??null,
     historicalAutomaticResult:project.automaticFit?.invalidation?project.automaticFit.result:undefined}:{}),
     bsplineMethod:project.fittingResult?.bsplineMethod,
@@ -55,8 +61,9 @@ export function createValidationReport(project:EllipsometryProject) {
       finalThicknessNm:layer.thickness,selectedPhysicalModel:{id:layer.modelId,name:modelRegistry.get(layer.modelId)?.name},oscillatorParameters:layer.parameters,
       containsNoncausalCorrection:layer.modelId==='bspline'||!!layer.parameters._baseEnabled?.current||Object.keys(layer.parameters).some(key=>/^p\d+_type$/.test(key)&&layer.parameters[key].current===4&&layer.parameters[key.replace('_type','_enabled')]?.current),
       finalNk:wavelengths.map(wavelength=>{const optical=modelRegistry.get(layer.modelId)!.calculate(wavelength,values(layer));return {wavelength,...optical};})})),
-    mseWoollam:metrics.mseWoollam,reducedChiSquare:metrics.reducedChiSquare,chiSquare:metrics.chiSquare,dof:metrics.dof,
-    weightingMode:metrics.weightingMode,weightingWarning:metrics.weightingWarning,converged:project.fittingResult?.converged??false,
+    mseWoollam:ncsResult?.mseWoollam??metrics.mseWoollam,reducedChiSquare:ncsResult?.reducedChiSquare??metrics.reducedChiSquare,chiSquare:ncsResult?.chiSquare??metrics.chiSquare,dof:ncsResult?.dof??metrics.dof,
+    psiDeltaComparisonMetrics:ncsResult?metrics:undefined,
+    weightingMode:ncsResult?'uniform':metrics.weightingMode,weightingWarning:ncsResult?.weightingWarning??metrics.weightingWarning,converged:project.fittingResult?.converged??false,
     perAoiMseWoollam:Object.fromEntries(Object.entries(metrics.perAoi).map(([a,m])=>[a,m.mseWoollam])),
     finalRawMse:metrics.rawMse,psiRmse:Math.sqrt(metrics.psiMse),deltaRmse:Math.sqrt(metrics.deltaMse),individualAoiMse:metrics.perAoi,
     finalComparison:comparison,fittingStatus:project.fittingResult?.convergenceStatus??(project.automaticFit?.invalidation?'invalidated':'manual'),legacyStatusDeprecated:true,fittingResult:project.fittingResult,

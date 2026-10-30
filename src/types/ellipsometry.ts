@@ -149,6 +149,7 @@ export interface ExperimentDataset {
 }
 
 export interface FittingConfig {
+  fitObjective?: 'ncs'|'psiDelta'; // Automatic only; absent resolves to ncs.
   maxIterations: number;
   tolerance: number; // stopping criteria on gradient or residual reduction
   dampingFactor: number; // initial Levenberg-Marquardt lambda
@@ -203,6 +204,11 @@ export interface AutomaticPipelineDisclosure {
 }
 
 export interface FittingResult extends TransparentDisclosure, AutomaticPipelineDisclosure {
+  fitObjective?: 'ncs'|'psiDelta';
+  objectiveDefaulted?:boolean;
+  manualMse?:import('../fitting/measurementObjective').ManualMse;
+  bandMse?:ReturnType<typeof import('../fitting/measurementObjective').bandMse>;
+  thresholdDecisions?:{name:string;rawValue:number;ncsValue:number;rawThreshold:number;ncsThreshold:number;psiDelta:boolean;ncs:boolean}[];
   mainResultSource?: 'physical';
   execution?: AutomaticExecution;
   genOsc?:import('../fitting/genOscWorkflow').GenOscResult;
