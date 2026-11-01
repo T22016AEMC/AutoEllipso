@@ -3,6 +3,11 @@ import {circularDifferenceDeg,computeResidualMetrics,residualWeights} from './re
 
 export type FitObjective='ncs'|'psiDelta';
 export const resolvedObjective=(config:Pick<FittingConfig,'fitObjective'>):FitObjective=>config.fitObjective??'ncs';
+export const targetMseUnit=(objective:FitObjective)=>objective==='ncs'?'手冊 MSE（×1000）':'Raw MSE（deg²）';
+export function meetsTarget(points:EllipsometryDataPoint[],m:number,objective:FitObjective,target=10,inclusive=false) {
+ const value=objective==='ncs'?manualMse(points,m).mse:computeResidualMetrics(points).rawMse;
+ return value!==null&&(inclusive?value<=target:value<target);
+}
 // 暫時換算，階段 3/5 依手冊重新檢討。 Global chord bound, NOT an equivalence:
 // ||vE-vG||² <= 4(π/180)²(δΨ²+δΔ²), hence RSS/(3n) <= c * Raw MSE.
 // A converted threshold is looser. Apply c also to degree² regularization penalties.

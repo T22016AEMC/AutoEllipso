@@ -12,6 +12,7 @@ import { Complex } from '../optics/complex';
 import { modelRegistry } from '../modelRegistry/registry';
 import { solveEllipsometryTMM, LayerOpticalState, SolverResult } from './transferMatrix';
 import {expandSubstrateOxide} from './substrateOxide';
+import {measuredSubstrateIndex} from './measuredSubstrate';
 
 /**
  * Extract active optical constants for a given layer at a specific wavelength
@@ -39,8 +40,9 @@ export function evaluateLayerOpticalConstants(
  */
 export function evaluateSubstrateOpticalConstants(
   substrate: Substrate,
-  wavelengthNm: number
+  wavelengthNm: number,aoiDeg?:number
 ): Complex {
+  if(substrate.measured)return measuredSubstrateIndex(substrate.measured,wavelengthNm,aoiDeg);
   const model = modelRegistry.get(substrate.modelId);
   if (!model) {
     throw new Error(`Unknown substrate model ID: ${substrate.modelId}`);
@@ -66,7 +68,9 @@ export function calculatePoint(
   aoiDeg: number
 ): SolverResult {
   const ambientN = new Complex(ambient.n, ambient.k);
-  const substrateN = evaluateSubstrateOpticalConstants(substrate, wavelengthNm);
+  if(substrate.measured&&substrate.oxide?.enabled)throw new Error('實測裸晶圓基板已包含表面效應，不另加氧化層');
+  if(substrate.measured?.kind==='pseudo'&&(substrate.measured.ambient.n!==ambient.n||substrate.measured.ambient.k!==ambient.k))throw new Error('逐角度基板的反算環境與薄膜環境不一致，請重新匯入裸晶圓');
+  const substrateN = evaluateSubstrateOpticalConstants(substrate, wavelengthNm,aoiDeg);
 
   const layerStates: LayerOpticalState[] = layers.map((l) => ({
     thicknessNm: l.thickness,

@@ -60,12 +60,15 @@ export async function refineFreeForm(options:{ambient:Ambient;layers:Layer[];sub
   ...k.map((value,i)=>({id:'K'+i,name:'K'+i,value:Math.max(K_MIN,Math.min(K_MAX,value)),min:K_MIN,max:K_MAX}))];
  const ambientN=new Complex(ambient.n,ambient.k);
  const groups=wavelengths.map((w,j)=>({w,base:expandSubstrateOxide(layers.map(l=>({thicknessNm:l.thickness,N:evaluateLayerOpticalConstants(l,w)})),substrate,w),
-  substrate:evaluateSubstrateOpticalConstants(substrate,w),basis:basis[j],points:points.filter(p=>p.wavelength===w)}));
+  substrate:substrate.measured?.kind==='pseudo'?undefined:evaluateSubstrateOpticalConstants(substrate,w),
+  // Per-AOI measured half-spaces share spline coefficients, never substrate optical constants.
+  substratesByAoi:substrate.measured?.kind==='pseudo'?new Map([...new Set(points.filter(p=>p.wavelength===w).map(p=>p.aoi))].map(a=>[a,evaluateSubstrateOpticalConstants(substrate,w,a)])):undefined,
+  basis:basis[j],points:points.filter(p=>p.wavelength===w)}));
  const orderedPoints=groups.flatMap(g=>g.points),weighting=objectiveWeights(orderedPoints,config,objective);
  const predictions=(p:number[])=>groups.flatMap(g=>{
   const nv=g.basis.reduce((s,b,i)=>s+b*p[i+1],0),kv=g.basis.reduce((s,b,i)=>s+b*p[count+i+1],0);
   const states=g.base.map((state,i)=>i===primaryLayerIndex?{thicknessNm:p[0],N:new Complex(nv,kv)}:state);
-  return g.points.flatMap(pt=>{const c=solveEllipsometryTMM(ambientN,states,g.substrate,g.w,pt.aoi);return [{...pt,psiCalc:c.psiDeg,deltaCalc:c.deltaDeg}];});
+  return g.points.flatMap(pt=>{const c=solveEllipsometryTMM(ambientN,states,g.substrate??g.substratesByAoi!.get(pt.aoi)!,g.w,pt.aoi);return [{...pt,psiCalc:c.psiDeg,deltaCalc:c.deltaDeg}];});
  });
  const residual=(p:number[])=>predictions(p).flatMap(pt=>measurementResidual(pt.psiCalc,pt.deltaCalc,pt,objective));
  const regularization=(p:number[])=>{

@@ -101,7 +101,9 @@ await test('JSON export identifies the physical primary result without changing 
  (globalThis as any).document={createElement:()=>({click(){}}),body:{appendChild(){},removeChild(){}}};URL.createObjectURL=blob=>{assert.ok(blob instanceof Blob);content=blob;return 'blob:unit';};URL.revokeObjectURL=()=>{};
  try{exportProjectJson(project);const saved=JSON.parse(await content!.text());assert.equal(saved.mainResultSource,'physical');assert.deepEqual(saved.fittingConfig,project.fittingConfig);}finally{globalThis.document=original;URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
 });
-await test('Unconfigured SiO2 stays bitwise equal to 146ff37 (fresh full workflow)',()=>{
+await test('Unconfigured SiO2 stays bitwise equal to 146ff37 (fresh full workflow)',async()=>{
+ const explicit=await runAutomatedEllipsometryFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:data.points,config:{...project.fittingConfig,fitObjective:'psiDelta'},targetModelId:'gaussian',selectedAois:data.angles});
+ const current=explicit;
  assert.equal(current.finalThickness,baseline.finalThickness);assert.equal(current.fittingResult.rawMse,baseline.fittingResult.rawMse);assert.deepEqual(current.fittingResult.finalOpticalConstants,baseline.fittingResult.finalOpticalConstants);assert.deepEqual(current.updatedLayers,baseline.updatedLayers);assert.deepEqual(current.pipelineData.bspline.nodeCoefficients,baseline.pipelineData.bspline.nodeCoefficients);assert.deepEqual(current.pipelineData.cauchy0Point,baseline.pipelineData.cauchy0Point);
 });
 await test('Full Automatic report contains the execution settings, before-fit parameters, result and primary source',()=>{

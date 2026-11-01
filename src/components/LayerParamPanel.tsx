@@ -1,3 +1,4 @@
+import {MeasuredSubstrateControls} from './MeasuredSubstrateControls';
 /**
  * Layer Parameters Panel (Right Sidebar)
  * Dynamically renders optical model parameters based strictly on ModelRegistry definitions.
@@ -5,12 +6,13 @@
  */
 import React from 'react';
 import { Sliders, HelpCircle, Check, Info, ChevronDown, ChevronUp } from 'lucide-react';
-import { Layer, Ambient, Substrate, ParameterValue } from '../types/ellipsometry';
+import { Layer, Ambient, Substrate, ParameterValue, EllipsometryDataPoint } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
 import { materialRegistry } from '../materialRegistry/materialRegistry';
 import {SubstrateOxideControls} from './SubstrateOxideControls';
 
 interface LayerParamPanelProps {
+  points?:EllipsometryDataPoint[];
   selectedTarget: string | 'ambient' | 'substrate';
   ambient: Ambient;
   layers: Layer[];
@@ -22,7 +24,7 @@ interface LayerParamPanelProps {
 }
 
 export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
-  selectedTarget,
+  points=[],selectedTarget,
   ambient,
   layers,
   substrate,
@@ -107,7 +109,7 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
       onUpdateSubstrate({
         ...substrate,
         modelId: newModelId,
-        parameters: newParams,
+        parameters: newParams,measured:undefined,
         ...(substrate.oxide&&newModelId!=='tabulated_si'?{oxide:{...substrate.oxide,enabled:false}}:{}),
       });
     };
@@ -148,7 +150,7 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
           </div>
 
           <div>
-            <label className="block text-slate-400 mb-1 font-medium">光學模型 (Optical Model)</label>
+            <label className="block text-slate-400 mb-1 font-medium">{substrate.measured?'備用光學模型（選擇後停用實測基板）':'光學模型 (Optical Model)'}</label>
             <select
               value={substrate.modelId}
               onChange={(e) => handleSubstrateModelChange(e.target.value)}
@@ -160,13 +162,14 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
                 </option>
               ))}
             </select>
-            {currentModel && (
+            {currentModel && !substrate.measured && (
               <p className="mt-1 text-[11px] text-slate-400 italic leading-snug">
                 {currentModel.description}
               </p>
             )}
           </div>
 
+          <MeasuredSubstrateControls substrate={substrate} ambient={ambient} points={points} onChange={onUpdateSubstrate}/>
           <SubstrateOxideControls substrate={substrate} onChange={onUpdateSubstrate}/>
 
           {/* Dynamic substrate parameters if any */}

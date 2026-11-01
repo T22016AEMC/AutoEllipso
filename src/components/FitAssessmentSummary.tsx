@@ -13,9 +13,16 @@ export function FitAssessmentSummary({result}:{result:FittingResult}) {
     <span>{!result.manualMse&&<>MSE_W：{result.mseWoollam?.toPrecision(6)??'—'} · </>}Raw MSE：{(result.rawMse??result.finalMse).toPrecision(6)} deg² · fitAdequacy：{assessment.fitAdequacy}</span>
     <p>{assessment.description}</p>
     {result.transparent_shortcut_reason&&<p data-testid="transparent-residual-diagnostic" role={result.transparentResidualDiagnostic?.status==='rejected'?'alert':undefined}>{result.transparent_shortcut_reason}</p>}
-    <p data-testid="fit-substrate-oxide" title={result.substrateOxide?.name}>{result.substrateOxide?.enabled?`擬合包含 ${result.substrateOxide.thicknessNm} nm 基板氧化層（SiO2，Franta 熔融石英）`:'擬合不含基板氧化層'}</p>
+    <p data-testid="fit-substrate-oxide" title={result.substrateOxide?.name}>{result.substrateOxide?.enabled?`擬合包含 ${result.substrateOxide.thicknessNm} nm 基板氧化層（${result.substrateOxide.name}）`:'擬合不含基板氧化層'}</p>
     {result.substrateOxide?.enabled&&<p data-testid="oxide-fit-summary">氧化層厚度：{result.substrateOxide.fit?`擬合值 ${result.substrateOxide.thicknessNm.toPrecision(6)} ± ${result.substrateOxide.stdError?.toPrecision(4)??'無法估計'} nm；範圍 ${result.substrateOxide.minNm}–${result.substrateOxide.maxNm} nm；${result.substrateOxide.boundaryHit?'碰界':'未碰界'}`:`固定值 ${result.substrateOxide.thicknessNm} nm`}</p>}
     {result.substrateOxide?.warning&&<p role="alert">{result.substrateOxide.warning}</p>}
+    <p>targetMse：{result.targetMse??10} {result.targetMseUnit??'Raw MSE（deg²）'}</p>
+    {result.physicalConvergenceWarning&&<p role="alert">{result.physicalConvergenceWarning}</p>}
+    {result.materialRangeWarnings?.map(w=><p role="alert" key={w}>{w}</p>)}
+    {result.physicalCandidates&&<details><summary>物理候選收斂紀錄</summary>{result.physicalCandidates.map(c=><div key={c.modelId+c.startGroup}>
+      {c.modelId}/{c.startGroup}：{c.converged?'已收斂':'未收斂'}；停止原因 {c.status}；選定路徑 {c.iterations??'未保存'} 次，全部執行 {c.actualIterations??'未保存'} 次
+      <ul>{c.runs?.map((r,i)=><li key={i}>{r.stage} #{r.startIndex}：{r.iterations}/{r.maxIterations} 次；{r.converged?'已收斂':'未收斂'} {r.status}；n={r.n}</li>)}</ul>
+    </div>)}</details>}
     <UnderdeterminedWarning value={result.underdetermined}/>
   </div>;
 }

@@ -354,7 +354,7 @@ export default function App() {
   const handleImportCsvSuccess = (dataset: ExperimentDataset) => {
     importSequence.current++;
     setResultViewRevision(v=>v+1);
-    if(project.substrate.modelId==='tabulated_si'&&!project.substrate.oxide?.userSet)setOxideNotice('已套用預設 2 nm 氧化層');
+    if(project.substrate.modelId==='tabulated_si'&&!project.substrate.oxide?.userSet)setOxideNotice('已套用 Native–Jellison 公開代理，固定 1 nm 氧化層');
     setProject(prev=>projectWithImportedCsv(prev,dataset,true,true));
   };
 
@@ -695,6 +695,7 @@ export default function App() {
         />
 
         <LayerParamPanel
+          points={project.experimentData?.points??[]}
           selectedTarget={selectedTarget}
           ambient={project.ambient}
           layers={project.layers}

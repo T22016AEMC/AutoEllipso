@@ -139,6 +139,10 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             {startingRange?.warning&&<p role="alert" className="text-amber-300">{startingRange.warning}</p>}
             {invalidRange&&<p role="alert" className="text-red-300">擬合範圍須有效，且所選 AOI／範圍至少包含6個量測點。</p>}
           </div>
+          <label>targetMse（{(config.fitObjective??'ncs')==='ncs'?'手冊 MSE（×1000）':'Raw MSE（deg²，舊單位）'}）
+            <input aria-label="targetMse" type="number" min="0" step="any" className="block bg-slate-800" value={config.targetMse??10} onChange={e=>onUpdateConfig({...config,targetMse:Number(e.target.value)})}/>
+            <p>預設 10；僅作結果比較，不提前停止最佳化。</p>
+          </label>
           {/* 1. Sample Structure Switch */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">

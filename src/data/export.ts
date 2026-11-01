@@ -1,3 +1,4 @@
+import {validateMeasuredSubstrate} from '../solver/measuredSubstrate';
 import type {TransparentDisclosure} from '../fitting/transparentResidual';
 import {isGenOscParameterization,genOscOptics} from '../fitting/genOscWorkflow';
 import {unreliableUncertainty} from '../fitting/freeFormOptics';
@@ -222,7 +223,7 @@ export function exportFittedParametersJson(
     substrateOxideAtFit:project.fittingResult?.substrateOxide,
     substrateOxide:describeSubstrateOxide(project.substrate,project.fittingResult?.statistics),
     substrate: {
-      oxide:project.substrate.oxide,
+      measured:project.substrate.measured,oxide:project.substrate.oxide,
       name: project.substrate.name,
       modelId: project.substrate.modelId,
       parameters: project.substrate.parameters,
@@ -287,6 +288,7 @@ export function importProjectJson(jsonContent: string, onLegacyProject?: () => v
   }
   if (parsed.experimentData) parsed.experimentData.deltaConvention ??= 'standard';
   const validateDomains=(saved:EllipsometryProject)=>{
+    if(saved.substrate.measured)validateMeasuredSubstrate(saved.substrate.measured);
     for(const layer of [...saved.layers,...(saved.fittingResult?.freeFormModel?.layers??[]),saved.substrate]) {
       validateTaucLorentzParameters(layer.modelId,Object.fromEntries(Object.entries(layer.parameters??{}).map(([k,v])=>[k,v.current])));
       if('thickness' in layer&&(layer.modelId==='bspline'||layer.modelId==='expert_mixed')) {

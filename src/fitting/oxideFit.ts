@@ -4,7 +4,7 @@ export const OXIDE_THICKNESS_ID='substrate.oxideThickness';
 export function oxideThicknessVariable(substrate:Substrate):OptimizationVariable|undefined {
  const oxide=substrate.oxide;if(!oxide?.enabled||!oxide.fit)return undefined;
  const min=oxide.minNm??1,max=oxide.maxNm??3;
- if(![min,max,oxide.thicknessNm].every(Number.isFinite)||min<0||max>5||max<=min)throw new Error('Invalid oxide fit bounds: require 0 ≤ min < max ≤ 5 nm');
+ if(![min,max,oxide.thicknessNm].every(Number.isFinite)||min<0||max<=min)throw new Error('Invalid oxide fit bounds: require 0 ≤ min < max (nm)');
  return {id:OXIDE_THICKNESS_ID,name:'基板氧化層厚度',value:oxide.thicknessNm,min,max};
 }
 export function hasFreeFormOptics(layers:Layer[]):boolean {

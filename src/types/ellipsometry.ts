@@ -105,6 +105,7 @@ export interface Layer {
 }
 
 export interface Substrate {
+  measured?: {kind:'nk'|'pseudo';source:string;ambient:Ambient;tables:{aoi?:number;points:{wavelength:number;n:number;k:number}[]}[]};
   oxide?: {enabled:boolean;thicknessNm:number;material:string;userSet?:boolean;fit?:boolean;minNm?:number;maxNm?:number};
   name: string;
   materialType: 'tabulated' | 'cauchy' | 'constant';
@@ -161,8 +162,8 @@ export interface FittingConfig {
   startingWavelengthMax?: number;
   // Aggressive / Forced Fit Controls
   fittingStrategy?: 'standard' | 'aggressive';
-  /** @deprecated Legacy compatibility field; not a fit-adequacy criterion. */
-  targetMse?: number; // Default 10.0
+  /** Result comparison only; never an optimizer stop or adequacy criterion. */
+  targetMse?: number; // Default 10; ncs: manual MSE ×1000, psiDelta: raw deg².
   maxOscillators?: number; // Default 3 (1 to 3)
   sampleStructure?: 'single_layer' | 'multi_layer'; // Default 'single_layer'
   knotMode?: 'auto' | 'manual'; // Default 'auto'
@@ -195,15 +196,19 @@ export interface FittedParameterResult {
 
 export type PhysicalStartGroup = 'A' | 'B';
 export interface AutomaticPipelineDisclosure {
+  physicalConvergenceWarning?:string;
   bsplineMethod?: 'm1_v3';
   winningStartGroup?: PhysicalStartGroup;
   physicalCandidates?: {
     modelId:string;startGroup:PhysicalStartGroup;rawMse:number;weightedMse:number;
-    thicknessNm:number;converged:boolean;status:ConvergenceStatus;
+    thicknessNm:number;converged:boolean;status:ConvergenceStatus;iterations?:number;actualIterations?:number;
+    runs?:{stage:'multi-start'|'polish';startIndex:number;n:number;iterations:number;maxIterations:number;converged:boolean;status:ConvergenceStatus;ftol:number;xtol:number;gtol:number}[];
   }[];
 }
 
 export interface FittingResult extends TransparentDisclosure, AutomaticPipelineDisclosure {
+  targetMseUnit?:string;
+  materialRangeWarnings?:string[];
   fitObjective?: 'ncs'|'psiDelta';
   objectiveDefaulted?:boolean;
   manualMse?:import('../fitting/measurementObjective').ManualMse;

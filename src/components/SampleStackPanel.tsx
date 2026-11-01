@@ -321,7 +321,7 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
           <div className="mt-1 flex items-center justify-between text-slate-400">
             <span>{substrate.name}</span>
             <span className="font-mono text-cyan-300">
-              {modelRegistry.get(substrate.modelId)?.name || substrate.modelId}
+              {substrate.measured?`實測裸晶圓（${substrate.measured.kind==='pseudo'?'逐角度':'n/k表'}）`:modelRegistry.get(substrate.modelId)?.name || substrate.modelId}
             </span>
           </div>
           <div className="mt-3">
