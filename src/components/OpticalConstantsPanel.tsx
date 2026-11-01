@@ -85,7 +85,7 @@ function OpticalPlot({kind,curves,view}:{kind:'n'|'k';curves:Curve[];view:PlotDi
 export function OpticalComparisonCurves({result}:{result:FittingResult}) {
   const curves=useMemo(()=>[
     {name:'物理主結果',color:'var(--accent)',dashed:false,points:result.finalOpticalConstants??[]},
-    {name:result.bsplineComparisonLabel??'僅供對照（非因果自由形式）',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants??[]},
+    ...(result.bsplinePasses?[{name:'第一次 B-spline：KK OFF',color:'var(--primary)',dashed:true,points:result.bsplinePasses.off.curve},{name:'第二次 B-spline：KK ON',color:'#d97706',dashed:true,points:result.bsplinePasses.on.curve}]:[{name:result.bsplineComparisonLabel??'僅供對照（非因果自由形式）',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants??[]}]),
   ],[result]);
   const wavelengths=curves.flatMap(c=>c.points.map(p=>p.wavelength));
   if(!wavelengths.length)return null;

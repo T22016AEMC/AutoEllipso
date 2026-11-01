@@ -1,3 +1,5 @@
+import {withEngineeringTarget,automaticParameterStability} from '../fitting/fitPresentation';
+import {createUserProject} from './userProjects';
 import {MANUAL_BSPLINE_ID,manualGrid} from '../models/manualBspline';
 import {validateMeasuredSubstrate} from '../solver/measuredSubstrate';
 import type {TransparentDisclosure} from '../fitting/transparentResidual';
@@ -156,6 +158,7 @@ export function exportFittedParametersJson(
   const exportData = {
     mainResultSource:project.expert?undefined:'physical',automaticExecution:project.fittingResult?.execution??project.automaticFit?.execution,
     invalidation:project.automaticFit?.invalidation,
+    bsplinePasses:project.fittingResult?.bsplinePasses,bsplineSelection:project.fittingResult?.bsplineSelection,bsplineConversion:project.fittingResult?.bsplineConversion,parameterStability:project.expert?undefined:automaticParameterStability(project.fittingResult),engineeringTargetComparison:project.fittingResult?.engineeringTargetComparison,
     bsplineComparisonLabel:project.fittingResult?.bsplineComparisonLabel,manualBspline:project.fittingResult?.manualBspline,
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,
@@ -256,6 +259,7 @@ export function exportFullFitResultCsv(
  * Export complete Project as JSON
  */
 export function exportProjectJson(project: EllipsometryProject): void {
+  project=withEngineeringTarget(project);
   const jsonStr = JSON.stringify({
     ...project,
     ...(!project.expert?{mainResultSource:'physical'}:{}),
@@ -287,6 +291,12 @@ export function importProjectJson(jsonContent: string, onLegacyProject?: () => v
   }
   if (!parsed.substrate || !parsed.ambient) {
     throw new Error('Invalid AutoEllipso project: missing substrate or ambient configuration.');
+  }
+  if(parsed.substrate.measured?.kind==='pseudo'){
+    const reason='逐角度 pseudo 基板已不支援（手冊p18：僅無覆蓋層成立），已改用預設 Si-final＋1 nm Native–Jellison；請重新擬合。';
+    parsed.importWarnings=[...(parsed.importWarnings??[]),reason];const old=parsed.fittingResult;parsed.substrate=createUserProject().substrate;parsed.fittingResult=null;
+    parsed.automaticFit={...(parsed.automaticFit??{execution:old?.execution,result:old}),invalidation:{changedAt:new Date().toISOString(),reasons:[reason]}};
+    for(const q of parsed.experimentData?.points??[])for(const k of ['psiCalc','deltaCalc','psiResidual','deltaResidual'])delete q[k];
   }
   if (parsed.experimentData) parsed.experimentData.deltaConvention ??= 'standard';
   const validateDomains=(saved:EllipsometryProject)=>{

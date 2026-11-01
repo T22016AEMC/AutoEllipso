@@ -1,10 +1,12 @@
+import {solveLeastSquaresQr} from '../fitting/robustLeastSquares';
+import {cubicKnotVector} from './cubicSpline';
 import type {ModelDefinition} from '../types/ellipsometry';
 import {HC_EV_NM,dielectricToRefractiveIndex} from './base';
 import {cubicBasis} from './cubicSpline';
 import {kkBasisAtEnergy} from './kkBspline';
 
 export const MANUAL_BSPLINE_ID='automatic_epsilon_bspline';
-export function manualEnergyGrid(min:number,max:number,resolution=.1) {
+export function manualEnergyGrid(min:number,max:number,resolution=.3) {
  if(![min,max,resolution].every(Number.isFinite)||!(min>0&&max>min&&resolution>0))throw new Error('B-spline 需要有效能量範圍與正解析度 (eV)');
  const count=Math.max(4,Math.ceil((max-min)/resolution)+1);
  if(count+10>512)throw new Error('B-spline 控制點超過512個，請提高解析度 (eV)；不會自動降低解析度');
@@ -26,40 +28,48 @@ export function manualBasis(w:number,p:Record<string,number>) {
  let row=rows.get(w);if(!row){const E=HC_EV_NM/w;row=p._kk?kkBasisAtEnergy(E,grid):{real:cubicBasis(E,grid),imaginary:cubicBasis(E,grid)};rows.set(w,row);}
  return row;
 }
+const transparentMasks=new WeakMap<object,boolean[]>();
+export function transparentMask(p:Record<string,number>) {
+ let mask=transparentMasks.get(p);if(mask)return mask;
+ mask=Array(p._count).fill(false);
+ if(p._transparentMin>0&&p._transparentMax>=p._transparentMin){const t=cubicKnotVector(manualGrid(p)),lo=HC_EV_NM/p._transparentMax,hi=HC_EV_NM/p._transparentMin;mask=mask.map((_,i)=>t[i]<hi&&t[i+4]>lo);}
+ transparentMasks.set(p,mask);return mask;
+}
 export function manualEpsilon(w:number,p:Record<string,number>,basis=manualBasis(w,p)) {
- const E=HC_EV_NM/w,n=p._count;let eps1=p._kk?p.eps_inf:0,eps2=0;
+ const E=HC_EV_NM/w,n=p._count,transparent=transparentMask(p);let eps1=p._kk?p.eps_inf:0,eps2=0;
  for(let i=0;i<n;i++) {
   const v=p['e2_'+i]??0;
-  if(!Number.isFinite(v)||v<0||((i<2||i>=n-2)&&v!==0))throw new Error('ε2 係數須非負，兩端各兩個tie-off固定0');
+  if(!Number.isFinite(v)||(p._forcePositive!==0&&v<0)||((i<2||i>=n-2)&&v!==0))throw new Error('ε2 係數須非負，兩端各兩個tie-off固定0');
+  if(transparent[i]&&v!==0)throw new Error('透明區重疊的 ε2 係數須固定0');
   eps2+=v*basis.imaginary[i];eps1+=(p._kk?v:p['e1_'+i]??0)*basis.real[i];
  }
  if(p._kk) {
-  if(!(p.eps_inf>=.01&&p.uv_A>=0&&p.ir_A>=0&&p._uvEnergy>p['_E'+(n-1)]))throw new Error('ε／KK 的背景/帶外極點無效');
-  eps1+=p.uv_A/(p._uvEnergy**2-E**2)-p.ir_A/E**2;
+  if(!(p.eps_inf>=.01&&p.ir_A>=0&&(p._revision>=3||p.uv_A>=0&&p._uvEnergy>p['_E'+(n-1)])))throw new Error('ε／KK 的背景/帶外極點無效');
+  eps1+=(p._revision>=3?0:p.uv_A/(p._uvEnergy**2-E**2))-p.ir_A/E**2;
  }
  if(![eps1,eps2].every(Number.isFinite))throw new Error('B-spline 介電函數非有限值');
  return {eps1,eps2};
 }
-export const ManualBsplineModel:ModelDefinition={id:MANUAL_BSPLINE_ID,name:'B-spline（手冊方法，ε／KK）',type:'custom',description:'Automatic internal cubic dielectric spline; resolution controls energy-uniform nodes; no smoothing penalty.',reference:'CompleteEASE v3.65 §7.5 pp161–165',equation:'ε2=Σ c B; ε1=ε∞+KK(ε2)+UV pole−IR/E², or independent ε1 spline',parameters:[],version:'manual-3b',fitSupported:false,isVerified:false,validRange:{minWavelengthNm:1,maxWavelengthNm:1e7},calculateEpsilon:manualEpsilon,calculate:(w,p)=>{const e=manualEpsilon(w,p);return dielectricToRefractiveIndex(e.eps1,e.eps2);},calculateN:(w,p)=>ManualBsplineModel.calculate(w,p).n,calculateK:(w,p)=>ManualBsplineModel.calculate(w,p).k};
+export const ManualBsplineModel:ModelDefinition={id:MANUAL_BSPLINE_ID,name:'B-spline（手冊方法，ε／KK）',type:'custom',description:'Automatic internal cubic dielectric spline; resolution controls energy-uniform nodes; no smoothing penalty.',reference:'CompleteEASE v3.65 §7.5 pp161–165',equation:'ε2=Σ c B; ε1=ε∞+KK(ε2)−IR/E², or independent ε1 spline',parameters:[],version:'manual-3c',fitSupported:false,isVerified:false,validRange:{minWavelengthNm:1,maxWavelengthNm:1e7},calculateEpsilon:manualEpsilon,calculate:(w,p)=>{const e=manualEpsilon(w,p);const nk=dielectricToRefractiveIndex(e.eps1,e.eps2);return {...nk,k:e.eps2<0?-nk.k:nk.k};},calculateN:(w,p)=>ManualBsplineModel.calculate(w,p).n,calculateK:(w,p)=>ManualBsplineModel.calculate(w,p).k};
 
 /** Projection is initialization only. No reference n/k enters any measured-data residual. */
-export function projectManualSeed(data:{wavelength:number;n:number;k:number}[],p:Record<string,number>,matchReal=true) {
+export function projectManualSeed(data:{wavelength:number;n:number;k:number}[],p:Record<string,number>,matchReal=true,reuseE2?:Record<string,number>) {
  const grid=manualGrid(p),A=data.map(q=>cubicBasis(HC_EV_NM/q.wavelength,grid)),target=data.map(q=>2*q.n*q.k),c=grid.map(()=>0),r=[...target];
- for(let sweep=0;sweep<2000;sweep++){
+ if(!reuseE2)for(let sweep=0;sweep<2000;sweep++){
   let change=0;
-  for(let j=2;j<grid.length-2;j++){const norm=A.reduce((s,row)=>s+row[j]**2,0);if(norm===0)continue;const next=Math.min(100,Math.max(0,c[j]+A.reduce((s,row,i)=>s+row[j]*r[i],0)/norm)),delta=next-c[j];c[j]=next;change=Math.max(change,Math.abs(delta));A.forEach((row,i)=>r[i]-=delta*row[j]);}
+  for(let j=2;j<grid.length-2;j++){if(transparentMask(p)[j])continue;const norm=A.reduce((s,row)=>s+row[j]**2,0);if(norm===0)continue;const next=Math.min(100,Math.max(p._forcePositive===0?-100:0,c[j]+A.reduce((s,row,i)=>s+row[j]*r[i],0)/norm)),delta=next-c[j];c[j]=next;change=Math.max(change,Math.abs(delta));A.forEach((row,i)=>r[i]-=delta*row[j]);}
   if(change<1e-10)break;
  }
- const result={...p};c.forEach((v,i)=>result['e2_'+i]=v);
+ const result={...p};c.forEach((v,i)=>result['e2_'+i]=transparentMask(p)[i]?0:reuseE2?.['e2_'+i]??v);
  if(!matchReal)return result;
  if(!p._kk) {
-  const x=grid.map(()=>0),res=data.map(q=>q.n*q.n-q.k*q.k);
-  for(let sweep=0;sweep<1000;sweep++){let change=0;for(let j=0;j<grid.length;j++){const norm=A.reduce((s,row)=>s+row[j]**2,0);if(!norm)continue;const next=Math.max(-100,Math.min(100,x[j]+A.reduce((s,row,i)=>s+row[j]*res[i],0)/norm)),delta=next-x[j];x[j]=next;change=Math.max(change,Math.abs(delta));A.forEach((row,i)=>res[i]-=delta*row[j]);}if(change<1e-10)break;}
-  x.forEach((v,i)=>result['e1_'+i]=v);return result;
+  const active=grid.map((_,i)=>i).filter(j=>A.some(row=>row[j]!==0)),target=data.map(q=>q.n*q.n-q.k*q.k),matrix=A.map(row=>active.map(j=>row[j]));
+  while(matrix.length<active.length){matrix.push(active.map(()=>0));target.push(0);}
+  const solved=solveLeastSquaresQr(matrix,target);grid.forEach((_,i)=>result['e1_'+i]=0);active.forEach((j,i)=>result['e1_'+j]=Math.max(-100,Math.min(100,solved.solution[i])));return result;
  }
  const base=data.map(q=>manualEpsilon(q.wavelength,{...result,eps_inf:.01,uv_A:0,ir_A:0}).eps1-.01),uv=p._uvEnergy;
- const B=data.map(q=>{const E=HC_EV_NM/q.wavelength;return [1,1/(uv*uv-E*E),-1/(E*E)];});
+ const B=data.map(q=>{const E=HC_EV_NM/q.wavelength;return p._revision>=3?[1,0,-1/(E*E)]:[1,1/(uv*uv-E*E),-1/(E*E)];});
  const values=[2,0,0],lower=[.01,0,0],upper=[30,30*uv*uv,30*p._dataEmin**2],res=data.map((q,i)=>q.n*q.n-q.k*q.k-base[i]-2);
- for(let sweep=0;sweep<2000;sweep++){let change=0;for(let j=0;j<3;j++){const norm=B.reduce((s,row)=>s+row[j]**2,0);const next=Math.max(lower[j],Math.min(upper[j],values[j]+B.reduce((s,row,i)=>s+row[j]*res[i],0)/norm)),delta=next-values[j];values[j]=next;change=Math.max(change,Math.abs(delta));B.forEach((row,i)=>res[i]-=delta*row[j]);}if(change<1e-10)break;}
+ for(let sweep=0;sweep<2000;sweep++){let change=0;for(let j=0;j<3;j++){const norm=B.reduce((s,row)=>s+row[j]**2,0);if(!norm)continue;const next=Math.max(lower[j],Math.min(upper[j],values[j]+B.reduce((s,row,i)=>s+row[j]*res[i],0)/norm)),delta=next-values[j];values[j]=next;change=Math.max(change,Math.abs(delta));B.forEach((row,i)=>res[i]-=delta*row[j]);}if(change<1e-10)break;}
  [result.eps_inf,result.uv_A,result.ir_A]=values;return result;
 }

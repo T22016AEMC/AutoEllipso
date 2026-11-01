@@ -1,5 +1,6 @@
+import {AutomaticResultDiagnostics} from './AutomaticResultDiagnostics';
 import {FitAssessmentSummary} from './FitAssessmentSummary';
-import {defaultOpticalExport} from '../fitting/fitPresentation';
+import {automaticParameterStability,defaultOpticalExport} from '../fitting/fitPresentation';
 import {FitStatisticsPanel,StatisticsWarning,ParameterEstimate} from './FitStatisticsPanel';
 import {OpticalModelComparisonPanel} from './OpticalModelComparisonPanel';
 /**
@@ -29,6 +30,7 @@ import {
 import { FittingResult, Layer } from '../types/ellipsometry';
 
 interface FinalFitResultModalProps {
+  automatic?:boolean;
   isOpen: boolean;
   onClose: () => void;
   fittingResult: FittingResult;
@@ -36,19 +38,19 @@ interface FinalFitResultModalProps {
   onExportNk: () => void;
   onExportFullReport: () => void;
   onExportParametersJson?: () => void;
-  targetMse?: number;
 }
 
 export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
-  isOpen,
+  isOpen,automatic=true,
   onClose,
-  fittingResult,
+  fittingResult:rawFittingResult,
   primaryLayer,
   onExportNk,
   onExportFullReport,
   onExportParametersJson,
 }) => {
   if (!isOpen) return null;
+  const fittingResult=automatic?{...rawFittingResult,parameterStability:automaticParameterStability(rawFittingResult)}:rawFittingResult;
 
   const rawMse = fittingResult.rawMse ?? fittingResult.finalMse;
   const rawRmse = fittingResult.rawRmse ?? fittingResult.finalRmse;
@@ -83,7 +85,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
       <div className="result-shell surface-card border border-token rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <StatisticsWarning statistics={fittingResult.statistics}/>
         <div className="result-heading p-5 border-b border-token flex items-start justify-between">
-          <FitAssessmentSummary result={fittingResult}/>
+          <FitAssessmentSummary result={fittingResult} automatic={automatic}/>
           <button onClick={onClose} className="tone-muted tone-primary" aria-label="關閉結果">✕</button>
         </div>
 
@@ -216,6 +218,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
             </div>
           )}
 
+          {automatic&&<AutomaticResultDiagnostics result={fittingResult}/>}
           <OpticalModelComparisonPanel result={fittingResult}/>
           {/* Fitted Parameters Summary Table */}
           <div className="pt-4 space-y-2">

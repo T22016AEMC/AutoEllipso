@@ -4,7 +4,7 @@ export const FIT_NUMERICS = Object.freeze({
   lambdaMax: 1e6, rcond: 1e-12, boundaryEpsilon: 1e-6,
   nonIdentifiableRatio: 1e-8, cautionCondition: 1e3, severeCondition: 1e5,
 });
-export type ConvergenceStatus = 'cost'|'step'|'gradient'|'no_better_step'|'stalled'|'max_iter'|'cancelled';
+export type ConvergenceStatus = 'cost'|'step'|'gradient'|'no_better_step'|'stalled'|'max_iter'|'cancelled'|'numerical_failure';
 
 /** Preserve an explicitly requested legacy tolerance as the relative cost tolerance. */
 export function convergenceSettings(tolerance?:number) {

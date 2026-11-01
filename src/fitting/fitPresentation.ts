@@ -1,4 +1,5 @@
-import type {FittingResult} from '../types/ellipsometry';
+import {automaticStability} from './statistics';
+import type {EllipsometryProject,FittingResult} from '../types/ellipsometry';
 import {assessFitAdequacy} from './freeFormOptics';
 
 /** Display assessment never interprets legacy target statuses as fit quality. */
@@ -17,4 +18,16 @@ export function defaultOpticalExport(result:FittingResult) {
   const adequacy=fitAssessment(result).fitAdequacy;
   const points=result.finalOpticalConstants?.map(p=>({...p,fitAdequacy:adequacy,underdetermined:p.underdetermined??underdetermined}));
   return {source,rawMse:rawMse??result.rawMse,points,label:result.bsplineMethod==='manual'?'主結果與預設：物理模型；對照：B-spline（手冊方法，ε／KK）':'主結果與預設：物理模型；自由形式僅供對照（非因果自由形式）'} as const;
+}
+
+/** Legacy fit arrays stay bitwise intact; Automatic presentation uses p25 confidence. */
+export function automaticParameterStability(result:FittingResult|null|undefined){return result?.parameterStability??(result?.statistics?automaticStability(result.statistics):undefined);}
+
+/** An engineering goal changes presentation, never the fitted inputs or execution snapshot. */
+export function withEngineeringTarget(project:EllipsometryProject):EllipsometryProject {
+ if(project.expert||!project.fittingResult)return project;
+ const target=project.fittingConfig.engineeringTargetMse,actual=project.fittingResult.manualMse?.mse??null;
+ const comparison=target!==undefined&&Number.isFinite(target)&&target>=0?{target,actual,difference:actual===null?null:actual-target}:undefined;
+ if(JSON.stringify(comparison)===JSON.stringify(project.fittingResult.engineeringTargetComparison))return project;
+ return {...project,fittingResult:{...project.fittingResult,engineeringTargetComparison:comparison}};
 }

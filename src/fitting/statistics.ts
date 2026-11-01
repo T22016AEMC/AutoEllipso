@@ -51,7 +51,7 @@ export function studentT975(dof:number):number {
 
 /** Fresh final-point Jacobian only. Never called inside an LM iteration or per-start loop. */
 export function computeFitStatistics(variables:StatisticalVariable[],params:number[],residualFn:(p:number[])=>number[],
-  options:{weights?:number[];isAngularResidual?:(i:number)=>boolean;regularizationResidualsFn?:(p:number[])=>number[]}={}):FitStatistics {
+  options:{strictFinite?:boolean;weights?:number[];isAngularResidual?:(i:number)=>boolean;regularizationResidualsFn?:(p:number[])=>number[]}={}):FitStatistics {
   const start=performance.now(),base=residualFn(params),weights=options.weights??base.map(()=>1);
   if(params.length!==variables.length||base.some(x=>!Number.isFinite(x))||weights.length!==base.length||weights.some(w=>!Number.isFinite(w)||w<0))throw new Error('Invalid statistics residuals or weights');
   const unlocked=variables.map((v,i)=>i).filter(i=>!variables[i].locked&&variables[i].max>variables[i].min);
@@ -78,6 +78,7 @@ export function computeFitStatistics(variables:StatisticalVariable[],params:numb
         .map((row,i)=>row.map(x=>x*(i<dataCount?weights[i]:Math.sqrt(meanW2))));
     } finally { residualFn(params);options.regularizationResidualsFn?.(params); }
     if(options.regularizationResidualsFn)warnings.push('共變異包含擬合所用正則化的局部曲率；χ² 與 dof 僅使用實驗資料。');
+    if(options.strictFinite&&J.some(row=>row.some(x=>!Number.isFinite(x))))throw new Error('Nonfinite statistics Jacobian rejected before SVD');
     const decomp=svd(J),{singularValues:s,v}=decomp,smax=s[0];
     result.truncatedSingularValues=decomp.truncated;
     const cutoff=smax*FIT_NUMERICS.rcond;
@@ -126,4 +127,18 @@ export function computeFitStatistics(variables:StatisticalVariable[],params:numb
   if(result.conditionLevel!=='ok')warnings.push(`統計警告等級：${result.conditionLevel}（綜合欄正規化條件數與物理參數相關性）。`);
   result.elapsedMs=performance.now()-start;
   return result;
+}
+
+/** p25: 90% confidence intervals. Same Student-t assumptions as the existing covariance. */
+export function studentT95(dof:number):number {
+ if(!Number.isInteger(dof)||dof<=0)throw new Error('Student t requires positive integer dof');if(dof>1000)return 1.6448536269514722;
+ let lo=0,hi=32;for(let i=0;i<70;i++){const t=(lo+hi)/2,cdf=1-.5*regularizedBeta(dof/(dof+t*t),dof/2,.5);if(cdf<.95)lo=t;else hi=t;}return (lo+hi)/2;
+}
+export function automaticStability(s:FitStatistics){
+ const t=s.dof>0?studentT95(s.dof):null,pairs:{ids:[string,string];correlation:number}[]=[];
+ s.correlation.ids.forEach((a,i)=>s.correlation.ids.slice(i+1).forEach((b,k)=>{const r=s.correlation.matrix[i][i+1+k];if(r!==null&&Math.abs(r)>.95)pairs.push({ids:[a,b],correlation:r});}));
+ return {confidence:.90,parameters:s.parameters.map(p=>({id:p.id,value:p.value,ci90:p.stdError!==null&&t!==null?[p.value-t*p.stdError,p.value+t*p.stdError] as [number,number]:null,boundaryHit:p.boundaryHit,nonIdentifiable:p.nonIdentifiable})),correlatedPairs:pairs};
+}
+export function safeAutomaticStatistics(...args:Parameters<typeof computeFitStatistics>):FitStatistics {
+ try{return computeFitStatistics(args[0],args[1],args[2],{...args[3],strictFinite:true});}catch(e){const [variables,params,residualFn,options]=args;let chiSquare=NaN,dof=0;try{const r=residualFn(params),weights=options?.weights??r.map(()=>1);chiSquare=r.reduce((sum,x,i)=>sum+(x*weights[i])**2,0);dof=r.length-variables.filter(v=>v.max>v.min).length;}catch{}return {available:false,parameters:variables.map((v,i)=>({id:v.id,value:params[i],stdError:null,stdErrorUnscaled:null,ci95:null,boundaryHit:false,nonIdentifiable:true,locked:!!v.locked,transform:'linear',derivative:v.max-v.min})),dof,chiSquare,reducedChiSquare:null,scaleFactor:null,covariance:{ids:[],matrix:[],unscaledMatrix:[]},correlation:{ids:[],matrix:[],topPairs:[]},conditionNumber:null,conditionLevel:'severe',truncatedSingularValues:0,warnings:['統計不可用：'+String(e)],elapsedMs:0};}
 }

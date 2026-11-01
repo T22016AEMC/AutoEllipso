@@ -1,3 +1,4 @@
+import {solveLeastSquaresQr} from './robustLeastSquares';
 /**
  * Bounded Nonlinear Least Squares Optimizer using Levenberg-Marquardt
  *
@@ -17,6 +18,8 @@ export interface OptimizationVariable {
 }
 
 export interface OptimizerOptions {
+  /** Automatic only: reject invalid numerical states and retain the last finite iterate. */
+  numericalSafety?:boolean;
   /** Optional unweighted experimental Jacobian in normalized u-space. No regularization rows. */
   jacobianFn?:(params:number[])=>number[][];
   residualWeights?: number[];
@@ -45,6 +48,7 @@ export interface OptimizerOptions {
 }
 
 export interface OptimizerResult {
+  numericalDiagnostics?:{stage:string;message:string;iteration:number;parameterValues:number[]}[];
   status: ConvergenceStatus;
   truncatedSingularValues: number;
   converged: boolean;
@@ -96,6 +100,10 @@ export async function optimizeBoundedLM(
   residualFn: (params: number[]) => number[],
   options: OptimizerOptions = {}
 ): Promise<OptimizerResult> {
+  const numericalDiagnostics:NonNullable<OptimizerResult['numericalDiagnostics']>=[];
+  const diagnostic=(stage:string,error:unknown,iteration:number,p:number[])=>numericalDiagnostics.push({stage,message:String(error),iteration,parameterValues:[...p]});
+  const invalidInitial=variables.some(v=>![v.value,v.min,v.max].every(Number.isFinite)||v.max<v.min||!Number.isFinite(v.max-v.min));
+  if(options.numericalSafety&&invalidInitial)return {status:'numerical_failure',converged:false,improved:false,stopped:false,iterations:0,truncatedSingularValues:0,initialCost:Infinity,finalCost:Infinity,finalRawMse:Infinity,finalWeightedCost:Infinity,finalChiSquare:Infinity,finalRegularizationPenalty:0,finalParams:variables.map(v=>v.value),message:'Nonfinite initial parameter or invalid bounds',numericalDiagnostics:[{stage:'input',message:'Nonfinite initial parameter or invalid bounds',iteration:0,parameterValues:variables.map(v=>v.value)}]};
   const maxIterations = options.maxIterations ?? 40;
   const {ftol,xtol,gtol,costEpsilon,lambdaMax}=convergenceSettings(options.tolerance);
   let lambda = options.initialLambda ?? 1e-2;
@@ -121,6 +129,7 @@ export async function optimizeBoundedLM(
 
   const evaluateFullState = (params: number[]) => {
     const expRes = residualFn(params);
+    if(options.numericalSafety&&expRes.some(x=>!Number.isFinite(x)))throw new Error('Nonfinite measured residual');
     const mExp = Math.max(1, expRes.length);
     if (options.residualWeights && (options.residualWeights.length!==expRes.length || options.residualWeights.some(w=>!Number.isFinite(w)||w<0))) throw new Error('residualWeights must be finite, nonnegative and match data residual count');
     const weights=options.residualWeights??expRes.map(()=>1);
@@ -135,6 +144,7 @@ export async function optimizeBoundedLM(
     const rowWeights=[...weights,...regRes.map(()=>Math.sqrt(meanW2))];
     const combinedResiduals=[...expRes,...regRes].map((r,i)=>r*rowWeights[i]);
     const totalCost = weightedCost + regPenalty;
+    if(options.numericalSafety&&(!Number.isFinite(totalCost)||combinedResiduals.some(x=>!Number.isFinite(x))))throw new Error('Nonfinite weighted residual or cost');
 
     return {
       expRes,
@@ -156,7 +166,8 @@ export async function optimizeBoundedLM(
 
   let currentParams = variables.map((v) => Math.max(v.min, Math.min(v.max, v.value)));
   let currentU = toInternal(currentParams);
-  let currentState = evaluateFullState(currentParams);
+  let currentState:ReturnType<typeof evaluateFullState>;
+  try{currentState=evaluateFullState(currentParams);}catch(e){if(!options.numericalSafety)throw e;return {status:'numerical_failure',converged:false,improved:false,stopped:false,iterations:0,truncatedSingularValues:0,initialCost:Infinity,finalCost:Infinity,finalRawMse:Infinity,finalWeightedCost:Infinity,finalChiSquare:Infinity,finalRegularizationPenalty:0,finalParams:currentParams,message:String(e),numericalDiagnostics:[{stage:'initial residual',message:String(e),iteration:0,parameterValues:currentParams}]};}
   let currentResiduals = currentState.combinedResiduals;
   let currentCost = currentState.totalCost;
   let currentRawMse = currentState.rawMse;
@@ -198,10 +209,13 @@ export async function optimizeBoundedLM(
 
     // Difference unweighted degrees first, then apply weights (never wrap weighted Delta).
     if(options.jacobianFn&&options.regularizationResidualsFn)throw new Error('Custom experimental Jacobian does not include regularization rows');
-    const unweightedJ=options.jacobianFn?options.jacobianFn(currentParams):centralDifferenceJacobian(variables,currentParams,params=>{
+    let unweightedJ:number[][];
+    try{
+    unweightedJ=options.jacobianFn?options.jacobianFn(currentParams):centralDifferenceJacobian(variables,currentParams,params=>{
       const state=evaluateFullState(params);return [...state.expRes,...state.regRes];
     },i=>isAngularIdx(i,mExp));
-    if(options.jacobianFn&&(unweightedJ.length!==mResiduals||unweightedJ.some(row=>row.length!==variables.length||row.some(v=>!Number.isFinite(v)))))throw new Error('Invalid optimizer Jacobian');
+    if((options.jacobianFn||options.numericalSafety)&&(unweightedJ.length!==mResiduals||unweightedJ.some(row=>row.length!==variables.length||row.some(v=>!Number.isFinite(v)))))throw new Error('Invalid optimizer Jacobian');
+    }catch(e){if(!options.numericalSafety)throw e;diagnostic('jacobian',e,iter,currentParams);status='numerical_failure';break;}
     const J=unweightedJ.map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
 
     const mScale=Math.sqrt(mExp);
@@ -235,7 +249,8 @@ export async function optimizeBoundedLM(
       const augmented=J.map(row=>free.map(j=>row[j]/mScale));
       for(let k=0;k<free.length;k++)augmented.push(free.map((j,l)=>l===k?Math.sqrt(lambda*(Math.max(1e-6,diagonal[j])+1e-4)):0));
       const rhs=[...currentResiduals.map(r=>-r/mScale),...free.map(()=>0)];
-      const solved=solveLeastSquaresSvd(augmented,rhs);
+      let solved;
+      try{if(options.numericalSafety&&(augmented.some(row=>row.some(x=>!Number.isFinite(x)))||rhs.some(x=>!Number.isFinite(x))))throw new Error('Nonfinite linear system');try{solved=solveLeastSquaresSvd(augmented,rhs);}catch(e){if(!options.numericalSafety)throw e;diagnostic('SVD to QR',e,iter,currentParams);solved=solveLeastSquaresQr(augmented,rhs);}}catch(e){if(!options.numericalSafety)throw e;diagnostic('linear solve',e,iter,currentParams);status='numerical_failure';break;}
       truncatedSingularValues=Math.max(truncatedSingularValues,solved.truncated);
       const deltaU=variables.map(()=>0);
       free.forEach((j,k)=>deltaU[j]=solved.solution[k]);
@@ -244,7 +259,7 @@ export async function optimizeBoundedLM(
         // Project trial parameters to bounds [0, 1]
         const trialU = currentU.map((ui, i) => Math.max(0, Math.min(1, ui + deltaU[i])));
         const trialParams = toPhysical(trialU);
-        const trialState = evaluateFullState(trialParams);
+        let trialState;try{trialState=evaluateFullState(trialParams);}catch(e){if(!options.numericalSafety)throw e;diagnostic('rejected trial',e,iter,trialParams);if(lambda===lambdaMax){status='numerical_failure';break;}lambda=Math.min(lambdaMax,lambda*4);continue;}
         const trialCost = trialState.totalCost;
 
         if (trialCost < currentCost) {
@@ -280,7 +295,7 @@ export async function optimizeBoundedLM(
     }
 
     iter++;
-    if(stopped)break;
+    if(stopped||status==='numerical_failure')break;
     if(!stepAccepted) {
       converged=gradNorm<100*gradientTolerance;
       status=converged?'no_better_step':'stalled';
@@ -289,7 +304,7 @@ export async function optimizeBoundedLM(
   }
 
   const improved = currentCost < initialCost;
-  const message = stopped
+  const message = status==='numerical_failure'?'Numerical failure; last finite iterate retained.':stopped
     ? 'Fitting stopped by user.'
     : converged
     ? `Converged (${status}) in ${iter} iterations.`
@@ -298,7 +313,7 @@ export async function optimizeBoundedLM(
     : `${status === 'stalled'?'Stalled':'Reached maximum iterations ('+maxIterations+')'}; not converged.`;
 
   return {
-    status,
+    status,...(options.numericalSafety?{numericalDiagnostics}:{}),
     truncatedSingularValues,
     converged,
     improved,

@@ -1,3 +1,4 @@
+import {withEngineeringTarget} from '../fitting/fitPresentation';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import type {Dispatch,SetStateAction} from 'react';
 import type {EllipsometryProject} from '../types/ellipsometry';
@@ -32,7 +33,7 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
     const previous=current.current,next=typeof update==='function'?update(previous):update;
     const expert=!!next.expert,reasons=expert?[]:changedFitInputs(previous,next),changed=expert?expertInputsChanged(previous,next):reasons.length>0;
     if(changed){revision.current++;fit.current.cancel('Inputs changed; stale fitting result discarded');}
-    apply(changed?(expert?{...next,fittingResult:null}:invalidateFit(previous,next,reasons)):next);
+    apply(withEngineeringTarget(changed?(expert?{...next,fittingResult:null}:invalidateFit(previous,next,reasons)):next));
     if(changed)refresh(70);
   },[refresh]);
   const run=useCallback(async(operation:Exclude<Operation,'forward'|'tests'>,stage?:number,layerIndex?:number,onProgress?:(p:Progress)=>void)=>{
@@ -45,9 +46,9 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
       if(!mounted.current||revision.current!==version)throw aborted('Stale calculation result discarded');
       if(output.project) {
         const p=current.current,w=output.project;
-        apply({...p,layers:w.layers,substrate:w.substrate,ambient:w.ambient,
+        apply(withEngineeringTarget({...p,layers:w.layers,substrate:w.substrate,ambient:w.ambient,
           experimentData:p.experimentData?{...p.experimentData,points:w.experimentData!.points}:null,
-          fittingResult:w.fittingResult,mainResultSource:w.mainResultSource,automaticFit:w.automaticFit,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert});
+          fittingResult:w.fittingResult,mainResultSource:w.mainResultSource,automaticFit:w.automaticFit,automaticPartialResults:w.automaticPartialResults,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert}));
       }
       return output;
     }catch(e){if(!isAbort(e)&&mounted.current)setError(String(e));throw e;}

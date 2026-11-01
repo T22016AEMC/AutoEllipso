@@ -16,6 +16,7 @@ export async function captureAutomaticExecution(input:{ambient:Ambient;layers:La
 export function changedFitInputs(previous:EllipsometryProject,next:EllipsometryProject):string[] {
   const changes:string[]=[];
   const compare=(path:string,a:unknown,b:unknown)=>{
+    if(path==='fittingConfig.engineeringTargetMse')return; // Comparison-only setting, not an optimizer input.
     if(JSON.stringify(a)===JSON.stringify(b))return;
     if(path==='layers'&&Array.isArray(a)&&Array.isArray(b)) {
       for(let i=0;i<Math.max(a.length,b.length);i++)compare(path+'.'+i,a[i],b[i]);

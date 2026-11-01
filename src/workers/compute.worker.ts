@@ -46,13 +46,13 @@ async function execute(message:StartMessage) {
             targetModelId:project.fittingConfig.finalPhysicalModelSelection==='auto'?'auto':project.fittingConfig.finalPhysicalModelSelection||project.layers[0]?.modelId||'gaussian',
             selectedAois:project.fittingConfig.activeFitAois,onProgress,shouldStop});
           result.workflow=fit;result.project={...project,layers:fit.updatedLayers,substrate:fit.updatedSubstrate,experimentData:project.experimentData?{...project.experimentData,points:fit.updatedPoints}:null,fittingResult:fit.fittingResult,
-            mainResultSource:'physical',automaticFit:{execution:fit.fittingResult.execution,result:fit.fittingResult}};
+            mainResultSource:'physical',automaticPartialResults:undefined,automaticFit:{execution:fit.fittingResult.execution,result:fit.fittingResult}};
         }
       } else throw new Error('Unknown operation');
     }
     send(job.cancelled?{type:'cancelled'}:{type:'result',result});
   } catch(error) {
     const e=error instanceof Error?error:new Error(String(error));
-    send(job.cancelled?{type:'cancelled'}:{type:'error',error:{name:e.name,message:e.message}});
+    send(job.cancelled?{type:'cancelled'}:{type:'error',error:{name:e.name,message:e.message,...('completedResults' in e?{completedResults:JSON.parse(JSON.stringify(e.completedResults))}:{}),...('numericalFailures' in e?{numericalFailures:e.numericalFailures}:{})}});
   } finally {if(current===job)current=null;}
 }

@@ -1,3 +1,4 @@
+import {automaticParameterStability} from '../fitting/fitPresentation';
 import {FitAssessmentSummary,UnderdeterminedWarning} from './FitAssessmentSummary';
 import {FitStatisticsPanel,StatisticsWarning,ParameterEstimate} from './FitStatisticsPanel';
 /**
@@ -33,7 +34,7 @@ interface FittingStatusBottomBarProps {
 
 export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
   metrics,automaticObjective,
-  fittingResult,
+  fittingResult:rawFittingResult,
   isFitting,
   currentIter,
   liveCost,
@@ -42,6 +43,7 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
   paramHistory,
   activeFitAois,
 }) => {
+  const fittingResult=automaticObjective&&rawFittingResult?{...rawFittingResult,parameterStability:automaticParameterStability(rawFittingResult)}:rawFittingResult;
   const [showDetails, setShowDetails] = useState(false);
   const multiMetrics = 'perAoi' in metrics ? (metrics as MultiAoiResidualMetrics) : null;
   const isMultiAoi =
@@ -66,7 +68,7 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
             </div>
           ) : fittingResult ? (
             <div className="flex items-center space-x-2 shrink-0">
-              <FitAssessmentSummary result={fittingResult}/>
+              <FitAssessmentSummary result={fittingResult} automatic={!!automaticObjective}/>
               {fittingResult.status === 'failed' && (
                 <div className="flex items-center space-x-1.5 text-rose-400 font-medium">
                   <AlertCircle className="w-4 h-4" />

@@ -1,5 +1,5 @@
 import {materialRangeWarnings} from '../solver/materialRanges';
-import {resolvedObjective,targetMseUnit} from '../fitting/measurementObjective';
+import {resolvedObjective} from '../fitting/measurementObjective';
 import type {EllipsometryDataPoint,EllipsometryProject} from '../types/ellipsometry';
 import {isGenOscParameterization} from '../fitting/genOscWorkflow';
 import {APP_VERSION,BUILD_COMMIT,BUILD_TIME} from '../version';
@@ -9,8 +9,9 @@ import {modelRegistry} from '../modelRegistry/registry';
 import {values} from '../fitting/expertWorkflow';
 import {downloadFile} from './export';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
-import {fitAssessment} from '../fitting/fitPresentation';
+import {withEngineeringTarget,automaticParameterStability,fitAssessment} from '../fitting/fitPresentation';
 export function createValidationReport(project:EllipsometryProject) {
+  project=withEngineeringTarget(project);
   const input=project.experimentData?.points??[];
   if(!input.length)throw new Error('Import experimental data before exporting a validation report');
   // Independently recompute all input points from the final saved parameter set.
@@ -35,9 +36,10 @@ export function createValidationReport(project:EllipsometryProject) {
     currentFittingConfig:structuredClone(project.fittingConfig),
     mainResultSummary:project.fittingResult?.execution?.summary??null,
     rawMse:project.fittingResult?.rawMse??null,
-    targetMse:{value:project.fittingResult?.execution?.fittingConfig.targetMse??project.fittingConfig.targetMse??10,unit:targetMseUnit(project.fittingResult?.fitObjective??resolvedObjective(project.fittingConfig)),converted:false},materialRangeWarnings:materialRangeWarnings(project.substrate,input),manualMseDefinition:'sqrt(NCS RSS/(3n-m))*1000; n counts wavelength × AOI; sigma and weights ignored; band MSE uses 3nb without m',
+    targetMse:{value:null,unit:'已停用；不作成敗判定',converted:false,retired:true},engineeringTargetComparison:project.fittingResult?.engineeringTargetComparison??null,parameterStability:automaticParameterStability(project.fittingResult)??null,residualSpectrum:project.fittingResult?.residualSpectrum??null,projectImportWarnings:project.importWarnings??[],automaticPartialResults:project.automaticPartialResults??null,materialRangeWarnings:materialRangeWarnings(project.substrate,input),manualMseDefinition:'sqrt(NCS RSS/(3n-m))*1000; n counts wavelength × AOI; sigma and weights ignored; band MSE uses 3nb without m',
     invalidation:project.automaticFit?.invalidation??null,
     historicalAutomaticResult:project.automaticFit?.invalidation?project.automaticFit.result:undefined}:{}),
+    bsplinePasses:project.fittingResult?.bsplinePasses,bsplineSelection:project.fittingResult?.bsplineSelection,bsplineConversion:project.fittingResult?.bsplineConversion,numericalFailures:project.fittingResult?.numericalFailures,
     bsplineComparisonLabel:project.fittingResult?.bsplineComparisonLabel,manualBspline:project.fittingResult?.manualBspline,
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,

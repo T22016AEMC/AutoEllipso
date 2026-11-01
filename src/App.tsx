@@ -152,7 +152,7 @@ export default function App() {
         else if('paramValues' in progress)recordProgressParams(progress.paramValues);
       });
       setPipelineCache({result:output.project?.fittingResult??null,data:output.workflow?.pipelineData??null});setResultModalOpen(true);
-    }catch(e){if(!(typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError'))alert('擬合失敗: '+String(e));}
+    }catch(e){if(typeof e==='object'&&e!==null&&'completedResults' in e)setProject(previous=>({...previous,fittingResult:null,automaticPartialResults:{message:String(e),completedResults:e.completedResults,numericalFailures:'numericalFailures' in e?e.numericalFailures:undefined}}));if(!(typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError'))alert('擬合失敗: '+String(e));}
     finally{automaticBusy.current=false;setIsFitting(false);}
   };
 
@@ -667,6 +667,9 @@ export default function App() {
       <section id="automatic-mode-panel" className="mode-panel" role="tabpanel" aria-labelledby="automatic-mode-tab" hidden={mode !== 'automatic'}>
       <div className="px-4 py-2 text-sm" role="status">
         擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°；主結果：物理模型
+        {!project.expert&&project.fittingResult&&<button className="ml-3 rounded border px-3 py-1" onClick={()=>setResultModalOpen(true)}>檢視 Automatic 手冊結果</button>}
+        {project.automaticPartialResults&&<p role="alert">數值問題：已保留完成的 B-spline／Gen-Osc 階段，請下載驗證報告；沒有有效最終物理結果。{project.automaticPartialResults.message}</p>}
+        {project.importWarnings?.map((warning,i)=><p key={i} role="alert" className="text-amber-400">{warning}</p>)}
         {project.automaticFit?.invalidation&&<p role="alert" className="text-amber-400">上次 Automatic 結果已失效：{project.automaticFit.invalidation.reasons.join('、')}。請重新擬合；不沿用舊結果。</p>}
         {project.fittingResult?.execution?.startingRange.warning&&<p role="alert" className="text-amber-400">{project.fittingResult.execution.startingRange.warning}</p>}
       </div>
@@ -756,6 +759,7 @@ export default function App() {
 
       {project.fittingResult && (
         <FinalFitResultModal
+          automatic={!project.expert}
           isOpen={resultModalOpen}
           onClose={() => setResultModalOpen(false)}
           fittingResult={project.fittingResult}
@@ -763,7 +767,6 @@ export default function App() {
           onExportNk={handleExportNk}
           onExportFullReport={handleExportFittedCurve}
           onExportParametersJson={handleExportParametersJson}
-          targetMse={project.fittingConfig.targetMse ?? 10.0}
         />
       )}
 

@@ -16,4 +16,4 @@ export type WorkerResponse =
   | {type:'progress';jobId:string;revision:number;progress:Progress}
   | {type:'result';jobId:string;revision:number;result:ComputeResult}
   | {type:'cancelled';jobId:string;revision:number}
-  | {type:'error';jobId:string;revision:number;error:{name:string;message:string}};
+  | {type:'error';jobId:string;revision:number;error:{name:string;message:string;completedResults?:unknown;numericalFailures?:unknown}};

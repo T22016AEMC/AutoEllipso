@@ -151,8 +151,13 @@ export interface ExperimentDataset {
 
 export interface FittingConfig {
   bsplineMethod?:'manual'|'legacy'; // Automatic; absent resolves to manual.
-  bsplineResolutionEv?:number; // Nominal uniform photon-energy spacing; default .1 eV.
-  bsplineKk?:boolean; // Default true.
+  bsplineResolutionEv?:number; // p83 nominal energy spacing; default .3 eV.
+  bsplineKkMode?:'auto'|'on'|'off';
+  bsplineForcePositive?:boolean;
+  bsplineTransparentMin?:number;
+  bsplineTransparentMax?:number;
+  engineeringTargetMse?:number;
+  bsplineKk?:boolean; // Legacy saved boolean; maps to forced on/off when bsplineKkMode is absent.
   bsplineGlobalNk?:boolean; // Default false; fixed 20×3 n/k starts.
   fitObjective?: 'ncs'|'psiDelta'; // Automatic only; absent resolves to ncs.
   maxIterations: number;
@@ -203,6 +208,14 @@ export interface AutomaticPipelineDisclosure {
   physicalConvergenceWarning?:string;
   bsplineMethod?: 'm1_v3'|'manual';
   bsplineComparisonLabel?:string;
+  bsplinePasses?:{off:Omit<Awaited<ReturnType<typeof import('../fitting/manualBspline').fitManualPass>>,'residual'>;on:Omit<Awaited<ReturnType<typeof import('../fitting/manualBspline').fitManualPass>>,'residual'>};
+  bsplineSelection?:{mode:string;selected:'on'|'off';ratio:number|null;reason:string};
+  bsplineConversion?:unknown;
+  numericalFailures?:{stage:string;message:string}[];
+  parameterStability?:ReturnType<typeof import('../fitting/statistics').automaticStability>;
+  engineeringTargetComparison?:{target:number;actual:number|null;difference:number|null};
+  residualSpectrum?:EllipsometryDataPoint[];
+  projectImportWarnings?:string[];
   manualBspline?:{kk:boolean;resolutionEv:number;windows:import('../fitting/manualBspline').ManualSplineWindow[];globalStarts?:{n:number;k:number;cost:number;converged:boolean;status:string;iterations:number}[]};
   winningStartGroup?: PhysicalStartGroup;
   physicalCandidates?: {
@@ -335,6 +348,8 @@ export interface VisualizationSettings {
 }
 
 export interface EllipsometryProject {
+  importWarnings?:string[];
+  automaticPartialResults?:{message:string;completedResults:unknown;numericalFailures?:unknown};
   mainResultSource?:'physical';
   automaticFit?: {execution?:AutomaticExecution;result:FittingResult;invalidation?:{changedAt:string;reasons:string[]}};
   deltaConventionVersion?: number; // 2: standard measured/instrument Delta convention

@@ -69,7 +69,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
       ...config,
       sampleStructure: 'single_layer',
       fittingStrategy: 'aggressive',
-      targetMse: 10.0,fitObjective:'ncs',bsplineMethod:'manual',bsplineResolutionEv:.1,bsplineKk:true,bsplineGlobalNk:false,
+      engineeringTargetMse:undefined,fitObjective:'ncs',bsplineMethod:'manual',bsplineResolutionEv:.3,bsplineKkMode:'auto',bsplineKk:undefined,bsplineGlobalNk:false,bsplineForcePositive:true,bsplineTransparentMin:undefined,bsplineTransparentMax:undefined,
       maxOscillators: 3,
       knotCount: 40,
       maxBsplineKnots: 40,
@@ -141,16 +141,18 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
           </div>
           <fieldset className="space-y-2"><legend>B-spline 手冊方法</legend>
             <label className="block">方法 <select aria-label="B-spline 方法" className="bg-slate-800" value={config.bsplineMethod??'manual'} onChange={e=>onUpdateConfig({...config,bsplineMethod:e.target.value as 'manual'|'legacy'})}><option value="manual">manual（ε／KK，預設）</option><option value="legacy">legacy（舊流程對照）</option></select></label>
-            <label className="block">解析度 (eV)<input aria-label="B-spline 解析度（eV）" type="number" step="0.01" min="0.001" value={config.bsplineResolutionEv??.1} onChange={e=>onUpdateConfig({...config,bsplineResolutionEv:Number(e.target.value)})} className="block bg-slate-800"/></label>
-            <label className="block"><input type="checkbox" checked={config.bsplineKk??true} onChange={e=>onUpdateConfig({...config,bsplineKk:e.target.checked})}/>KK 模式（預設開啟）</label>
+            <label className="block">解析度 (eV)<input aria-label="B-spline 解析度（eV）" type="number" step="0.01" min="0.001" value={config.bsplineResolutionEv??.3} onChange={e=>onUpdateConfig({...config,bsplineResolutionEv:Number(e.target.value)})} className="block bg-slate-800"/></label>
+            <label className="block">KK 採用方式 <select aria-label="KK 採用方式" value={config.bsplineKkMode??(config.bsplineKk===undefined?'auto':config.bsplineKk?'on':'off')} onChange={e=>onUpdateConfig({...config,bsplineKkMode:e.target.value as 'auto'|'on'|'off',bsplineKk:undefined})}><option value="auto">自動：OFF → ON；MSE ≤ 1.25 倍採用 ON</option><option value="on">強制 KK ON</option><option value="off">強制 KK OFF</option></select></label>
+            <label className="block"><input type="checkbox" checked={config.bsplineForcePositive??true} onChange={e=>onUpdateConfig({...config,bsplineForcePositive:e.target.checked})}/>Force E2 Positive（預設開）</label>
+            <label className="block">Assume Transparent Region 最小 nm（留空＝關）<input aria-label="透明區最小 nm" type="number" value={config.bsplineTransparentMin??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMin:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+            <label className="block">Assume Transparent Region 最大 nm<input aria-label="透明區最大 nm" type="number" value={config.bsplineTransparentMax??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMax:e.target.value===''?undefined:Number(e.target.value)})}/></label>
             <label className="block"><input type="checkbox" checked={config.bsplineGlobalNk??false} onChange={e=>onUpdateConfig({...config,bsplineGlobalNk:e.target.checked})}/>Global n/k 起點（20×3，預設關閉）</label>
             <p>能量等距 ε1／ε2 控制點，不使用額外平滑懲罰或 BIC 選節點。每窗停止原因會保存在結果。</p>
-            {(!Number.isFinite(config.bsplineResolutionEv??.1)||(config.bsplineResolutionEv??.1)<=0)&&<p role="alert">B-spline 解析度須為正數 (eV)。</p>}
+            {(!Number.isFinite(config.bsplineResolutionEv??.3)||(config.bsplineResolutionEv??.3)<=0)&&<p role="alert">B-spline 解析度須為正數 (eV)。</p>}
           </fieldset>
-          <label>targetMse（{(config.fitObjective??'ncs')==='ncs'?'手冊 MSE（×1000）':'Raw MSE（deg²，舊單位）'}）
-            <input aria-label="targetMse" type="number" min="0" step="any" className="block bg-slate-800" value={config.targetMse??10} onChange={e=>onUpdateConfig({...config,targetMse:Number(e.target.value)})}/>
-            <p>預設 10；僅作結果比較，不提前停止最佳化。</p>
-          </label>
+          <label>工程目標 MSE（選填，手冊 MSE ×1000）<input aria-label="工程目標 MSE" type="number" min="0" step="any" className="block bg-slate-800" value={config.engineeringTargetMse??''} onChange={e=>onUpdateConfig({...config,engineeringTargetMse:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+          <p>只顯示 MSE 與目標的比較，不判定成功／失敗，也不作最佳化停止條件。</p>
+
           {/* 1. Sample Structure Switch */}
           <div className="space-y-2">
             <label className="text-xs font-semibold text-slate-200 flex items-center justify-between">

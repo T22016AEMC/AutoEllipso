@@ -19,7 +19,7 @@ export function ParameterEstimate({result,parameter:p}:{result:FittingResult;par
     {stat?.boundaryHit&&<span className="ml-1 text-amber-300">在邊界</span>}
     {stat?.nonIdentifiable&&<span className="ml-1 text-amber-300">不可識別</span>}
     {!!high.length&&<span className="ml-1 text-amber-300">高相關 ⓘ</span>}
-    {stat?.ci95&&<small className="block text-slate-400">95% CI [{number(stat.ci95[0])}, {number(stat.ci95[1])}]</small>}
+    {result.parameterStability?.parameters.find(q=>q.id===`${p.layerId}.${p.paramId}`)?.ci90?<small className="block text-slate-400">90% CI [{result.parameterStability.parameters.find(q=>q.id===`${p.layerId}.${p.paramId}`)!.ci90!.map(number).join(', ')}]</small>:!result.parameterStability&&stat?.ci95&&<small className="block text-slate-400">95% CI [{number(stat.ci95[0])}, {number(stat.ci95[1])}]</small>}
   </span>;
 }
 export function FitStatisticsPanel({result}:{result:FittingResult|null}) {
@@ -34,7 +34,7 @@ export function FitStatisticsPanel({result}:{result:FittingResult|null}) {
     <p className={s.conditionLevel==='ok'?'text-slate-300':'text-amber-300'}>條件數 κ {s.conditionNumber===null?'∞（奇異）':number(s.conditionNumber)} · {s.conditionLevel==='severe'?'嚴重警告 (severe)':s.conditionLevel==='caution'?'注意 (caution)':'正常 (ok)'}</p>
     {!result?.converged&&<p className="text-amber-300">未收斂：以下為目前最終點的局部統計估計。</p>}
     {s.warnings.map((w,i)=><p role="note" className="text-amber-300 my-1" key={i}>{w}</p>)}
-    <div className="overflow-auto my-2"><table className="w-full text-left"><thead><tr><th>物理參數</th><th>值 ± 標準誤 / 95% CI</th><th>未縮放標準誤</th></tr></thead>
+    <div className="overflow-auto my-2"><table className="w-full text-left"><thead><tr><th>物理參數</th><th>值 ± 標準誤 / {result?.parameterStability?'90%':'95%'} CI</th><th>未縮放標準誤</th></tr></thead>
       <tbody>{s.parameters.map(p=><tr key={p.id} className="border-t border-slate-800"><td className="p-1">{p.id}</td><td className="p-1">
         <ParameterEstimate result={result!} parameter={{layerId:p.id.slice(0,p.id.lastIndexOf('.')),paramId:p.id.slice(p.id.lastIndexOf('.')+1),finalValue:p.value,unit:''} as FittedParameterResult}/>
       </td><td className="p-1">{number(p.stdErrorUnscaled)}</td></tr>)}</tbody></table></div>

@@ -20,7 +20,7 @@ export class ComputationClient {
         if(response.type==='progress')options.onProgress?.(response.progress);
         if(response.type==='result'){cleanup();resolve(response.result);}
         if(response.type==='cancelled'){cleanup();reject(aborted());}
-        if(response.type==='error'){cleanup();const e=new Error(response.error.message);e.name=response.error.name;reject(e);}
+        if(response.type==='error'){cleanup();const e=new Error(response.error.message);e.name=response.error.name;Object.assign(e,response.error);reject(e);}
       };
       worker.onerror=(event)=>{event.preventDefault();cleanup();reject(new Error('Worker interrupted: '+(event.message||'browser resource limit or script load failure')));};
       worker.onmessageerror=()=>{cleanup();reject(new Error('Worker message could not be decoded'));};

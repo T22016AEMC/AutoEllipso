@@ -43,7 +43,7 @@ function slotKeys(p:Record<string,ParameterValue>,order:number,modelId:string) {
 }
 /** Fit only the B-spline n/k draft. No TMM, measured Psi/Delta, thickness, or oxide variable. */
 export async function parameterizeGenOsc(input:{modelId:string;spectrum:GenOscPoint[];bsplineThicknessNm:number;
-  maximum?:number;shouldStop?:()=>boolean;onProgress?:(message:string)=>void}):Promise<GenOscResult> {
+  numericalSafety?:boolean;maximum?:number;shouldStop?:()=>boolean;onProgress?:(message:string)=>void}):Promise<GenOscResult> {
   const begin=performance.now(),spectrum=structuredClone(input.spectrum).sort((a,b)=>a.wavelength-b.wavelength);
   const template=modelRegistry.get(input.modelId);if(!template)throw new Error('Unknown Gen-Osc model '+input.modelId);
   let initialization:PeakInitialization={peaksDetected:0,peaks:[],oscillatorsUsed:1,edgePeak:false,method:'fallback'};
@@ -95,7 +95,8 @@ export async function parameterizeGenOsc(input:{modelId:string;spectrum:GenOscPo
           return spectrum.flatMap(p=>{const q=genOscOptics(input.modelId,params,p.wavelength);return [q.n-p.n,q.k-p.k];});};
         const t=performance.now();
         try {
-          const fit=await optimizeBoundedLM(variables,residual,{maxIterations:GEN_OSC_BUDGET.maxIterations,residualWeights:weights,shouldStop:input.shouldStop,isAngularResidual:()=>false});
+          const fit=await optimizeBoundedLM(variables,residual,{numericalSafety:input.numericalSafety,maxIterations:GEN_OSC_BUDGET.maxIterations,residualWeights:weights,shouldStop:input.shouldStop,isAngularResidual:()=>false});
+          if(fit.status==='numerical_failure')throw new Error('Gen-Osc numerical candidate skipped: '+JSON.stringify(fit.numericalDiagnostics));
           residual(fit.finalParams);
           let actualOrder=order;
           // An exact zero-amplitude slot contributes no oscillator. Compact only identical line-shape slots;

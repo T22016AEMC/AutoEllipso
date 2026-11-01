@@ -1,5 +1,6 @@
+import {safeAutomaticStatistics,automaticStability} from './statistics';
 import {HC_EV_NM} from '../models/base';
-import {fitManualBspline} from './manualBspline';
+import {fitManualBspline,uniqueEnergySpectrum} from './manualBspline';
 import {ManualBsplineModel} from '../models/manualBspline';
 import {materialRangeWarnings} from '../solver/materialRanges';
 import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,DEG2_TO_NCS,manualMse,bandMse,meetsTarget,targetMseUnit} from './measurementObjective';
@@ -101,7 +102,7 @@ export interface WorkflowProgress {
   currentRmse: number;
   bestMse: number;
   /** @deprecated Retained for progress-event compatibility only. */
-  targetMse: number;
+  targetMse?: number;
   currentThickness: number;
   message: string;
   currentModelName?: string;
@@ -588,6 +589,7 @@ export async function runAutomatedEllipsometryFit(
   // 1e-3 (fresh cost difference). targetMse uses manual MSE directly in NCS, no conversion.
   // NCS compares RSS/(3n) against c*threshold; ratios (.25), ΔBIC=10 and LM numerics stay unchanged.
   // The fresh cost-difference test is a heuristic: the residual bound does not bound differences of two costs.
+  if(inputSubstrate.measured?.kind==='pseudo')throw new Error('逐角度 pseudo 基板已不支援（手冊p18）；請使用預設基板或實測裸晶圓 n/k 表。');
   const objective=resolvedObjective(config),useNcs=objective==='ncs',unit=useNcs?DEG2_TO_NCS:1;
   const computeResidualMetrics:typeof legacyMetrics=(p,w,ps,de,m)=>objectiveMetrics(p,w,ps,de,m,objective);
   const residualWeights:typeof legacyWeights=(p,c)=>objectiveWeights(p,c as FittingConfig,objective);
@@ -600,7 +602,9 @@ export async function runAutomatedEllipsometryFit(
   const fitOxide=!!oxideThicknessVariable(inputSubstrate);
   const substrate=fitOxide?structuredClone(inputSubstrate):inputSubstrate;
   const oxideSeed=substrate.oxide?.thicknessNm;
-  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,settings??{}):runBoundedLM(v,r,settings);};
+  let safeguardAutomatic=false;
+  const numericalFailures:{stage:string;message:string}[]=[];
+  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;const safeSettings=safeguardAutomatic?{...settings,numericalSafety:true}:settings;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,safeSettings??{}):runBoundedLM(v,r,safeSettings);};
   const logs: string[] = [];
   const log = (msg: string) => {
     logs.push(`[${new Date().toISOString().substring(11, 19)}] ${msg}`);
@@ -608,7 +612,7 @@ export async function runAutomatedEllipsometryFit(
 
   // NCS target is the manual MSE (1000*sqrt(RSS/(3n-m))); psiDelta retains degree².
   // This is only a result comparison, never an optimizer stopping condition.
-  const TARGET_MSE = config.targetMse ?? 10.0;
+  const TARGET_MSE = config.bsplineMethod==='legacy'?(config.targetMse??10):10;
   if(!Number.isFinite(TARGET_MSE)||TARGET_MSE<0)throw new Error('targetMse 必須為有限非負數');
   const isAggressiveMode = config.fittingStrategy !== 'standard';
   const psiWeight = config.psiWeight ?? 1.0;
@@ -700,7 +704,7 @@ export async function runAutomatedEllipsometryFit(
       currentMse: p.currentMse ?? 0,
       currentRmse: p.currentRmse ?? 0,
       bestMse: p.bestMse ?? (Number.isFinite(bestProgressMse)?bestProgressMse:0),
-      targetMse: TARGET_MSE,
+      targetMse:config.bsplineMethod==='legacy'?TARGET_MSE:config.engineeringTargetMse,
       currentThickness: p.currentThickness ?? workingLayers[primaryLayerIndex].thickness,
       message: p.message ?? '',
       currentModelName: p.currentModelName ?? modelRegistry.get(workingLayers[primaryLayerIndex].modelId)?.name,
@@ -911,7 +915,7 @@ export async function runAutomatedEllipsometryFit(
       lower:i===0?startingRange.effective![0]:startingRange.effective![0]===fitWlMin?fitWlMin:1239.841984/(1239.841984/startingRange.effective![0]+fraction*(maxFitEnergy-1239.841984/startingRange.effective![0])),
       upper:i===0?startingRange.effective![1]:startingRange.effective![1]===fitWlMax?fitWlMax:1239.841984/(1239.841984/startingRange.effective![1]+fraction*(1239.841984/fitWlMax-1239.841984/startingRange.effective![1]))})).filter(w=>w.lower>fitWlMin||w.upper<fitWlMax)
     :[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy)),upper:fitWlMax})).filter(w=>w.lower>fitWlMin);
-  const manualMode=config.bsplineMethod!=='legacy';
+  const manualMode=config.bsplineMethod!=='legacy';safeguardAutomatic=manualMode;
   const splinePlan=manualMode?[]:[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin,upper:fitWlMax}))];
 
   // Regularization weights:
@@ -1283,7 +1287,7 @@ export async function runAutomatedEllipsometryFit(
   const bsplineDef = modelRegistry.get('bspline')!;
   const bsplineContinuousSpectrum: { wavelength: number; n: number; k: number }[] = [];
   const stepWl = Math.max(1, Math.round((fitWlMax - fitWlMin) / 80));
-  if(manualFit)bsplineContinuousSpectrum.push(...manualFit.curve);
+  if(manualFit)bsplineContinuousSpectrum.push(...uniqueEnergySpectrum(manualFit.curve)); // Roundoff-equivalent energies caused 0/0 in the unchanged peak initializer.
   for (let w = fitWlMin; !manualFit&&w <= fitWlMax; w += stepWl) {
     const opt = freeFormWarning
       ? modelRegistry.get(bsplineLayers[primaryLayerIndex].modelId)!.calculate(w,Object.fromEntries(Object.entries(bsplineLayers[primaryLayerIndex].parameters).map(([id,p])=>[id,p.current])))
@@ -1344,7 +1348,7 @@ export async function runAutomatedEllipsometryFit(
     const cModelDef = modelRegistry.get(cModelId);
     if (!cModelDef) continue;
 
-    const gen=await parameterizeGenOsc({modelId:cModelId,spectrum:bsplineContinuousSpectrum,bsplineThicknessNm:finalBsplineThickness,
+    const gen=await parameterizeGenOsc({numericalSafety:manualMode,modelId:cModelId,spectrum:bsplineContinuousSpectrum,bsplineThicknessNm:finalBsplineThickness,
       maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,
       shouldStop,onProgress:message=>reportProgress({stage:'stage_gen_osc',stageName:'Gen-Osc 參數化',stepNumber:4,progressPercent:50,message,currentModelName:cModelDef.name})});
     genOscByModel.push(gen);
@@ -1358,6 +1362,7 @@ export async function runAutomatedEllipsometryFit(
     const basePhysicalParams=startGroup==='A'?gen.parameters:modelRegistry.initializePhysicalModelFromBSpline(cModelId,bsplineContinuousSpectrum,undefined,{maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,onInitialization:v=>initialization=v});
     if(startGroup==='A')initialization=gen.initialization;
 
+    if(manualMode&&Object.values(basePhysicalParams).some(p=>!Number.isFinite(p.current))){numericalFailures.push({stage:cModelId+'/'+startGroup,message:'Skipped nonfinite initial physical parameters'});continue;}
     reportProgress({
       stage: 'stage3_physicalizing',
       stageName: `物理雙起點 ${startGroup}：${cModelDef.name}`,
@@ -1497,6 +1502,7 @@ export async function runAutomatedEllipsometryFit(
         },
         { maxIterations: 5, tolerance: 1e-4, residualWeights:residualWeights(fastScanPoints,config).weights, shouldStop }
       );
+      if(manualMode&&relaxOpt.status==='numerical_failure'){numericalFailures.push({stage:cModelId+'/'+startGroup+'/thickness basin',message:JSON.stringify(relaxOpt.numericalDiagnostics)});continue;}
       totalOptimizerIterations += relaxOpt.iterations;
       relaxedBasins.push({ thickness: relaxOpt.finalParams[0], mse: relaxOpt.finalWeightedCost });
     }
@@ -1696,6 +1702,7 @@ export async function runAutomatedEllipsometryFit(
       });
     }
 
+    if(manualMode&&!startStates.length){numericalFailures.push({stage:cModelId+'/'+startGroup,message:'No finite independent starts; completed B-spline retained'});continue;}
     // Sort all 20+ starts by true full-spectrum Raw MSE ascending
     startStates.sort((a, b) => a.weightedMse - b.weightedMse);
 
@@ -1734,6 +1741,7 @@ export async function runAutomatedEllipsometryFit(
         { maxIterations: 400, tolerance: 1e-6, residualWeights:residualWeights(fittingPoints,config).weights, shouldStop }
       );
       runs.push({stage:'polish',startIndex:candidate.startIndex,n:fittingPoints.length,iterations:polishOpt.iterations,maxIterations:400,converged:polishOpt.converged,status:polishOpt.status,ftol:1e-6,xtol:FIT_NUMERICS.xtol,gtol:FIT_NUMERICS.gtol});
+      if(manualMode&&polishOpt.status==='numerical_failure'){numericalFailures.push({stage:cModelId+'/'+startGroup+'/polish '+candidate.startIndex,message:JSON.stringify(polishOpt.numericalDiagnostics)});continue;}
       totalOptimizerIterations += polishOpt.iterations;
 
       polishLayers[primaryLayerIndex].thickness = polishOpt.finalParams[0];
@@ -1832,6 +1840,7 @@ export async function runAutomatedEllipsometryFit(
   }
 
   evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
+  if(!evaluatedCandidates.length){const error=new Error('No finite physical candidates; completed B-spline and Gen-Osc results retained');Object.assign(error,{completedResults:{bspline:manualFit,genOsc:genOscByModel},numericalFailures});throw error;}
   const winningCandidate = evaluatedCandidates[0];
   const physicalConvergenceWarning=winningCandidate.converged?undefined:`物理主結果未收斂：${winningCandidate.modelId}/${winningCandidate.startGroup}，停止原因 ${winningCandidate.convergenceStatus}；已達安全上限或停滯，不能視為已收斂解。`;
   if(physicalConvergenceWarning)log('⚠ '+physicalConvergenceWarning);
@@ -1891,7 +1900,7 @@ export async function runAutomatedEllipsometryFit(
   // If B-spline MSE <= TARGET_MSE, but Physical Model MSE > TARGET_MSE:
   const bTargetValue=useNcs?manualMse(bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length).mse:bsplineFinalMse;
   const finalTargetValue=useNcs?manualMse(finalFittingPoints,numActiveParams).mse:finalMetrics.rawMse;
-  const isPhysicalModelMismatch = bTargetValue!==null&&finalTargetValue!==null&&bTargetValue<=TARGET_MSE&&finalTargetValue>TARGET_MSE;
+  const isPhysicalModelMismatch = !manualMode&&bTargetValue!==null&&finalTargetValue!==null&&bTargetValue<=TARGET_MSE&&finalTargetValue>TARGET_MSE;
   if (isPhysicalModelMismatch) {
     log(
       `⚠️ 【Physical Model Mismatch 警示】B-spline 能精準擬合實驗資料 (MSE = ${bsplineFinalMse.toFixed(2)})，但當前物理模型【${finalModelDef.name}】無法以現有振盪子數目充份再現光學常數。建議增加振盪子複雜度 (+1 oscillator)！`
@@ -1937,7 +1946,7 @@ export async function runAutomatedEllipsometryFit(
     return {id:`${p.layerId}.${p.paramId}`,name:p.paramName,min:p.min,max:p.max,
       value:p.paramId==='thickness'?layer.thickness:layer.parameters[p.paramId].current,locked:p.max===p.min};
   });
-  const statistics=computeFitStatistics(statisticalVariables,statisticalVariables.map(v=>v.value),vector=>{
+  const statistics=(manualMode?safeAutomaticStatistics:computeFitStatistics)(statisticalVariables,statisticalVariables.map(v=>v.value),vector=>{
     statisticalVariables.forEach((v,i)=>{const record=winningCandidate.parametersRecord.filter(p=>p.fitted)[i];
       if(record.layerId==='substrate'){substrate.oxide!.thicknessNm=vector[i];return;}
       const l=statisticsLayers.find(l=>l.id===record.layerId)!;
@@ -2008,16 +2017,16 @@ export async function runAutomatedEllipsometryFit(
     selectedFreeMetrics,
     computeResidualMetrics(finalFittingPoints,config.fitWeighting,psiWeight,deltaWeight,physicalCount),freeCount,physicalCount,objective):undefined;
 
-  for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length,true]] as const) {
+  if(!manualMode)for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length,true]] as const) {
     const rawValue=legacyMetrics(pts).rawMse,ncsValue=manualMse(pts,m).mse??Infinity;
     thresholdDecisions.push({name,rawValue,ncsValue,rawThreshold:TARGET_MSE,ncsThreshold:TARGET_MSE,psiDelta:meetsTarget(pts,m,'psiDelta',TARGET_MSE,inclusive),ncs:meetsTarget(pts,m,'ncs',TARGET_MSE,inclusive)});
   }
   recordThreshold('B diagnostic',bsplineFinalMse,manualMse(bsplineEval).rss/(3*bsplineEval.length),200);
   recordThreshold('fresh verification',rawDiscrepancy,ncsDiscrepancy,1e-3,true);
   const targetAchieved = finalTargetValue!==null&&finalTargetValue<TARGET_MSE;
-  const finalStatus: FittingResult['status'] = targetAchieved ? 'target_achieved' : 'target_not_achieved';
+  const finalStatus: FittingResult['status'] = manualMode?(winningCandidate.converged?'converged':'not_converged'):targetAchieved ? 'target_achieved' : 'target_not_achieved';
 
-  const statusMsg = `${physicalConvergenceWarning??''}；targetMse=${TARGET_MSE} ${targetMseUnit(objective)}；MSE_W=${finalMetrics.mseWoollam.toPrecision(6)}；Raw MSE=${finalMetrics.rawMse.toPrecision(6)} deg²；fitAdequacy=${physicalAdequacy.fitAdequacy}；${physicalAdequacy.warning??'依量測 σ 與 reduced χ² 評估為充分'}；模型：${finalModelDef.name}；膜厚：${finalThickness.toFixed(2)} nm`;
+  const statusMsg = `${physicalConvergenceWarning??''}${manualMode?'':`；targetMse=${TARGET_MSE} ${targetMseUnit(objective)}`}；MSE_W=${finalMetrics.mseWoollam.toPrecision(6)}；Raw MSE=${finalMetrics.rawMse.toPrecision(6)} deg²；fitAdequacy=${physicalAdequacy.fitAdequacy}；${physicalAdequacy.warning??'依量測 σ 與 reduced χ² 評估為充分'}；模型：${finalModelDef.name}；膜厚：${finalThickness.toFixed(2)} nm`;
 
   log('========================================================================');
   log(statusMsg);
@@ -2105,8 +2114,9 @@ export async function runAutomatedEllipsometryFit(
     updatedPoints: finalAllPoints,
     fittingResult: {
       mainResultSource:'physical',execution,
-      bsplineMethod:manualMode?'manual':'m1_v3',...(manualFit?{bsplineComparisonLabel:'B-spline（手冊方法，ε／KK）',manualBspline:{kk:config.bsplineKk??true,resolutionEv:config.bsplineResolutionEv??.1,windows:manualFit.records,globalStarts:manualFit.globalStarts}}:{}),winningStartGroup:winningCandidate.startGroup,
-      physicalConvergenceWarning,materialRangeWarnings:rangeWarnings,targetMseUnit:targetMseUnit(objective),
+      ...(manualFit?{numericalFailures,parameterStability:automaticStability(statistics),residualSpectrum:finalFittingPoints,bsplinePasses:manualFit.passes,bsplineSelection:manualFit.selection,bsplineConversion:manualFit.conversion,...(config.engineeringTargetMse!==undefined?{engineeringTargetComparison:{target:config.engineeringTargetMse,actual:manualMse(finalFittingPoints,numActiveParams).mse,difference:manualMse(finalFittingPoints,numActiveParams).mse===null?null:manualMse(finalFittingPoints,numActiveParams).mse!-config.engineeringTargetMse}}:{})}:{}),
+      bsplineMethod:manualMode?'manual':'m1_v3',...(manualFit?{bsplineComparisonLabel:'B-spline（手冊方法，ε／KK）',manualBspline:{kk:manualFit.selection.selected==='on',resolutionEv:config.bsplineResolutionEv??.3,windows:manualFit.records,globalStarts:manualFit.globalStarts}}:{}),winningStartGroup:winningCandidate.startGroup,
+      physicalConvergenceWarning,materialRangeWarnings:rangeWarnings,targetMseUnit:manualMode?undefined:targetMseUnit(objective),
       physicalCandidates:evaluatedCandidates.map(c=>({modelId:c.modelId,startGroup:c.startGroup,rawMse:c.rawMse,weightedMse:c.weightedMse,thicknessNm:c.thickness,converged:c.converged,status:c.convergenceStatus,iterations:c.iterations,actualIterations:physicalRuns.get(c.modelId+c.startGroup)!.reduce((n,r)=>n+r.iterations,0),runs:physicalRuns.get(c.modelId+c.startGroup)})),
       genOsc:genOscByModel.find(g=>g.modelId===finalModelId),genOscByModel,
       ...transparentDisclosure,
@@ -2133,8 +2143,7 @@ export async function runAutomatedEllipsometryFit(
       psiRmse: finalPsiRmse,
       deltaRmse: finalDeltaRmse,
       weightedMse: finalMetrics.weightedMse,
-      targetMse: TARGET_MSE,
-      targetAchieved,
+      ...(!manualMode?{targetMse:TARGET_MSE,targetAchieved}:{}),
       aic: finalMetrics.aic,
       bic: finalMetrics.bic,
       numParameters: numActiveParams,
