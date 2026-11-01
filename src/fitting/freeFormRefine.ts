@@ -16,7 +16,7 @@ import {effectiveSplineParameters} from './splineRefinement';
 // Optical coefficient bounds are unchanged; thickness bounds belong to the caller.
 const N_MIN=.5,N_MAX=5.5,K_MIN=0,K_MAX=3.5;
 
-export type FreeFormOrigin='ladder'|'physical_seeded'|'ladder_v2';
+export type FreeFormOrigin='ladder'|'physical_seeded'|'ladder_v2'|'manual';
 export interface FreeFormRefinement {
  origin?:FreeFormOrigin;skipped?:boolean;warning?:string;
  ladderV2?:import('./freeFormLadder').LadderSelection;

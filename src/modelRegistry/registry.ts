@@ -1,4 +1,5 @@
 import {createKkBsplineModel} from '../models/kkBspline';
+import {ManualBsplineModel,MANUAL_BSPLINE_ID} from '../models/manualBspline';
 import {initializeDetectedPeaks,PeakInitialization} from '../models/peakInitialization';
 /**
  * Model Registry / Optical Model Database
@@ -56,6 +57,8 @@ class ModelRegistry {
    * Retrieve a model definition by ID
    */
   get(id: string): ModelDefinition | undefined {
+    // Internal Automatic comparison model; not added to Expert's selectable model lists.
+    if(id===MANUAL_BSPLINE_ID)return ManualBsplineModel;
     return this.models.get(id);
   }
 

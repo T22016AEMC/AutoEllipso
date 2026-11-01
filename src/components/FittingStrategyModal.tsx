@@ -69,7 +69,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
       ...config,
       sampleStructure: 'single_layer',
       fittingStrategy: 'aggressive',
-      targetMse: 10.0,fitObjective:'ncs',
+      targetMse: 10.0,fitObjective:'ncs',bsplineMethod:'manual',bsplineResolutionEv:.1,bsplineKk:true,bsplineGlobalNk:false,
       maxOscillators: 3,
       knotCount: 40,
       maxBsplineKnots: 40,
@@ -139,6 +139,14 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             {startingRange?.warning&&<p role="alert" className="text-amber-300">{startingRange.warning}</p>}
             {invalidRange&&<p role="alert" className="text-red-300">擬合範圍須有效，且所選 AOI／範圍至少包含6個量測點。</p>}
           </div>
+          <fieldset className="space-y-2"><legend>B-spline 手冊方法</legend>
+            <label className="block">方法 <select aria-label="B-spline 方法" className="bg-slate-800" value={config.bsplineMethod??'manual'} onChange={e=>onUpdateConfig({...config,bsplineMethod:e.target.value as 'manual'|'legacy'})}><option value="manual">manual（ε／KK，預設）</option><option value="legacy">legacy（舊流程對照）</option></select></label>
+            <label className="block">解析度 (eV)<input aria-label="B-spline 解析度（eV）" type="number" step="0.01" min="0.001" value={config.bsplineResolutionEv??.1} onChange={e=>onUpdateConfig({...config,bsplineResolutionEv:Number(e.target.value)})} className="block bg-slate-800"/></label>
+            <label className="block"><input type="checkbox" checked={config.bsplineKk??true} onChange={e=>onUpdateConfig({...config,bsplineKk:e.target.checked})}/>KK 模式（預設開啟）</label>
+            <label className="block"><input type="checkbox" checked={config.bsplineGlobalNk??false} onChange={e=>onUpdateConfig({...config,bsplineGlobalNk:e.target.checked})}/>Global n/k 起點（20×3，預設關閉）</label>
+            <p>能量等距 ε1／ε2 控制點，不使用額外平滑懲罰或 BIC 選節點。每窗停止原因會保存在結果。</p>
+            {(!Number.isFinite(config.bsplineResolutionEv??.1)||(config.bsplineResolutionEv??.1)<=0)&&<p role="alert">B-spline 解析度須為正數 (eV)。</p>}
+          </fieldset>
           <label>targetMse（{(config.fitObjective??'ncs')==='ncs'?'手冊 MSE（×1000）':'Raw MSE（deg²，舊單位）'}）
             <input aria-label="targetMse" type="number" min="0" step="any" className="block bg-slate-800" value={config.targetMse??10} onChange={e=>onUpdateConfig({...config,targetMse:Number(e.target.value)})}/>
             <p>預設 10；僅作結果比較，不提前停止最佳化。</p>
@@ -238,7 +246,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
 
           {/* 3. Adaptive B-spline Knots & Thickness Range */}
           <div className="pt-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-            <div>
+            {config.bsplineMethod==='legacy'&&<div>
               <label className="block text-slate-300 font-semibold mb-1 flex items-center justify-between">
                 <span>Adaptive B-spline 節點上限</span>
                 <span className="text-cyan-400 font-mono text-[11px]">{knotCount} Knots</span>
@@ -259,7 +267,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
               <span className="text-[10px] text-slate-500 mt-1 block">
                 逐階暖啟動，依資料 BIC 決定停止與採用階段
               </span>
-            </div>
+            </div>}
 
             <div>
               <label className="block text-slate-300 font-semibold mb-1 flex items-center justify-between">

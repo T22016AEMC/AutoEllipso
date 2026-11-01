@@ -150,6 +150,10 @@ export interface ExperimentDataset {
 }
 
 export interface FittingConfig {
+  bsplineMethod?:'manual'|'legacy'; // Automatic; absent resolves to manual.
+  bsplineResolutionEv?:number; // Nominal uniform photon-energy spacing; default .1 eV.
+  bsplineKk?:boolean; // Default true.
+  bsplineGlobalNk?:boolean; // Default false; fixed 20×3 n/k starts.
   fitObjective?: 'ncs'|'psiDelta'; // Automatic only; absent resolves to ncs.
   maxIterations: number;
   tolerance: number; // stopping criteria on gradient or residual reduction
@@ -197,7 +201,9 @@ export interface FittedParameterResult {
 export type PhysicalStartGroup = 'A' | 'B';
 export interface AutomaticPipelineDisclosure {
   physicalConvergenceWarning?:string;
-  bsplineMethod?: 'm1_v3';
+  bsplineMethod?: 'm1_v3'|'manual';
+  bsplineComparisonLabel?:string;
+  manualBspline?:{kk:boolean;resolutionEv:number;windows:import('../fitting/manualBspline').ManualSplineWindow[];globalStarts?:{n:number;k:number;cost:number;converged:boolean;status:string;iterations:number}[]};
   winningStartGroup?: PhysicalStartGroup;
   physicalCandidates?: {
     modelId:string;startGroup:PhysicalStartGroup;rawMse:number;weightedMse:number;
@@ -285,7 +291,7 @@ export interface FittingResult extends TransparentDisclosure, AutomaticPipelineD
   selectedAois?: number[];
   perAoiMse?: Record<number, number>;
   bsplineDiagnostic?: {
-    method?: 'm1_v3';
+    method?: 'm1_v3'|'manual';
     rangeExpansionHistory?: import('../fitting/splineRefinement').SplineStageResult[];
     skipped?: boolean;
     warning?: string;

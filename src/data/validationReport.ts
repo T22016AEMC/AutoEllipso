@@ -38,6 +38,7 @@ export function createValidationReport(project:EllipsometryProject) {
     targetMse:{value:project.fittingResult?.execution?.fittingConfig.targetMse??project.fittingConfig.targetMse??10,unit:targetMseUnit(project.fittingResult?.fitObjective??resolvedObjective(project.fittingConfig)),converted:false},materialRangeWarnings:materialRangeWarnings(project.substrate,input),manualMseDefinition:'sqrt(NCS RSS/(3n-m))*1000; n counts wavelength × AOI; sigma and weights ignored; band MSE uses 3nb without m',
     invalidation:project.automaticFit?.invalidation??null,
     historicalAutomaticResult:project.automaticFit?.invalidation?project.automaticFit.result:undefined}:{}),
+    bsplineComparisonLabel:project.fittingResult?.bsplineComparisonLabel,manualBspline:project.fittingResult?.manualBspline,
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,
     physicalConvergenceWarning:project.fittingResult?.physicalConvergenceWarning,physicalCandidates:project.fittingResult?.physicalCandidates,

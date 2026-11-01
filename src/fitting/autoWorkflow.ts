@@ -1,3 +1,6 @@
+import {HC_EV_NM} from '../models/base';
+import {fitManualBspline} from './manualBspline';
+import {ManualBsplineModel} from '../models/manualBspline';
 import {materialRangeWarnings} from '../solver/materialRanges';
 import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,DEG2_TO_NCS,manualMse,bandMse,meetsTarget,targetMseUnit} from './measurementObjective';
 import {diagnoseTransparentResidual} from './transparentResidual';
@@ -144,7 +147,9 @@ export interface PipelineAuditData {
     rawMse: number;
   };
   bspline: {
-    method: 'm1_v3';
+    method: 'm1_v3'|'manual';
+    manualWindows?:import('./manualBspline').ManualSplineWindow[];
+    curve?:{wavelength:number;n:number;k:number}[];
     rangeExpansionHistory: KnotStageRecord[];
     skipped?: boolean;
     warning?: string;
@@ -906,7 +911,8 @@ export async function runAutomatedEllipsometryFit(
       lower:i===0?startingRange.effective![0]:startingRange.effective![0]===fitWlMin?fitWlMin:1239.841984/(1239.841984/startingRange.effective![0]+fraction*(maxFitEnergy-1239.841984/startingRange.effective![0])),
       upper:i===0?startingRange.effective![1]:startingRange.effective![1]===fitWlMax?fitWlMax:1239.841984/(1239.841984/startingRange.effective![1]+fraction*(1239.841984/fitWlMax-1239.841984/startingRange.effective![1]))})).filter(w=>w.lower>fitWlMin||w.upper<fitWlMax)
     :[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy)),upper:fitWlMax})).filter(w=>w.lower>fitWlMin);
-  const splinePlan=[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin,upper:fitWlMax}))];
+  const manualMode=config.bsplineMethod!=='legacy';
+  const splinePlan=manualMode?[]:[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin,upper:fitWlMax}))];
 
   // Regularization weights:
   //   regularizedObjective = rawMse + lambdaN * smoothN + lambdaK * smoothK
@@ -1168,17 +1174,17 @@ export async function runAutomatedEllipsometryFit(
     if(!isExpansionWindow){previousBic=bic;refinementStopped=!keepRefining;}
   }
   const selectedStage=bestSplineStage(knotRefinementHistory);
-  const freeFormWarning=selectedStage<0
+  const freeFormWarning=!manualMode&&selectedStage<0
     ? `資料點數不足（${fittingPoints.length} 點），自由形式 n/k 已略過；其餘階段使用 Cauchy 結果繼續。`
     : undefined;
   if(selectedStage>=0)knotRefinementHistory[selectedStage].selected=true;
-  else log('⚠ '+freeFormWarning);
+  else if(!manualMode)log('⚠ '+freeFormWarning);
 
   // Restore best B-spline state cleanly
 
   const finalBsplineParamDict: Record<string, ParameterValue> = {};
   const finalBsplineCoeffRecord: Record<string, number> = {};
-  if(!freeFormWarning) {
+  if(!manualMode&&!freeFormWarning) {
   for (let i = 0; i < activeKnots.length; i++) {
     finalBsplineCoeffRecord[`N${i}`] = activeNCoeffs[i];
     finalBsplineParamDict[`N${i}`] = {
@@ -1218,25 +1224,33 @@ export async function runAutomatedEllipsometryFit(
     finalBsplineParamDict[variable.id].max=variable.max;
   }
   bsplineLayers[primaryLayerIndex].thickness = activeBsplineThickness;
-  } else {
+  } else if(!manualMode) {
     // No admissible spline was fitted: hand the actual Cauchy model to physical initialization.
     bsplineLayers[primaryLayerIndex]=structuredClone(cauchyLayers[primaryLayerIndex]);
     activeBsplineThickness=finalCauchyThickness;
     activeKnots=[];
   }
+  const manualFit=manualMode?await fitManualBspline({ambient,layers:workingLayers,substrate,points:fittingPoints,config,primaryLayerIndex,
+    baseline:w=>cauchyDef.calculate(w,{A:finalCauchyA,B:finalCauchyB,C:finalCauchyC,k0:0}),thicknessNm:finalCauchyThickness,thicknessBounds:{min:tMin,max:tMax},startingRange,
+    automaticRange:[Math.min(...cauchyScanPts.map(p=>p.wavelength)),Math.max(...cauchyScanPts.map(p=>p.wavelength))],shouldStop,
+    onWindow:r=>{rangeExpansionHistory.push({knots:r.knots,wavelengthRangeNm:r.wavelengthRangeNm,skipped:false,selected:true,elapsedMs:r.elapsedMs,iterations:r.iterations,status:r.status,converged:r.converged,thicknessNm:r.thicknessNm,mseWoollam:(r.manualMse.mse??0)/1000,regularizationPenalty:0});
+      reportProgress({stage:'stage2_bspline',stageName:'B-spline（手冊方法，ε／KK）',stepNumber:3,progressPercent:26+Math.min(16,rangeExpansionHistory.length),bsplineKnots:r.knots,maxBsplineKnots:r.knots,currentMse:r.manualMse.mse??0,currentThickness:r.thicknessNm,message:`ε B-spline ${r.wavelengthRangeNm.map(v=>v.toFixed(1)).join('–')} nm；${r.knots} 節點；${r.converged?'收斂':'未收斂'} ${r.status}，${r.iterations} 次`});}}):undefined;
+  if(manualFit){bsplineLayers[primaryLayerIndex]=manualFit.layer;activeKnots=manualFit.coreEnergy.map(E=>HC_EV_NM/E).reverse();activeNCoeffs=activeKnots.map(w=>ManualBsplineModel.calculate(w,Object.fromEntries(Object.entries(manualFit.layer.parameters).map(([k,v])=>[k,v.current]))).n);activeKCoeffs=activeKnots.map(w=>ManualBsplineModel.calculate(w,Object.fromEntries(Object.entries(manualFit.layer.parameters).map(([k,v])=>[k,v.current]))).k);
+    activeBsplineThickness=manualFit.layer.thickness;activeBsplineRawMse=manualFit.metrics.rawMse;activeBsplineMseWoollam=manualFit.metrics.mseWoollam;activeBsplineTotalObj=manualFit.metrics.weightedMse;
+    bestSplineVariables=manualFit.variables;bestSplineResidual=manualFit.residual;Object.assign(finalBsplineParamDict,manualFit.layer.parameters);Object.assign(finalBsplineCoeffRecord,Object.fromEntries(Object.entries(manualFit.layer.parameters).map(([k,v])=>[k,v.current])));}
   const finalBsplineThickness = activeBsplineThickness;
-  const splineVector=[finalBsplineThickness,...activeNCoeffs,...activeKCoeffs];
-  let freeFormStatistics=freeFormWarning?undefined:computeFitStatistics(bestSplineVariables.map(v=>({...v,splineCoefficient:/^[NK]\d+$/.test(v.id)})),
+  const splineVector=manualFit?manualFit.params:[finalBsplineThickness,...activeNCoeffs,...activeKCoeffs];
+  let freeFormStatistics=manualFit?manualFit.statistics:freeFormWarning?undefined:computeFitStatistics(bestSplineVariables.map(v=>({...v,splineCoefficient:/^[NK]\d+$/.test(v.id)})),
     splineVector,bestSplineResidual,{...(useNcs?{isAngularResidual:()=>false}:{}),weights:residualWeights(fittingPoints,config).weights,regularizationResidualsFn:bestSplineRegularization});
   let freeFormModel=freeFormWarning?undefined:{primaryLayerIndex,layers:structuredClone(bsplineLayers),
-    variables:bestSplineVariables.map((v,i)=>({...v,value:splineVector[i]})),lambdaN:lambdaN*unit,lambdaK:lambdaK*unit};
+    variables:bestSplineVariables.map((v,i)=>({...v,value:splineVector[i]})),lambdaN:manualMode?0:lambdaN*unit,lambdaK:manualMode?0:lambdaK*unit};
   let freeFormCoefficientBounds=bestSplineVariables.filter(v=>v.id.startsWith('K')).map((v,i)=>{
     const value=activeKCoeffs[i],u=(value-v.min)/(v.max-v.min);
     return {id:v.id,value,min:v.min,max:v.max,boundaryHit:u<=FIT_NUMERICS.boundaryEpsilon||u>=1-FIT_NUMERICS.boundaryEpsilon};
   });
-  const freeWavelengths=Array.from(new Set([...fittingPoints.map(p=>p.wavelength),fitWlMax,
+  const freeWavelengths=manualFit?manualFit.curve.map(p=>p.wavelength):Array.from(new Set([...fittingPoints.map(p=>p.wavelength),fitWlMax,
     ...Array.from({length:Math.floor(fitWlMax-fitWlMin)+1},(_,i)=>fitWlMin+i)])).sort((a,b)=>a-b);
-  let freeFormOpticalConstants=freeFormStatistics?freeFormCurve(freeWavelengths,activeKnots,activeNCoeffs,activeKCoeffs,freeFormStatistics,residualWeights(fittingPoints,config).mode):undefined;
+  let freeFormOpticalConstants=manualFit?manualFit.curve:freeFormStatistics?freeFormCurve(freeWavelengths,activeKnots,activeNCoeffs,activeKCoeffs,freeFormStatistics,residualWeights(fittingPoints,config).mode):undefined;
 
   // =========================================================================
   // STEP 4: B-spline Diagnostic
@@ -1253,7 +1267,7 @@ export async function runAutomatedEllipsometryFit(
   });
 
   const bsplineEval = calculateSpectrum(ambient, bsplineLayers, substrate, fittingPoints);
-  const bsplineMetrics = computeResidualMetrics(bsplineEval, config.fitWeighting, psiWeight, deltaWeight, 1+2*activeKnots.length);
+  const bsplineMetrics = computeResidualMetrics(bsplineEval, config.fitWeighting, psiWeight, deltaWeight, manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length);
   const bsplineFinalMse = bsplineMetrics.rawMse;
   const bsplineFinalRmse = bsplineMetrics.rawRmse;
   const { psiRmse: bsplinePsiRmse, deltaRmse: bsplineDeltaRmse } = computePsiDeltaRmse(bsplineEval);
@@ -1269,7 +1283,8 @@ export async function runAutomatedEllipsometryFit(
   const bsplineDef = modelRegistry.get('bspline')!;
   const bsplineContinuousSpectrum: { wavelength: number; n: number; k: number }[] = [];
   const stepWl = Math.max(1, Math.round((fitWlMax - fitWlMin) / 80));
-  for (let w = fitWlMin; w <= fitWlMax; w += stepWl) {
+  if(manualFit)bsplineContinuousSpectrum.push(...manualFit.curve);
+  for (let w = fitWlMin; !manualFit&&w <= fitWlMax; w += stepWl) {
     const opt = freeFormWarning
       ? modelRegistry.get(bsplineLayers[primaryLayerIndex].modelId)!.calculate(w,Object.fromEntries(Object.entries(bsplineLayers[primaryLayerIndex].parameters).map(([id,p])=>[id,p.current])))
       : bsplineDef.calculate(w, { ...finalBsplineCoeffRecord, _knotCount: activeKnots.length, ...Object.fromEntries(activeKnots.map((w,i)=>[`_knot${i}`,w])) });
@@ -1874,7 +1889,7 @@ export async function runAutomatedEllipsometryFit(
 
   // Physical Model Mismatch Diagnostic:
   // If B-spline MSE <= TARGET_MSE, but Physical Model MSE > TARGET_MSE:
-  const bTargetValue=useNcs?manualMse(bsplineEval,1+2*activeKnots.length).mse:bsplineFinalMse;
+  const bTargetValue=useNcs?manualMse(bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length).mse:bsplineFinalMse;
   const finalTargetValue=useNcs?manualMse(finalFittingPoints,numActiveParams).mse:finalMetrics.rawMse;
   const isPhysicalModelMismatch = bTargetValue!==null&&finalTargetValue!==null&&bTargetValue<=TARGET_MSE&&finalTargetValue>TARGET_MSE;
   if (isPhysicalModelMismatch) {
@@ -1931,14 +1946,14 @@ export async function runAutomatedEllipsometryFit(
       return measurementResidual(c.psiDeg,c.deltaDeg,pt,objective);});
   },{...(useNcs?{isAngularResidual:()=>false}:{}),weights:residualWeights(finalFittingPoints,config).weights});
   let selectedFreeMetrics=computeResidualMetrics(bsplineEval,config.fitWeighting,psiWeight,deltaWeight,freeFormStatistics?.covariance.ids.length??0);
-  const freeFormRefinement:FreeFormRefinement=freeFormWarning?{skipped:true,warning:freeFormWarning}:
+  const freeFormRefinement:FreeFormRefinement=manualFit?{origin:'manual',ladder:{mseWoollam:manualFit.metrics.mseWoollam,rawMse:manualFit.metrics.rawMse}}:freeFormWarning?{skipped:true,warning:freeFormWarning}:
     {origin:'ladder',ladder:{mseWoollam:selectedFreeMetrics.mseWoollam,rawMse:selectedFreeMetrics.rawMse}};
-  if(freeFormWarning) {
+  if(!manualFit&&freeFormWarning) {
     const skipped=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,objective,thicknessBounds:{min:tMin,max:tMax},shouldStop},
       finalMetrics.weightingMode==='sigma'?'sigma':'sigmaHat',()=>{});
     freeFormRefinement.ladderV2=skipped.selection;
   }
-  if(!freeFormWarning) {
+  if(!manualFit&&!freeFormWarning) {
     reportProgress({stage:'stage_free_form_refine',stageName:'自由形式精修',stepNumber:8,progressPercent:96,
       currentThickness:finalThickness,message:'物理模型僅作起點：全資料自由形式精修'});
     try {
@@ -1993,7 +2008,7 @@ export async function runAutomatedEllipsometryFit(
     selectedFreeMetrics,
     computeResidualMetrics(finalFittingPoints,config.fitWeighting,psiWeight,deltaWeight,physicalCount),freeCount,physicalCount,objective):undefined;
 
-  for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,1+2*activeKnots.length,true]] as const) {
+  for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length,true]] as const) {
     const rawValue=legacyMetrics(pts).rawMse,ncsValue=manualMse(pts,m).mse??Infinity;
     thresholdDecisions.push({name,rawValue,ncsValue,rawThreshold:TARGET_MSE,ncsThreshold:TARGET_MSE,psiDelta:meetsTarget(pts,m,'psiDelta',TARGET_MSE,inclusive),ncs:meetsTarget(pts,m,'ncs',TARGET_MSE,inclusive)});
   }
@@ -2042,7 +2057,7 @@ export async function runAutomatedEllipsometryFit(
       rawMse: cauchyFinalMse,
     },
     bspline: {
-      method:'m1_v3',rangeExpansionHistory,
+      method:manualMode?'manual':'m1_v3',rangeExpansionHistory,...(manualFit?{manualWindows:manualFit.records,curve:manualFit.curve}:{}),
       skipped:freeFormWarning?true:undefined,warning:freeFormWarning,
       sourceModel:freeFormWarning?'cauchy':undefined,
       nodeWavelengths: activeKnots,
@@ -2090,7 +2105,7 @@ export async function runAutomatedEllipsometryFit(
     updatedPoints: finalAllPoints,
     fittingResult: {
       mainResultSource:'physical',execution,
-      bsplineMethod:'m1_v3',winningStartGroup:winningCandidate.startGroup,
+      bsplineMethod:manualMode?'manual':'m1_v3',...(manualFit?{bsplineComparisonLabel:'B-spline（手冊方法，ε／KK）',manualBspline:{kk:config.bsplineKk??true,resolutionEv:config.bsplineResolutionEv??.1,windows:manualFit.records,globalStarts:manualFit.globalStarts}}:{}),winningStartGroup:winningCandidate.startGroup,
       physicalConvergenceWarning,materialRangeWarnings:rangeWarnings,targetMseUnit:targetMseUnit(objective),
       physicalCandidates:evaluatedCandidates.map(c=>({modelId:c.modelId,startGroup:c.startGroup,rawMse:c.rawMse,weightedMse:c.weightedMse,thicknessNm:c.thickness,converged:c.converged,status:c.convergenceStatus,iterations:c.iterations,actualIterations:physicalRuns.get(c.modelId+c.startGroup)!.reduce((n,r)=>n+r.iterations,0),runs:physicalRuns.get(c.modelId+c.startGroup)})),
       genOsc:genOscByModel.find(g=>g.modelId===finalModelId),genOscByModel,
@@ -2137,7 +2152,7 @@ export async function runAutomatedEllipsometryFit(
       selectedAois: activeAois,
       perAoiMse,
       bsplineDiagnostic: {
-        method:'m1_v3',rangeExpansionHistory,
+        method:manualMode?'manual':'m1_v3',rangeExpansionHistory,...(manualFit?{manualWindows:manualFit.records,curve:manualFit.curve}:{}),
         skipped:freeFormWarning?true:undefined,warning:freeFormWarning,
         sourceModel:freeFormWarning?'cauchy':undefined,
         rawMse: bsplineFinalMse,

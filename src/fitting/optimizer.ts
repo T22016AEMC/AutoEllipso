@@ -17,6 +17,8 @@ export interface OptimizationVariable {
 }
 
 export interface OptimizerOptions {
+  /** Optional unweighted experimental Jacobian in normalized u-space. No regularization rows. */
+  jacobianFn?:(params:number[])=>number[][];
   residualWeights?: number[];
   maxIterations?: number;
   /** Explicit relative cost tolerance (legacy option); omitted uses shared ftol = 1e-9. */
@@ -195,9 +197,12 @@ export async function optimizeBoundedLM(
     if (mResiduals === 0) break;
 
     // Difference unweighted degrees first, then apply weights (never wrap weighted Delta).
-    const J=centralDifferenceJacobian(variables,currentParams,params=>{
+    if(options.jacobianFn&&options.regularizationResidualsFn)throw new Error('Custom experimental Jacobian does not include regularization rows');
+    const unweightedJ=options.jacobianFn?options.jacobianFn(currentParams):centralDifferenceJacobian(variables,currentParams,params=>{
       const state=evaluateFullState(params);return [...state.expRes,...state.regRes];
-    },i=>isAngularIdx(i,mExp)).map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
+    },i=>isAngularIdx(i,mExp));
+    if(options.jacobianFn&&(unweightedJ.length!==mResiduals||unweightedJ.some(row=>row.length!==variables.length||row.some(v=>!Number.isFinite(v)))))throw new Error('Invalid optimizer Jacobian');
+    const J=unweightedJ.map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
 
     const mScale=Math.sqrt(mExp);
     const g=variables.map((_,j)=>J.reduce((sum,row,i)=>sum+row[j]*currentResiduals[i],0)/mExp);

@@ -1,3 +1,4 @@
+import {MANUAL_BSPLINE_ID,manualGrid} from '../models/manualBspline';
 import {validateMeasuredSubstrate} from '../solver/measuredSubstrate';
 import type {TransparentDisclosure} from '../fitting/transparentResidual';
 import {isGenOscParameterization,genOscOptics} from '../fitting/genOscWorkflow';
@@ -155,6 +156,7 @@ export function exportFittedParametersJson(
   const exportData = {
     mainResultSource:project.expert?undefined:'physical',automaticExecution:project.fittingResult?.execution??project.automaticFit?.execution,
     invalidation:project.automaticFit?.invalidation,
+    bsplineComparisonLabel:project.fittingResult?.bsplineComparisonLabel,manualBspline:project.fittingResult?.manualBspline,
     bsplineMethod:project.fittingResult?.bsplineMethod,
     winningStartGroup:project.fittingResult?.winningStartGroup,
     physicalCandidates:project.fittingResult?.physicalCandidates,
@@ -290,6 +292,7 @@ export function importProjectJson(jsonContent: string, onLegacyProject?: () => v
   const validateDomains=(saved:EllipsometryProject)=>{
     if(saved.substrate.measured)validateMeasuredSubstrate(saved.substrate.measured);
     for(const layer of [...saved.layers,...(saved.fittingResult?.freeFormModel?.layers??[]),saved.substrate]) {
+      if(layer.modelId===MANUAL_BSPLINE_ID)manualGrid(Object.fromEntries(Object.entries(layer.parameters??{}).map(([k,v])=>[k,v.current])));
       validateTaucLorentzParameters(layer.modelId,Object.fromEntries(Object.entries(layer.parameters??{}).map(([k,v])=>[k,v.current])));
       if('thickness' in layer&&(layer.modelId==='bspline'||layer.modelId==='expert_mixed')) {
         const count=layer.parameters._knotCount?.current??8;
