@@ -51,7 +51,26 @@ export function manualMeasuredProblem(o:ManualBsplineOptions,p:Record<string,num
  return {residual,jacobian,predictions,baselinePredictions,ordered,weights:objectiveWeights(ordered,o.config,objective).weights};
 }
 
-export async function fitManualPass(o:ManualBsplineOptions) {
+/** pp74,77: compare the final expanded fits, not the restricted first windows.
+ * Inference: the second (KK ON) pass continues the OFF winner; the manual does
+ * not prescribe a second global sweep after toggling KK. No grid is truncated.
+ */
+export async function fitManualPass(o:ManualBsplineOptions):Promise<Awaited<ReturnType<typeof fitManualSinglePass>>> {
+ if(!o.config.bsplineGlobalNk||o.kkOverride)return fitManualSinglePass(o);
+ const globalStarts:Awaited<ReturnType<typeof fitManualSinglePass>>['globalStarts']=[];
+ let best:Awaited<ReturnType<typeof fitManualSinglePass>>|undefined,bestCost=Infinity;
+ for(let i=0;i<20;i++)for(const k of [0,.25,.5]){
+  const n=1.3+(5-1.3)*i/19;
+  const candidate=await fitManualSinglePass({...o,initialSpectrum:o.points.map(q=>({wavelength:q.wavelength,n,k}))});
+  const last=candidate.records.at(-1)!,cost=candidate.metrics.weightedMse;
+  globalStarts.push({n,k,cost,converged:last.converged,status:last.status,iterations:candidate.records.reduce((sum,w)=>sum+w.iterations,0)});
+  if(Number.isFinite(cost)&&last.status!=='numerical_failure'&&cost<bestCost){best=candidate;bestCost=cost;}
+ }
+ if(!best)throw new Error('Global n×k 完整擴展沒有有效候選');
+ return {...best,globalStarts};
+}
+
+async function fitManualSinglePass(o:ManualBsplineOptions) {
  const lo=o.config.fitWavelengthMin??Math.min(...o.points.map(q=>q.wavelength)),hi=o.config.fitWavelengthMax??Math.max(...o.points.map(q=>q.wavelength)),emin=HC_EV_NM/hi,emax=HC_EV_NM/lo,resolution=o.config.bsplineResolutionEv??.3,kk=o.kkOverride??false;
  const {core,grid,step}=manualEnergyGrid(emin,emax,resolution),base:Record<string,number>={_revision:3,_forcePositive:Number(o.config.bsplineForcePositive??true),_transparentMin:o.config.bsplineTransparentMin??0,_transparentMax:o.config.bsplineTransparentMax??0,_kk:Number(kk),_count:grid.length,_dataEmin:emin,_dataEmax:emax,_resolution:resolution,_uvEnergy:1.5*grid.at(-1)!,eps_inf:2,uv_A:0,ir_A:0};
  grid.forEach((E,i)=>{base['_E'+i]=E;base['e2_'+i]=0;if(!kk)base['e1_'+i]=0;});
@@ -81,13 +100,7 @@ export async function fitManualPass(o:ManualBsplineOptions) {
   for(const i of indices){if(!kk)variables.push(variable('e1_'+i,p['e1_'+i],-100,100));if(transparentMask(p)[i])p['e2_'+i]=0;else variables.push(variable('e2_'+i,p['e2_'+i],p._forcePositive===0?-100:0,100));}
   const problem=manualMeasuredProblem(o,p,variables,points),initialManualMse=manualMse(problem.predictions(variables.map(v=>v.value)),variables.filter(v=>v.max>v.min).length),run=async(v:OptimizationVariable[])=>optimizeBoundedLM(v,problem.residual,{numericalSafety:true,maxIterations:600,tolerance:1e-8,residualWeights:problem.weights,isAngularResidual:i=>resolvedObjective(o.config)==='psiDelta'&&i%2===1,jacobianFn:problem.jacobian,shouldStop:o.shouldStop,onIteration:(i,c)=>o.onIteration?.(wi,i,c)});
   if(wi===0){const b=problem.baselinePredictions(thickness),q=problem.predictions(variables.map(v=>v.value)),delta=points.map(q=>{const a=o.baseline(q.wavelength),b=ManualBsplineModel.calculate(q.wavelength,p);return {dn:Math.abs(a.n-b.n),dk:Math.abs(a.k-b.k)};});conversion={maxAbsDn:Math.max(...delta.map(v=>v.dn)),maxAbsDk:Math.max(...delta.map(v=>v.dk)),commonParameterCount:4,cauchy:manualMse(b,4),spline:manualMse(q,4),firstWindowNativeMse:initialManualMse,range:wl};}
-  let result;
-  if(wi===0&&o.config.bsplineGlobalNk){
-   const seeds=Array.from({length:20},(_,i)=>1.3+(5-1.3)*i/19).flatMap(n=>[0,.25,.5].map(k=>{const seed=projectManualSeed(o.points.map(q=>({wavelength:q.wavelength,n,k})),base);return {n,k,state:seed,vector:variables.map(v=>v.id==='thickness'?thickness:seed[v.id])};}));
-   let bestState={...p};
-   for(const seed of seeds){Object.assign(p,seed.state);const candidate=await run(variables.map((v,i)=>({...v,value:seed.vector[i]})));globalStarts.push({n:seed.n,k:seed.k,cost:candidate.finalWeightedCost,converged:candidate.converged,status:candidate.status,iterations:candidate.iterations});if(!result||candidate.finalWeightedCost<result.finalWeightedCost){result=candidate;bestState={...p};}}
-   Object.assign(p,bestState);
-  }else result=await run(variables);
+  const result=await run(variables);
   if(result!.stopped||o.shouldStop?.())throw new Error('使用者中止擬合');
   finalVector=result!.finalParams;problem.residual(finalVector);thickness=finalVector[0];previous=active;
   const predictions=problem.predictions(finalVector),energyNodes=grid.map(E=>HC_EV_NM/E),epsilon=energyNodes.map(w=>manualEpsilon(w,p)),curve=energyNodes.map(w=>({wavelength:w,...ManualBsplineModel.calculate(w,p)}));

@@ -1,0 +1,825 @@
+{
+  "schemaVersion": 1,
+  "purpose": "Synthetic preparation only; no fitting or pass/fail thresholds",
+  "decision": "User requested this set; numerical selections are synthetic design choices, not manual prescriptions",
+  "generation": "Same registered KK-consistent Gaussian dielectric model and calculateSpectrum TMM as G01/U03; two-peak cases use Gaussian A2/E02/sigma2; zero oscillator amplitude is transparent. All optical constants and Psi/Delta are generated, no measured input is read.",
+  "reproduce": "node --import tsx scripts/prepare-organic-synthetic.ts",
+  "cases": [
+    {
+      "id": "O01",
+      "description": "UV narrow, low",
+      "files": {
+        "clean": "O01-clean.csv",
+        "noisy": "O01-noisy.csv",
+        "truth": "O01-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 0.3,
+        "E0": 4.82,
+        "sigma": 0.12,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110200,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 256.84454940878044,
+        "n": 1.4972596022106293,
+        "k": 0.09982224904313917,
+        "eps1": 2.2318218350079015,
+        "eps2": 0.29891964178819924
+      }
+    },
+    {
+      "id": "O02",
+      "description": "UV narrow, medium",
+      "files": {
+        "clean": "O02-clean.csv",
+        "noisy": "O02-noisy.csv",
+        "truth": "O02-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.2,
+        "E0": 4.82,
+        "sigma": 0.18,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110201,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 255.92266856825924,
+        "n": 1.4950047175272043,
+        "k": 0.3939123042906709,
+        "eps1": 2.07987220195701,
+        "eps2": 1.1778015064131295
+      }
+    },
+    {
+      "id": "O03",
+      "description": "UV narrow, high",
+      "files": {
+        "clean": "O03-clean.csv",
+        "noisy": "O03-noisy.csv",
+        "truth": "O03-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 2.4,
+        "E0": 4.82,
+        "sigma": 0.25,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 2,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110202,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 253.79713515679632,
+        "n": 1.4782730430191782,
+        "k": 0.7584293119691399,
+        "eps1": 1.610076168463198,
+        "eps2": 2.242331213839124
+      }
+    },
+    {
+      "id": "O04",
+      "description": "UV broad",
+      "files": {
+        "clean": "O04-clean.csv",
+        "noisy": "O04-noisy.csv",
+        "truth": "O04-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.2,
+        "E0": 4.82,
+        "sigma": 0.6,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1.5,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110203,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 252.64804614933348,
+        "n": 1.5002327044361696,
+        "k": 0.3915434460844533,
+        "eps1": 2.097391897288174,
+        "eps2": 1.1748125660470736
+      }
+    },
+    {
+      "id": "O05",
+      "description": "UV, thinner film",
+      "files": {
+        "clean": "O05-clean.csv",
+        "noisy": "O05-noisy.csv",
+        "truth": "O05-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.5,
+        "E0": 4.82,
+        "sigma": 0.22,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 40,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110204,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 255.15947467166978,
+        "n": 1.48773877617179,
+        "k": 0.4884565412842439,
+        "eps1": 1.974776873401769,
+        "eps2": 1.453391473886653
+      }
+    },
+    {
+      "id": "O06",
+      "description": "UV, thicker film",
+      "files": {
+        "clean": "O06-clean.csv",
+        "noisy": "O06-noisy.csv",
+        "truth": "O06-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.5,
+        "E0": 4.82,
+        "sigma": 0.22,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 85,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 2,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110205,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 255.15947467166978,
+        "n": 1.48773877617179,
+        "k": 0.4884565412842439,
+        "eps1": 1.974776873401769,
+        "eps2": 1.453391473886653
+      }
+    },
+    {
+      "id": "O07",
+      "description": "visible single peak",
+      "files": {
+        "clean": "O07-clean.csv",
+        "noisy": "O07-noisy.csv",
+        "truth": "O07-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 0.8,
+        "E0": 2.5,
+        "sigma": 0.2,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110206,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 491.93560669519786,
+        "n": 1.4988692225915414,
+        "k": 0.26412352518684984,
+        "eps1": 2.176847709875043,
+        "eps2": 0.791773245729903
+      }
+    },
+    {
+      "id": "O08",
+      "description": "visible broad single peak",
+      "files": {
+        "clean": "O08-clean.csv",
+        "noisy": "O08-noisy.csv",
+        "truth": "O08-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.4,
+        "E0": 2.1,
+        "sigma": 0.45,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 72,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1.5,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110207,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 570.6814608031943,
+        "n": 1.5121891782261354,
+        "k": 0.4510234466616812,
+        "eps1": 2.0832939613056523,
+        "eps2": 1.3640655503360941
+      }
+    },
+    {
+      "id": "O09",
+      "description": "fully transparent",
+      "files": {
+        "clean": "O09-clean.csv",
+        "noisy": "O09-noisy.csv",
+        "truth": "O09-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 0,
+        "E0": 4.8,
+        "sigma": 0.3,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110208,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 190,
+        "n": 1.5,
+        "k": 0,
+        "eps1": 2.25,
+        "eps2": 0
+      }
+    },
+    {
+      "id": "O10",
+      "description": "weak absorption tail",
+      "files": {
+        "clean": "O10-clean.csv",
+        "noisy": "O10-noisy.csv",
+        "truth": "O10-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 0.08,
+        "E0": 7,
+        "sigma": 1.1,
+        "A2": 0,
+        "E02": 6,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 2,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110209,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 190,
+        "n": 1.5128171870285159,
+        "k": 0.021951134373433358,
+        "eps1": 2.288133989068591,
+        "eps2": 0.06641610670980462
+      }
+    },
+    {
+      "id": "O11",
+      "description": "two UV peaks",
+      "files": {
+        "clean": "O11-clean.csv",
+        "noisy": "O11-noisy.csv",
+        "truth": "O11-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1,
+        "E0": 4.82,
+        "sigma": 0.17,
+        "A2": 0.6,
+        "E02": 5.7,
+        "sigma2": 0.24
+      },
+      "thicknessNm": 60,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110210,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 256.2292259973504,
+        "n": 1.53179319771506,
+        "k": 0.3224476489287236,
+        "eps1": 2.2424179142664675,
+        "eps2": 0.9878462304964649
+      }
+    },
+    {
+      "id": "O12",
+      "description": "UV and visible peaks",
+      "files": {
+        "clean": "O12-clean.csv",
+        "noisy": "O12-noisy.csv",
+        "truth": "O12-truth.csv"
+      },
+      "truthModel": "gaussian",
+      "truthParameters": {
+        "eps_inf": 2.25,
+        "A": 1.2,
+        "E0": 4.82,
+        "sigma": 0.23,
+        "A2": 0.5,
+        "E02": 2.8,
+        "sigma2": 0.3
+      },
+      "thicknessNm": 48,
+      "ambient": {
+        "name": "空氣 (Air)",
+        "n": 1,
+        "k": 0
+      },
+      "substrate": {
+        "name": "矽晶圓基底 (c-Si)",
+        "materialType": "tabulated",
+        "modelId": "tabulated_si",
+        "parameters": {},
+        "oxide": {
+          "enabled": true,
+          "material": "native_jellison",
+          "thicknessNm": 1.5,
+          "fit": false,
+          "minNm": 0,
+          "maxNm": 10
+        }
+      },
+      "aoi": [
+        65,
+        70,
+        75
+      ],
+      "wavelengthRangeNm": [
+        190,
+        1700
+      ],
+      "wavelengthGrid": "241 uniform photon-energy samples",
+      "pointsPerVersion": 723,
+      "noise": {
+        "clean": {
+          "sigmaDeg": 0
+        },
+        "noisy": {
+          "distribution": "independent Gaussian Psi/Delta",
+          "sigmaDeg": 0.03,
+          "seed": 2026110211,
+          "rng": "LCG 1664525/1013904223 modulo 2^32; Box-Muller; no clipping or Delta wrapping"
+        }
+      },
+      "actualSampledPeak": {
+        "w": 255.31174908309092,
+        "n": 1.4774744337833818,
+        "k": 0.3961683234944626,
+        "eps1": 2.0259813619431113,
+        "eps2": 1.1706571388757856
+      }
+    }
+  ]
+}
