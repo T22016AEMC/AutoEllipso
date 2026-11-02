@@ -332,7 +332,7 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
       </div>
 
       {/* Footer info */}
-      <div className="p-3 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between bg-slate-950/40">
+      <div className="stack-summary p-3 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between bg-slate-950/40">
         <span>模式: {isSingleLayer ? 'Single Layer' : `Multi-Layer (${layers.length} 層)`}</span>
         <span className="font-mono text-cyan-300">
           d = {isSingleLayer ? primaryLayer.thickness.toFixed(1) : layers.reduce((s, l) => s + l.thickness, 0).toFixed(1)} nm

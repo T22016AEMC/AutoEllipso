@@ -651,7 +651,7 @@ export const LayerParamPanel: React.FC<LayerParamPanelProps> = ({
         </div>
 
         {/* Re-calculate button */}
-        <div className="pt-2">
+        <div className="parameter-apply pt-2">
           <button
             onClick={onManualCalculate}
             className="w-full py-2 bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-100 rounded font-medium text-xs shadow flex items-center justify-center space-x-1.5 transition-colors"

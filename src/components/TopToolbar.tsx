@@ -74,14 +74,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <div className="brand">
             <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>
             <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>
-            <p className="brand-project">{project.name}</p>
           </div>
         </div>
 
         <div className="h-6 w-px bg-slate-800 mx-1" />
 
         {/* Project I/O Actions */}
-        <div className="flex items-center space-x-1">
+        <div className="project-actions flex items-center space-x-1">
           {/* New Project Dropdown */}
           <div className="relative">
             <button
@@ -177,6 +176,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Save className="w-3.5 h-3.5 text-slate-400" />
             <span>儲存專案</span>
           </button>
+          <p className="current-project-name" aria-label="目前專案名稱">目前專案名稱：<span>{project.name}</span></p>
 
           <div className="h-4 w-px bg-slate-800 mx-1" />
 

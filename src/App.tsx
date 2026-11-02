@@ -53,7 +53,6 @@ import { FittingStrategyModal } from './components/FittingStrategyModal';
 import { FinalFitResultModal } from './components/FinalFitResultModal';
 const ExpertFittingPanel = React.lazy(() => import('./components/ExpertFittingPanel').then(m=>({default:m.ExpertFittingPanel})));
 import { useBrowserCompute } from './hooks/useBrowserCompute';
-import { APP_VERSION, BUILD_COMMIT } from './version';
 import { downloadValidationReport } from './data/validationReport';
 import type { Progress } from './workers/protocol';
 
@@ -644,8 +643,8 @@ export default function App() {
 
       {/* Main Workspace: Left Stack Panel + Center Visualizer + Right Parameter Panel */}
       <div className="ui1-surface privacy-bar flex flex-wrap gap-3 items-center px-4 py-1 bg-slate-900 text-slate-200 text-sm">
-        <span className="text-xs">V{APP_VERSION} · {BUILD_COMMIT.slice(0,8)} · 資料只在本分頁記憶體；未儲存、不上傳。</span>
-        <button className="px-2 py-1 border border-slate-600 rounded" disabled={compute.busy} onClick={handleValidationReport}>Download Validation Report</button>
+        <span className="text-xs">資料只在本分頁記憶體；未儲存、不上傳。</span>
+        <button aria-label="Download Validation Report" data-testid="download-validation-report" className="px-2 py-1 border border-slate-600 rounded" disabled={compute.busy} onClick={handleValidationReport}>下載驗證報告</button>
         <button className="px-2 py-1 border border-slate-600 rounded" onClick={()=>{compute.cancel();importSequence.current++;setMode('automatic');setProject(createUserProject());setSelectedTarget('ambient');location.hash='empty';location.reload();}}>清除本分頁資料</button>
         {compute.forwardPending && <span role="status" className="text-amber-300">完整 TMM 重算中；目前 Ψ/Δ 曲線為上一輪。</span>}
         {manualForwardError && <span role="alert" className="text-red-400">{manualForwardError}</span>}
@@ -666,7 +665,7 @@ export default function App() {
       </section>
       <section id="automatic-mode-panel" className="mode-panel" role="tabpanel" aria-labelledby="automatic-mode-tab" hidden={mode !== 'automatic'}>
       <div className="px-4 py-2 text-sm" role="status">
-        擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°；主結果：物理模型
+        擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°
         {!project.expert&&project.fittingResult&&<button className="ml-3 rounded border px-3 py-1" onClick={()=>setResultModalOpen(true)}>檢視 Automatic 手冊結果</button>}
         {project.automaticPartialResults&&<p role="alert">數值問題：已保留完成的 B-spline／Gen-Osc 階段，請下載驗證報告；沒有有效最終物理結果。{project.automaticPartialResults.message}</p>}
         {project.importWarnings?.map((warning,i)=><p key={i} role="alert" className="text-amber-400">{warning}</p>)}
