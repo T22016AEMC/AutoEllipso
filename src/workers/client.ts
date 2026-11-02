@@ -27,7 +27,7 @@ export class ComputationClient {
       try {
         // Candidates are kept only by the UI; an immutable, current-input payload
         // avoids retransmitting every saved spectrum on each drag or fit.
-        const payload=project?{...project,expert:project.expert?{...project.expert,candidates:[]}:undefined}:undefined;
+        const payload=project?{...project,expert:project.expert?{...project.expert,candidates:[]}:undefined,manualWorkflow:project.manualWorkflow?{...project.manualWorkflow,candidates:[]}:undefined}:undefined;
         worker.postMessage({type:'start',protocol:1,jobId,revision,operation,project:payload,stage:options.stage,layerIndex:options.layerIndex} satisfies StartMessage);
       }catch(e){cleanup();reject(new Error('Cannot transfer calculation input: '+String(e)));}
     });

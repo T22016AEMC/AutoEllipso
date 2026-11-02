@@ -348,6 +348,7 @@ export interface VisualizationSettings {
 }
 
 export interface EllipsometryProject {
+  manualWorkflow?:import('../fitting/manualStages').ManualStageState&{stage:number;candidates:import('../fitting/expertWorkflow').ExpertCandidate[]};
   importWarnings?:string[];
   automaticPartialResults?:{message:string;completedResults:unknown;numericalFailures?:unknown};
   mainResultSource?:'physical';

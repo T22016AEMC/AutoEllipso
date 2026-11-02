@@ -5,6 +5,7 @@ import type {EllipsometryProject} from '../types/ellipsometry';
 import type {Operation,Progress} from '../workers/protocol';
 import {ComputationClient,aborted} from '../workers/client';
 import {changedFitInputs,invalidateFit} from '../data/fitExecution';
+import {reconcileManualStages,manualSession} from '../fitting/manualStages';
 const isAbort=(e:unknown)=>typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError';
 const expertInputsChanged=(a:EllipsometryProject,b:EllipsometryProject)=>a.id!==b.id||a.ambient!==b.ambient||a.layers!==b.layers||a.substrate!==b.substrate||a.experimentData!==b.experimentData||a.fittingConfig!==b.fittingConfig||a.expert?.smoothing!==b.expert?.smoothing;
 export function useBrowserCompute(initial:()=>EllipsometryProject) {
@@ -30,7 +31,7 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
     },delay);
   },[]);
   const setProject:Dispatch<SetStateAction<EllipsometryProject>>=useCallback(update=>{
-    const previous=current.current,next=typeof update==='function'?update(previous):update;
+    const previous=current.current,next=reconcileManualStages(previous,typeof update==='function'?update(previous):update);
     const expert=!!next.expert,reasons=expert?[]:changedFitInputs(previous,next),changed=expert?expertInputsChanged(previous,next):reasons.length>0;
     if(changed){revision.current++;fit.current.cancel('Inputs changed; stale fitting result discarded');}
     apply(withEngineeringTarget(changed?(expert?{...next,fittingResult:null}:invalidateFit(previous,next,reasons)):next));
@@ -46,9 +47,9 @@ export function useBrowserCompute(initial:()=>EllipsometryProject) {
       if(!mounted.current||revision.current!==version)throw aborted('Stale calculation result discarded');
       if(output.project) {
         const p=current.current,w=output.project;
-        apply(withEngineeringTarget({...p,layers:w.layers,substrate:w.substrate,ambient:w.ambient,
+        apply(withEngineeringTarget(reconcileManualStages(p,{...p,layers:w.layers,substrate:w.substrate,ambient:w.ambient,
           experimentData:p.experimentData?{...p.experimentData,points:w.experimentData!.points}:null,
-          fittingResult:w.fittingResult,mainResultSource:w.mainResultSource,automaticFit:w.automaticFit,automaticPartialResults:w.automaticPartialResults,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert}));
+          fittingResult:w.fittingResult,mainResultSource:w.mainResultSource,automaticFit:w.automaticFit,automaticPartialResults:w.automaticPartialResults,manualWorkflow:w.manualWorkflow?{...w.manualWorkflow,candidates:manualSession(p).candidates}:undefined,expert:w.expert?{...w.expert,candidates:p.expert?.candidates??[]}:p.expert})));
       }
       return output;
     }catch(e){if(!isAbort(e)&&mounted.current)setError(String(e));throw e;}

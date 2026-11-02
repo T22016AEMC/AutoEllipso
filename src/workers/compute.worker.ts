@@ -1,6 +1,8 @@
 /// <reference lib="webworker" />
 import type { WorkerRequest, WorkerResponse, StartMessage, ComputeResult, Progress } from './protocol';
 import {runAutomatedEllipsometryFit} from '../fitting/autoWorkflow';
+import {runManualWorkflowStage} from '../fitting/manualStages';
+import {workflowStageList,type WorkflowStageId} from '../fitting/workflowStages';
 import {runExpertStage,freshForward} from '../fitting/expertWorkflow';
 import {runAutoFit} from '../fitting/engine';
 import {createValidationReport} from '../data/validationReport';
@@ -30,6 +32,11 @@ async function execute(message:StartMessage) {
       if(message.operation==='forward')result.project=freshForward(project);
       else if(message.operation==='validation')result.report=JSON.stringify(createValidationReport(project),null,2);
       else if(message.operation==='expert')result.project=await runExpertStage(project,message.stage??0,message.layerIndex??0,onProgress,shouldStop);
+      else if(message.operation==='manual-stage') {
+        const stage=workflowStageList[message.stage??0];
+        if(!stage)throw new Error('無效的手動步驟');
+        result.project=await runManualWorkflowStage(project,stage.id as WorkflowStageId,onProgress,shouldStop);
+      }
       else if(message.operation==='local') {
         const fit=await runAutoFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:project.experimentData?.points??[],config:project.fittingConfig,onProgress,shouldStop});
         result.project={...project,layers:fit.updatedLayers,substrate:fit.updatedSubstrate,experimentData:project.experimentData?{...project.experimentData,points:fit.updatedPoints}:null,fittingResult:fit.fittingResult};

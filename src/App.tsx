@@ -80,7 +80,7 @@ export default function App() {
   const [mode, setMode] = useState<'automatic' | 'manual'>('automatic');
   const [manualVisited, setManualVisited] = useState(false);
   const [manualStage, setManualStage] = useState<number | null>(null);
-  const [manualProgress, setManualProgress] = useState<{start:number;totalStarts:number;iteration:number;currentMse:number;bestMse:number} | null>(null);
+  const [manualProgress, setManualProgress] = useState<WorkflowProgress | null>(null);
   const changeMode = (next: 'automatic' | 'manual') => {
     if (next === 'manual') setManualVisited(true);
     setMode(next);
@@ -651,16 +651,16 @@ export default function App() {
         {manualForwardError && <span role="alert" className="text-red-400">{manualForwardError}</span>}
       </div>
       {manualStage !== null && <div className="ui1-surface workflow-summary" role="status" aria-label="手動擬合進度">
-        手動擬合 · Stage {manualStage} · {manualProgress
-          ? `Start ${manualProgress.start}/${manualProgress.totalStarts} · Iteration ${manualProgress.iteration} · Current MSE (Woollam) ${manualProgress.currentMse.toPrecision(7)} · Best MSE (Woollam) ${manualProgress.bestMse.toPrecision(7)}`
+        手動擬合 · 步驟 {manualStage+1} · {manualProgress
+          ? `迭代 ${manualProgress.iteration} · ${project.fittingConfig.fitObjective==='psiDelta'?'舊 Ψ／Δ 最佳化指標':'手冊 MSE'} ${manualProgress.currentMse.toPrecision(7)} · 最佳值 ${manualProgress.bestMse.toPrecision(7)}`
           : '準備中…'}
       </div>}
       <section id="manual-mode-panel" className="mode-panel manual-mode-card" role="tabpanel" aria-labelledby="manual-mode-tab" hidden={mode !== 'manual'}>
-        {manualVisited && <React.Suspense fallback={<p>Loading Expert Fitting…</p>}><ExpertFittingPanel project={project} onChange={setProject} disabled={isFitting}
-          forwardPending={compute.forwardPending} forwardError={compute.error} onRecalculate={()=>compute.refresh(0)} onCancel={compute.cancel}
-          onRunStage={async(stage,index,onProgress)=>{
+        {manualVisited && <React.Suspense fallback={<p>載入手動分步擬合…</p>}><ExpertFittingPanel project={project} onChange={setProject} disabled={isFitting}
+          onCancel={compute.cancel}
+          onRunStage={async(stage,onProgress)=>{
             setManualStage(stage);
-            try {await compute.run('expert',stage,index,p=>{if('start' in p){onProgress(p);setManualProgress(p);}});}
+            try {await compute.run('manual-stage',stage,undefined,p=>{if('stage' in p){onProgress(p);setManualProgress(p);}});}
             finally {setManualStage(null);setManualProgress(null);}
           }}/></React.Suspense>}
       </section>

@@ -1,3 +1,4 @@
+import {workflowStages} from './workflowStages';
 import {safeAutomaticStatistics,automaticStability} from './statistics';
 import {HC_EV_NM} from '../models/base';
 import {fitManualBspline,uniqueEnergySpectrum} from './manualBspline';
@@ -7,7 +8,6 @@ import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,
 import {diagnoseTransparentResidual} from './transparentResidual';
 import {automaticStartingRange} from './automaticRange';
 import {captureAutomaticExecution} from '../data/fitExecution';
-import {parameterizeGenOsc} from './genOscWorkflow';
 import type {GenOscResult} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
@@ -570,9 +570,10 @@ function buildPerturbedPhysicalStartParams(
 /**
  * Execute AutoEllipso fitting workflow
  */
-export async function runAutomatedEllipsometryFit(
-  options: AutoFitWorkflowOptions
-): Promise<AutoFitWorkflowOutput> {
+export function createWorkflowRuntime(options: AutoFitWorkflowOptions) {
+
+ const counters={totalOptimizerIterations:0,bestProgressMse:Infinity,safeguardAutomatic:false};
+
   const {
     ambient,
     layers,
@@ -602,9 +603,9 @@ export async function runAutomatedEllipsometryFit(
   const fitOxide=!!oxideThicknessVariable(inputSubstrate);
   const substrate=fitOxide?structuredClone(inputSubstrate):inputSubstrate;
   const oxideSeed=substrate.oxide?.thicknessNm;
-  let safeguardAutomatic=false;
+
   const numericalFailures:{stage:string;message:string}[]=[];
-  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;const safeSettings=safeguardAutomatic?{...settings,numericalSafety:true}:settings;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,safeSettings??{}):runBoundedLM(v,r,safeSettings);};
+  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;const safeSettings=counters.safeguardAutomatic?{...settings,numericalSafety:true}:settings;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,safeSettings??{}):runBoundedLM(v,r,safeSettings);};
   const logs: string[] = [];
   const log = (msg: string) => {
     logs.push(`[${new Date().toISOString().substring(11, 19)}] ${msg}`);
@@ -649,7 +650,41 @@ export async function runAutomatedEllipsometryFit(
   log('========================================================================');
 
   // =========================================================================
-  // STEP 1: Data Validation & AOI Detection
+
+
+
+const reportProgress = (p: Partial<WorkflowProgress>) => {
+    if(p.currentMse!==undefined)counters.bestProgressMse=Math.min(counters.bestProgressMse,p.currentMse);
+    onProgress?.({
+      stage: p.stage ?? 'stage1_cauchy',
+      stageName: p.stageName ?? '',
+      stepNumber: p.stepNumber ?? 1,
+      totalSteps: 8,
+      progressPercent: p.progressPercent ?? Math.round(((p.stepNumber ?? 1) / 8) * 100),
+      iteration: p.iteration ?? counters.totalOptimizerIterations,
+      currentMse: p.currentMse ?? 0,
+      currentRmse: p.currentRmse ?? 0,
+      bestMse: p.bestMse ?? (Number.isFinite(counters.bestProgressMse)?counters.bestProgressMse:0),
+      targetMse:config.bsplineMethod==='legacy'?TARGET_MSE:config.engineeringTargetMse,
+      currentThickness: p.currentThickness ?? workingLayers[primaryLayerIndex].thickness,
+      message: p.message ?? '',
+      currentModelName: p.currentModelName ?? modelRegistry.get(workingLayers[primaryLayerIndex].modelId)?.name,
+      oscillatorsCount: p.oscillatorsCount,
+      maxOscillators: config.maxOscillators ?? 3,
+      bsplineKnots: p.bsplineKnots,
+      maxBsplineKnots: config.maxBsplineKnots ?? 40,
+      multiStartRun: p.multiStartRun,
+      totalMultiStartRuns: p.totalMultiStartRuns,
+      currentParams: p.currentParams,
+    });
+  };
+return {ambient,layers,inputSubstrate,points,config,targetModelId,selectedAois,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,thresholdDecisions,recordThreshold,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,logs,log,TARGET_MSE,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,rawModelId,isAutoSelection,selectedPhysicalModelId,reportProgress,counters};
+}
+export type WorkflowRuntime=ReturnType<typeof createWorkflowRuntime>;
+
+export async function executeDataStage(runtime: WorkflowRuntime) {
+let {ambient,layers,inputSubstrate,points,config,targetModelId,selectedAois,onProgress,shouldStop,unit,substrate,log,TARGET_MSE,workingLayers,primaryLayerIndex,primaryLayer,rawModelId,reportProgress,counters} = runtime;
+// STEP 1: Data Validation & AOI Detection
   // =========================================================================
   if (shouldStop?.()) throw new Error('使用者中止擬合');
 
@@ -689,34 +724,10 @@ export async function runAutomatedEllipsometryFit(
   const tMin = Math.max(0.1, config.minThickness ?? primaryLayer.thicknessMin ?? 0.1);
   const tMax = Math.min(5000.0, config.maxThickness ?? primaryLayer.thicknessMax ?? 5000.0);
 
-  let totalOptimizerIterations = 0;
 
-  let bestProgressMse=Infinity;
-  const reportProgress = (p: Partial<WorkflowProgress>) => {
-    if(p.currentMse!==undefined)bestProgressMse=Math.min(bestProgressMse,p.currentMse);
-    onProgress?.({
-      stage: p.stage ?? 'stage1_cauchy',
-      stageName: p.stageName ?? '',
-      stepNumber: p.stepNumber ?? 1,
-      totalSteps: 8,
-      progressPercent: p.progressPercent ?? Math.round(((p.stepNumber ?? 1) / 8) * 100),
-      iteration: p.iteration ?? totalOptimizerIterations,
-      currentMse: p.currentMse ?? 0,
-      currentRmse: p.currentRmse ?? 0,
-      bestMse: p.bestMse ?? (Number.isFinite(bestProgressMse)?bestProgressMse:0),
-      targetMse:config.bsplineMethod==='legacy'?TARGET_MSE:config.engineeringTargetMse,
-      currentThickness: p.currentThickness ?? workingLayers[primaryLayerIndex].thickness,
-      message: p.message ?? '',
-      currentModelName: p.currentModelName ?? modelRegistry.get(workingLayers[primaryLayerIndex].modelId)?.name,
-      oscillatorsCount: p.oscillatorsCount,
-      maxOscillators: config.maxOscillators ?? 3,
-      bsplineKnots: p.bsplineKnots,
-      maxBsplineKnots: config.maxBsplineKnots ?? 40,
-      multiStartRun: p.multiStartRun,
-      totalMultiStartRuns: p.totalMultiStartRuns,
-      currentParams: p.currentParams,
-    });
-  };
+
+
+
 
   reportProgress({
     stage: 'validating_data',
@@ -727,7 +738,15 @@ export async function runAutomatedEllipsometryFit(
   });
 
   // =========================================================================
-  // STEP 2: Cauchy 0-point Initialization (Transparent Region + Full Spectrum)
+
+return {datasetPoints,detectedAois,activeAois,fitWlMin,fitWlMax,fittingPoints,rangeWarnings,startingRange,execution,fastScanPoints,tMin,tMax};
+}
+export type DataStageOutput=Awaited<ReturnType<typeof executeDataStage>>;
+
+export async function executeCoarseStage(runtime: WorkflowRuntime,data: DataStageOutput) {
+let {ambient,config,shouldStop,computeResidualMetrics,substrate,log,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,reportProgress,counters} = runtime;
+let {fitWlMin,fitWlMax,fittingPoints,startingRange,execution,fastScanPoints,tMin,tMax} = data;
+// STEP 2: Cauchy 0-point Initialization (Transparent Region + Full Spectrum)
   // =========================================================================
   if (shouldStop?.()) throw new Error('使用者中止擬合');
 
@@ -764,6 +783,7 @@ export async function runAutomatedEllipsometryFit(
   let bestCauchyA = 1.46;
   let bestCauchyB = 0.004;
   let lowestCoarseMse = Infinity;
+  const scanResults:{thicknessNm:number;initialN:number;manualMse:number|null;rawMse:number}[]=[];
 
   // Also explicitly include the current layer thickness in the coarse scan
   const testThicknesses: number[] = [primaryLayer.thickness];
@@ -780,6 +800,7 @@ export async function runAutomatedEllipsometryFit(
       cauchyLayers[primaryLayerIndex].thickness = testT;
       const calcPts = calculateSpectrum(ambient, cauchyLayers, substrate, cauchyScanPts);
       const m = computeResidualMetrics(calcPts, config.fitWeighting, psiWeight, deltaWeight, 2);
+      scanResults.push({thicknessNm:testT,initialN:aVal,manualMse:manualMse(calcPts,2).mse,rawMse:m.rawMse});
       if (m.weightedMse < lowestCoarseMse) {
         lowestCoarseMse = m.weightedMse;
         bestCauchyT = testT;
@@ -789,7 +810,16 @@ export async function runAutomatedEllipsometryFit(
     }
   }
 
-  // First optimize Cauchy on the long-wavelength normal-dispersion window (enforcing B >= 0)
+
+return {cauchyLayers,cauchyScanPts,cauchyRefinementPoints,bestCauchyT,bestCauchyA,bestCauchyB,scanResults};
+}
+export type CoarseStageOutput=Awaited<ReturnType<typeof executeCoarseStage>>;
+
+export async function executeCauchyStage(runtime: WorkflowRuntime,data: DataStageOutput,coarse: CoarseStageOutput) {
+let {ambient,config,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,thresholdDecisions,recordThreshold,substrate,optimizeBoundedLM,log,psiWeight,deltaWeight,primaryLayerIndex,reportProgress,counters} = runtime;
+let {fittingPoints,tMin,tMax} = data;
+let {cauchyLayers,cauchyScanPts,cauchyRefinementPoints,bestCauchyT,bestCauchyA,bestCauchyB} = coarse;
+// First optimize Cauchy on the long-wavelength normal-dispersion window (enforcing B >= 0)
   cauchyLayers[primaryLayerIndex].thickness = bestCauchyT;
   cauchyLayers[primaryLayerIndex].parameters['A'].current = bestCauchyA;
   cauchyLayers[primaryLayerIndex].parameters['B'].current = bestCauchyB;
@@ -818,7 +848,7 @@ export async function runAutomatedEllipsometryFit(
     },
     { maxIterations: 25, tolerance: 1e-5, residualWeights:residualWeights(cauchyScanPts,config).weights, shouldStop }
   );
-  totalOptimizerIterations += cauchyLongOpt.iterations;
+  counters.totalOptimizerIterations += cauchyLongOpt.iterations;
 
   // Next refine Cauchy on the full spectrum with normal dispersion (B >= 0)
   const cauchyFullVars: OptimizationVariable[] = [
@@ -848,7 +878,7 @@ export async function runAutomatedEllipsometryFit(
       tolerance: 1e-5,
       shouldStop,
       onIteration: (iter, cost, _prev, _params, _raw, _reg, weightedCost) => {
-        totalOptimizerIterations++;
+        counters.totalOptimizerIterations++;
         reportProgress({
           stage: 'stage1_cauchy',
           stageName: 'Cauchy 0-point Initialization',
@@ -892,7 +922,17 @@ export async function runAutomatedEllipsometryFit(
   );
 
   // =========================================================================
-  // STEP 3: Adaptive B-spline n/k with 2nd-Order Smoothness Regularization
+
+return {finalCauchyThickness,finalCauchyA,finalCauchyB,finalCauchyC,cauchyMetrics,cauchyFinalMse,cauchyLayers,cauchyEval};
+}
+export type CauchyStageOutput=Awaited<ReturnType<typeof executeCauchyStage>>;
+
+export async function executeBsplineStage(runtime: WorkflowRuntime,data: DataStageOutput,coarse: CoarseStageOutput,cauchy: CauchyStageOutput) {
+let {ambient,layers,points,config,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,substrate,optimizeBoundedLM,log,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,reportProgress,counters} = runtime;
+let {fitWlMin,fitWlMax,fittingPoints,startingRange,tMin,tMax} = data;
+let {cauchyLayers,cauchyScanPts} = coarse;
+let {finalCauchyThickness,finalCauchyA,finalCauchyB,finalCauchyC,cauchyMetrics,cauchyFinalMse} = cauchy;
+// STEP 3: Adaptive B-spline n/k with 2nd-Order Smoothness Regularization
   //         & Progressive Knot Refinement (Stage 1: 8 -> 12 -> 16 -> 20 -> 24 -> 32 -> 40 Knots)
   // =========================================================================
   if (shouldStop?.()) throw new Error('使用者中止擬合');
@@ -915,7 +955,7 @@ export async function runAutomatedEllipsometryFit(
       lower:i===0?startingRange.effective![0]:startingRange.effective![0]===fitWlMin?fitWlMin:1239.841984/(1239.841984/startingRange.effective![0]+fraction*(maxFitEnergy-1239.841984/startingRange.effective![0])),
       upper:i===0?startingRange.effective![1]:startingRange.effective![1]===fitWlMax?fitWlMax:1239.841984/(1239.841984/startingRange.effective![1]+fraction*(1239.841984/fitWlMax-1239.841984/startingRange.effective![1]))})).filter(w=>w.lower>fitWlMin||w.upper<fitWlMax)
     :[0,.25,.5,.75].map((fraction,i)=>({prefix:true,index:i-4,knots:8,fraction,lower:1239.841984/(cauchyWindowMaxEnergy+fraction*(maxFitEnergy-cauchyWindowMaxEnergy)),upper:fitWlMax})).filter(w=>w.lower>fitWlMin);
-  const manualMode=config.bsplineMethod!=='legacy';safeguardAutomatic=manualMode;
+  const manualMode=config.bsplineMethod!=='legacy';counters.safeguardAutomatic=manualMode;
   const splinePlan=manualMode?[]:[...expansionWindows,...allKnotStages.map((knots,index)=>({prefix:false,index,knots,fraction:1,lower:fitWlMin,upper:fitWlMax}))];
 
   // Regularization weights:
@@ -1103,7 +1143,7 @@ export async function runAutomatedEllipsometryFit(
       regularizationResidualsFn: bsplineRegResidualFn,
       shouldStop,
       onIteration: (iter, rawMseVal, _prev, _params, _raw, regPenVal, weightedCost) => {
-        totalOptimizerIterations++;
+        counters.totalOptimizerIterations++;
         reportProgress({
           stage: 'stage2_bspline',
           stageName: isExpansionWindow||stageIdx===0?`B-spline 範圍擴展 ${Math.round(rangeStep.fraction*100)}% (${stageKnotCount} 節點)`:`B-spline 能量節點階梯 (${stageKnotCount} 節點)`,
@@ -1301,7 +1341,17 @@ export async function runAutomatedEllipsometryFit(
 
   // =========================================================================
 
-  // STEP 5, 6, 7: Physical Model Initialization, Effective Global Thickness Search
+
+return {rangeExpansionHistory,manualMode,activeKnots,activeBsplineRegPenalty,activeWeightedRegPenalty,activeBsplineSmoothN,activeBsplineSmoothK,activeBsplineTotalObj,knotRefinementHistory,bsplineLayers,freeFormWarning,finalBsplineCoeffRecord,manualFit,finalBsplineThickness,freeFormStatistics,freeFormModel,freeFormCoefficientBounds,freeWavelengths,freeFormOpticalConstants,bsplineEval,bsplineFinalMse,bsplineFinalRmse,bsplinePsiRmse,bsplineDeltaRmse,bsplineContinuousSpectrum};
+}
+export type BsplineStageOutput=Awaited<ReturnType<typeof executeBsplineStage>>;
+
+export async function executePhysicalStage(runtime: WorkflowRuntime,data: DataStageOutput,cauchy: CauchyStageOutput,bspline: BsplineStageOutput) {
+let {ambient,layers,points,config,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,log,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,isAutoSelection,selectedPhysicalModelId,reportProgress,counters} = runtime;
+let {activeAois,fittingPoints,fastScanPoints,tMin,tMax} = data;
+let {finalCauchyThickness} = cauchy;
+let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} = bspline;
+// STEP 5, 6, 7: Physical Model Initialization, Effective Global Thickness Search
   //               & >= 20 Independent Multi-Start Joint Optimization
   // =========================================================================
   const genOscByModel:GenOscResult[]=[];
@@ -1348,7 +1398,7 @@ export async function runAutomatedEllipsometryFit(
     const cModelDef = modelRegistry.get(cModelId);
     if (!cModelDef) continue;
 
-    const gen=await parameterizeGenOsc({numericalSafety:manualMode,modelId:cModelId,spectrum:bsplineContinuousSpectrum,bsplineThicknessNm:finalBsplineThickness,
+    const gen=await workflowStages.genosc.execute({numericalSafety:manualMode,modelId:cModelId,spectrum:bsplineContinuousSpectrum,bsplineThicknessNm:finalBsplineThickness,
       maximum:config.oscillatorComplexity==='auto'||config.oscillatorComplexity===undefined?config.maxOscillators??4:config.oscillatorComplexity,
       shouldStop,onProgress:message=>reportProgress({stage:'stage_gen_osc',stageName:'Gen-Osc 參數化',stepNumber:4,progressPercent:50,message,currentModelName:cModelDef.name})});
     genOscByModel.push(gen);
@@ -1503,7 +1553,7 @@ export async function runAutomatedEllipsometryFit(
         { maxIterations: 5, tolerance: 1e-4, residualWeights:residualWeights(fastScanPoints,config).weights, shouldStop }
       );
       if(manualMode&&relaxOpt.status==='numerical_failure'){numericalFailures.push({stage:cModelId+'/'+startGroup+'/thickness basin',message:JSON.stringify(relaxOpt.numericalDiagnostics)});continue;}
-      totalOptimizerIterations += relaxOpt.iterations;
+      counters.totalOptimizerIterations += relaxOpt.iterations;
       relaxedBasins.push({ thickness: relaxOpt.finalParams[0], mse: relaxOpt.finalWeightedCost });
     }
 
@@ -1645,7 +1695,7 @@ export async function runAutomatedEllipsometryFit(
         tolerance: 1e-5,
         shouldStop,
         onIteration: (iter, cost, _prev, _params, _raw, _reg, weightedCost) => {
-          totalOptimizerIterations++;
+          counters.totalOptimizerIterations++;
           if (iter % 4 === 0) {
             reportProgress({
               stage: 'stage_multistart',
@@ -1742,7 +1792,7 @@ export async function runAutomatedEllipsometryFit(
       );
       runs.push({stage:'polish',startIndex:candidate.startIndex,n:fittingPoints.length,iterations:polishOpt.iterations,maxIterations:400,converged:polishOpt.converged,status:polishOpt.status,ftol:1e-6,xtol:FIT_NUMERICS.xtol,gtol:FIT_NUMERICS.gtol});
       if(manualMode&&polishOpt.status==='numerical_failure'){numericalFailures.push({stage:cModelId+'/'+startGroup+'/polish '+candidate.startIndex,message:JSON.stringify(polishOpt.numericalDiagnostics)});continue;}
-      totalOptimizerIterations += polishOpt.iterations;
+      counters.totalOptimizerIterations += polishOpt.iterations;
 
       polishLayers[primaryLayerIndex].thickness = polishOpt.finalParams[0];
       let vIdx = 1;
@@ -1839,7 +1889,18 @@ export async function runAutomatedEllipsometryFit(
     }
   }
 
-  evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
+
+return {genOscByModel,evaluatedCandidates,physicalRuns};
+}
+export type PhysicalStageOutput=Awaited<ReturnType<typeof executePhysicalStage>>;
+
+export async function executeRebuildStage(runtime: WorkflowRuntime,data: DataStageOutput,cauchy: CauchyStageOutput,bspline: BsplineStageOutput,physical: PhysicalStageOutput):Promise<AutoFitWorkflowOutput> {
+let {ambient,layers,points,config,selectedAois,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,thresholdDecisions,recordThreshold,fitOxide,substrate,numericalFailures,logs,log,TARGET_MSE,psiWeight,deltaWeight,primaryLayerIndex,reportProgress,counters} = runtime;
+let {datasetPoints,detectedAois,activeAois,fitWlMin,fitWlMax,fittingPoints,rangeWarnings,execution,tMin,tMax} = data;
+let {finalCauchyThickness,finalCauchyA,finalCauchyB,finalCauchyC,cauchyFinalMse} = cauchy;
+let {rangeExpansionHistory,manualMode,activeKnots,activeBsplineRegPenalty,activeWeightedRegPenalty,activeBsplineSmoothN,activeBsplineSmoothK,activeBsplineTotalObj,knotRefinementHistory,freeFormWarning,finalBsplineCoeffRecord,manualFit,finalBsplineThickness,freeFormStatistics,freeFormModel,freeFormCoefficientBounds,freeWavelengths,freeFormOpticalConstants,bsplineEval,bsplineFinalMse,bsplineFinalRmse,bsplinePsiRmse,bsplineDeltaRmse} = bspline;
+let {genOscByModel,evaluatedCandidates,physicalRuns} = physical;
+evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
   if(!evaluatedCandidates.length){const error=new Error('No finite physical candidates; completed B-spline and Gen-Osc results retained');Object.assign(error,{completedResults:{bspline:manualFit,genOsc:genOscByModel},numericalFailures});throw error;}
   const winningCandidate = evaluatedCandidates[0];
   const physicalConvergenceWarning=winningCandidate.converged?undefined:`物理主結果未收斂：${winningCandidate.modelId}/${winningCandidate.startGroup}，停止原因 ${winningCandidate.convergenceStatus}；已達安全上限或停滯，不能視為已收斂解。`;
@@ -2133,7 +2194,7 @@ export async function runAutomatedEllipsometryFit(
       weightingMode:finalMetrics.weightingMode,weightingWarning:finalMetrics.weightingWarning,converged:winningCandidate.converged,improved:winningCandidate.improved,convergenceStatus:winningCandidate.convergenceStatus,
       perAoiMseWoollam:Object.fromEntries(Object.entries(computeMultiAoiResidualMetrics(finalFittingPoints,activeAois,config.fitWeighting,psiWeight,deltaWeight,numActiveParams).perAoi).map(([a,m])=>[a,m.mseWoollam])),
       status: finalStatus,
-      iterations: totalOptimizerIterations,
+      iterations: counters.totalOptimizerIterations,
       initialMse: cauchyFinalMse,
       finalMse: finalMetrics.rawMse,
       initialRmse: Math.sqrt(cauchyFinalMse),
@@ -2204,4 +2265,14 @@ export async function runAutomatedEllipsometryFit(
     workflowLog: logs,
     pipelineData,
   };
+
+}
+
+export async function runAutomatedEllipsometryFit(options:AutoFitWorkflowOptions):Promise<AutoFitWorkflowOutput>{
+const runtime=createWorkflowRuntime(options);
+const data=await workflowStages.data.execute({runtime});
+const coarse=await workflowStages.coarse.execute({runtime,data});
+const cauchy=await workflowStages.cauchy.execute({runtime,data,coarse});
+const bspline=await workflowStages.bspline.execute({runtime,data,coarse,cauchy});
+return workflowStages.physical.execute({runtime,data,coarse,cauchy,bspline});
 }
