@@ -69,11 +69,89 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   return (
     <header className="ui1-surface app-toolbar h-14 bg-slate-900 border-b border-slate-800 px-4 flex items-center justify-between select-none shrink-0 z-20">
       {/* Left: App Title and Project Indicator */}
-      <div className="flex items-center space-x-3">
+      <div className="toolbar-heading-row flex items-center space-x-3">
         <div className="flex items-center space-x-2">
           <div className="brand">
             <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>
             <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>
+            <div className="brand-transfer-actions flex items-center space-x-1">
+          <button
+            id="btn-import-csv"
+            onClick={onOpenCsvModal}
+            className="px-2.5 py-1.5 rounded text-xs font-medium text-cyan-300 hover:text-cyan-100 hover:bg-cyan-950/60 border border-cyan-800/60 flex items-center space-x-1 transition-colors"
+            title="匯入實驗量測 CSV 數據並進行欄位對應"
+          >
+            <Upload className="w-3.5 h-3.5 text-cyan-400" />
+            <span>匯入 CSV</span>
+          </button>
+
+          {/* Export Dropdown Menu for AutoEllipso outputs */}
+          <div className="relative">
+            <button
+              id="btn-export-menu"
+              onClick={() => setShowExportMenu(!showExportMenu)}
+              className="px-2.5 py-1.5 rounded text-xs font-medium text-slate-200 hover:text-cyan-300 hover:bg-slate-800 border border-slate-700/80 flex items-center space-x-1 transition-colors"
+              title="匯出 AutoEllipso 光學常數、擬合曲線與參數"
+            >
+              <Download className="w-3.5 h-3.5 text-cyan-400" />
+              <span>匯出成果</span>
+              <ChevronDown className="w-3 h-3 text-slate-400" />
+            </button>
+
+            {showExportMenu && (
+              <>
+                <div
+                  className="fixed inset-0 z-30"
+                  onClick={() => setShowExportMenu(false)}
+                />
+                <div className="absolute left-0 mt-1 w-64 bg-slate-800 border border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
+                  <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
+                    AutoEllipso 標準成果匯出
+                  </div>
+                  <button
+                    onClick={() => {
+                      onExportNk();
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-400" />
+                    <div>
+                      <div className="font-medium text-cyan-300">AutoEllipso_optical_constants.csv</div>
+                      <div className="text-[10px] text-slate-400">{project.fittingResult?defaultOpticalExport(project.fittingResult).label:'Wavelength, n, k'}</div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => {
+                      onExportResults();
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
+                    <div>
+                      <div className="font-medium text-emerald-300">AutoEllipso_fitted_curve.csv</div>
+                      <div className="text-[10px] text-slate-400">Ψ / Δ 實驗與計算曲線與殘差</div>
+                    </div>
+                  </button>
+                  <button
+                    onClick={() => {
+                      onExportParametersJson();
+                      setShowExportMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
+                  >
+                    <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
+                    <div>
+                      <div className="font-medium text-indigo-300">AutoEllipso_fitted_parameters.json</div>
+                      <div className="text-[10px] text-slate-400">厚度、Cauchy、B-spline、振盪子、MSE</div>
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+            </div>
           </div>
         </div>
 
@@ -176,86 +254,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Save className="w-3.5 h-3.5 text-slate-400" />
             <span>儲存專案</span>
           </button>
-          <p className="current-project-name" aria-label="目前專案名稱">目前專案名稱：<span>{project.name}</span></p>
 
           <div className="h-4 w-px bg-slate-800 mx-1" />
 
-          <button
-            id="btn-import-csv"
-            onClick={onOpenCsvModal}
-            className="px-2.5 py-1.5 rounded text-xs font-medium text-cyan-300 hover:text-cyan-100 hover:bg-cyan-950/60 border border-cyan-800/60 flex items-center space-x-1 transition-colors"
-            title="匯入實驗量測 CSV 數據並進行欄位對應"
-          >
-            <Upload className="w-3.5 h-3.5 text-cyan-400" />
-            <span>匯入 CSV</span>
-          </button>
 
-          {/* Export Dropdown Menu for AutoEllipso outputs */}
-          <div className="relative">
-            <button
-              id="btn-export-menu"
-              onClick={() => setShowExportMenu(!showExportMenu)}
-              className="px-2.5 py-1.5 rounded text-xs font-medium text-slate-200 hover:text-cyan-300 hover:bg-slate-800 border border-slate-700/80 flex items-center space-x-1 transition-colors"
-              title="匯出 AutoEllipso 光學常數、擬合曲線與參數"
-            >
-              <Download className="w-3.5 h-3.5 text-cyan-400" />
-              <span>匯出成果</span>
-              <ChevronDown className="w-3 h-3 text-slate-400" />
-            </button>
-
-            {showExportMenu && (
-              <>
-                <div
-                  className="fixed inset-0 z-30"
-                  onClick={() => setShowExportMenu(false)}
-                />
-                <div className="absolute left-0 mt-1 w-64 bg-slate-800 border border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
-                  <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    AutoEllipso 標準成果匯出
-                  </div>
-                  <button
-                    onClick={() => {
-                      onExportNk();
-                      setShowExportMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-cyan-400" />
-                    <div>
-                      <div className="font-medium text-cyan-300">AutoEllipso_optical_constants.csv</div>
-                      <div className="text-[10px] text-slate-400">{project.fittingResult?defaultOpticalExport(project.fittingResult).label:'Wavelength, n, k'}</div>
-                    </div>
-                  </button>
-                  <button
-                    onClick={() => {
-                      onExportResults();
-                      setShowExportMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
-                  >
-                    <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-                    <div>
-                      <div className="font-medium text-emerald-300">AutoEllipso_fitted_curve.csv</div>
-                      <div className="text-[10px] text-slate-400">Ψ / Δ 實驗與計算曲線與殘差</div>
-                    </div>
-                  </button>
-                  <button
-                    onClick={() => {
-                      onExportParametersJson();
-                      setShowExportMenu(false);
-                    }}
-                    className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 flex items-center space-x-2"
-                  >
-                    <FileCode2 className="w-3.5 h-3.5 text-indigo-400" />
-                    <div>
-                      <div className="font-medium text-indigo-300">AutoEllipso_fitted_parameters.json</div>
-                      <div className="text-[10px] text-slate-400">厚度、Cauchy、B-spline、振盪子、MSE</div>
-                    </div>
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
         </div>
       </div>
 

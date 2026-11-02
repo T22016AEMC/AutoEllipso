@@ -664,8 +664,9 @@ export default function App() {
           }}/></React.Suspense>}
       </section>
       <section id="automatic-mode-panel" className="mode-panel" role="tabpanel" aria-labelledby="automatic-mode-tab" hidden={mode !== 'automatic'}>
-      <div className="px-4 py-2 text-sm" role="status">
-        擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°
+      <div className="fit-context px-4 py-2 text-sm" role="status">
+        <p className="current-project-name" aria-label="目前專案名稱">目前專案名稱：<span>{project.name}</span></p>
+        <span className="fit-range">擬合範圍：{project.fittingConfig.fitWavelengthMin??project.experimentData?.wavelengthMin??'—'}–{project.fittingConfig.fitWavelengthMax??project.experimentData?.wavelengthMax??'—'} nm；AOI：{(project.fittingConfig.activeFitAois??project.experimentData?.angles??[]).join(' / ')}°</span>
         {!project.expert&&project.fittingResult&&<button className="ml-3 rounded border px-3 py-1" onClick={()=>setResultModalOpen(true)}>檢視 Automatic 手冊結果</button>}
         {project.automaticPartialResults&&<p role="alert">數值問題：已保留完成的 B-spline／Gen-Osc 階段，請下載驗證報告；沒有有效最終物理結果。{project.automaticPartialResults.message}</p>}
         {project.importWarnings?.map((warning,i)=><p key={i} role="alert" className="text-amber-400">{warning}</p>)}

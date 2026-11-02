@@ -384,6 +384,22 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 .visualizer-panel .plot-zoom button:hover { background: var(--info-bg); }
 .visualizer-panel .plot-zoom .range-input { display: inline-flex; align-items: center; position: relative; }
 .visualizer-panel .plot-zoom .range-input input { width: 126px; padding: 22px 32px 8px 12px; font-family: var(--font-data); appearance: textfield; }
+
+/* Keep the desktop fitting controls at their existing positions while moving header actions. */
+@media (min-width: 900px) {
+  .app-toolbar .toolbar-heading-row { min-height: 138px; }
+  .app-toolbar .project-actions { align-self: flex-start; }
+  .app-toolbar .brand { position: relative; }
+  .app-toolbar .brand-transfer-actions { position: absolute; left: calc(100% + 16px); bottom: -17px; width: max-content; flex-wrap: nowrap; }
+  .fit-context { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 24px; }
+  .fit-context > .current-project-name { flex: 0 1 auto; max-width: 50%; padding: 0; }
+  .fit-context > .fit-range { flex: 0 0 auto; }
+  .fit-context > [role="alert"] { flex-basis: 100%; }
+}
+@media (min-width: 900px) and (max-width: 1199px) {
+  .app-toolbar .toolbar-heading-row { min-height: 230px; }
+  .app-toolbar .toolbar-heading-row > div:first-child { align-self: flex-start; }
+}
 .visualizer-panel .plot-zoom input::-webkit-inner-spin-button, .visualizer-panel .plot-zoom input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .visualizer-panel .range-input > span { position: absolute; color: var(--text-muted); pointer-events: none; font-size: 11px; }
 .visualizer-panel .range-unit { right: 12px; }

@@ -8,8 +8,9 @@ export function SubstrateOxideControls({substrate,onChange,prefix='',testId='sub
  const update=(change:Partial<NonNullable<Substrate['oxide']>>)=>onChange({...substrate,oxide:{...oxide,...change,userSet:true}});
  return <div className="rounded border border-slate-700 p-3 space-y-2" data-testid={testId} onClick={e=>e.stopPropagation()}>
   <label className="flex items-center gap-2 font-medium text-slate-200">
-   <input type="checkbox" aria-label={prefix+'基板氧化層'} checked={silicon&&oxide.enabled} disabled={!silicon} onChange={e=>update({enabled:e.target.checked})}/>基板氧化層
+   <input type="checkbox" aria-label={prefix+'基板氧化層'} aria-expanded={silicon&&oxide.enabled} aria-controls={testId+'-details'} checked={silicon&&oxide.enabled} disabled={!silicon} onChange={e=>update({enabled:e.target.checked})}/>基板氧化層
   </label>
+  <div id={testId+'-details'} className="oxide-details space-y-2" hidden={!(silicon&&oxide.enabled)}>
   <label className="block text-slate-400">固定厚度（nm）
    <input type="number" aria-label={prefix+'氧化層固定厚度（nm）'} min="0" step="0.1" value={oxide.thicknessNm} disabled={!silicon}
     onChange={e=>{const value=Number(e.target.value);if(Number.isFinite(value))update({thicknessNm:Math.max(0,value)});}}
@@ -29,5 +30,6 @@ export function SubstrateOxideControls({substrate,onChange,prefix='',testId='sub
    </label>)}
   </div>
   {!silicon&&<p className="text-[11px] text-slate-400">此設定適用於 Si 基板。</p>}
+  </div>
  </div>;
 }
