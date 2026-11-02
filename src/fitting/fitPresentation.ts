@@ -21,7 +21,12 @@ export function defaultOpticalExport(result:FittingResult) {
 }
 
 /** Legacy fit arrays stay bitwise intact; Automatic presentation uses p25 confidence. */
-export function automaticParameterStability(result:FittingResult|null|undefined){return result?.parameterStability??(result?.statistics?automaticStability(result.statistics):undefined);}
+export function automaticParameterStability(result:FittingResult|null|undefined){
+ const s=result?.statistics;
+ // Legacy reports may contain partial statistics; absence is not zero correlation.
+ const complete=!!s?.covariance&&Array.isArray(s?.parameters)&&Array.isArray(s?.correlation?.ids)&&Array.isArray(s?.correlation?.matrix);
+ return result?.parameterStability??(complete?automaticStability(s!):undefined);
+}
 
 /** An engineering goal changes presentation, never the fitted inputs or execution snapshot. */
 export function withEngineeringTarget(project:EllipsometryProject):EllipsometryProject {
