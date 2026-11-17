@@ -30,7 +30,9 @@ export function energyEvToWavelengthNm(energyEv: number): number {
 export function dielectricToRefractiveIndex(eps1: number, eps2: number): OpticalConstants {
   const norm = Math.hypot(eps1, eps2);
   const n = Math.sqrt(Math.max(0, (norm + eps1) / 2));
-  const k = Math.sqrt(Math.max(0, (norm - eps1) / 2));
+  const k = eps1 >= 0 && n > 0
+    ? Math.abs(eps2) / (2 * n)
+    : Math.sqrt(Math.max(0, (norm - eps1) / 2));
   return { n, k, eps1, eps2 };
 }
 

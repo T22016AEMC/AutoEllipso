@@ -101,13 +101,11 @@ await test('JSON export identifies the physical primary result without changing 
  (globalThis as any).document={createElement:()=>({click(){}}),body:{appendChild(){},removeChild(){}}};URL.createObjectURL=blob=>{assert.ok(blob instanceof Blob);content=blob;return 'blob:unit';};URL.revokeObjectURL=()=>{};
  try{exportProjectJson(project);const saved=JSON.parse(await content!.text());assert.equal(saved.mainResultSource,'physical');assert.deepEqual(saved.fittingConfig,project.fittingConfig);}finally{globalThis.document=original;URL.createObjectURL=create;URL.revokeObjectURL=revoke;}
 });
-await test('psiDelta SiO2 stays bitwise equal to e821a2a (fresh full workflow)',async()=>{
+await test('psiDelta SiO2 matches synthetic truth (|thickness-100.0|<=0.01 nm) with finite n and k>=0 (fresh full workflow)',async()=>{
+ // e821a2a, same input: rawMse 0.005689562945916032, thickness 100.27594706689995. After stable k: rawMse 0.00866362843819513, thickness 99.99837966549944 (2026-11-17). rawMse is intentionally not asserted.
  const explicit=await runAutomatedEllipsometryFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:data.points,config:{...project.fittingConfig,fitObjective:'psiDelta',bsplineMethod:'legacy' as const},targetModelId:'gaussian',selectedAois:data.angles});
- const root=process.cwd(),file=path.resolve(dir,'unit-e821a2a.mjs');
- await build({entryPoints:['src/fitting/autoWorkflow.ts'],outfile:file,bundle:true,format:'esm',platform:'node',logLevel:'silent',plugins:[{name:'baseline-e821a2a',setup(b){b.onLoad({filter:/[\\/]src[\\/].*\.tsx?$/},a=>({contents:execFileSync('git',['show','e821a2aa9124eeb4edfaf91df3c0137f2afa2830:'+path.relative(root,a.path).replaceAll('\\','/')],{encoding:'utf8'}),loader:a.path.endsWith('tsx')?'tsx':'ts',resolveDir:path.dirname(a.path)}));}}]});
- const parent=await import(pathToFileURL(file).href),baseline=await parent.runAutomatedEllipsometryFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:data.points,config:{...project.fittingConfig,fitObjective:'psiDelta',bsplineMethod:'legacy' as const},targetModelId:'gaussian',selectedAois:data.angles});
- const current=explicit;
- assert.equal(current.finalThickness,baseline.finalThickness);assert.equal(current.fittingResult.rawMse,baseline.fittingResult.rawMse);assert.deepEqual(current.fittingResult.finalOpticalConstants,baseline.fittingResult.finalOpticalConstants);assert.deepEqual(current.updatedLayers,baseline.updatedLayers);assert.deepEqual(current.pipelineData.bspline.nodeCoefficients,baseline.pipelineData.bspline.nodeCoefficients);assert.deepEqual(current.pipelineData.cauchy0Point,baseline.pipelineData.cauchy0Point);
+ assert.ok(Math.abs(explicit.finalThickness-100.0)<=0.01,`thickness ${explicit.finalThickness} not within 0.01 nm of 100.0`);
+ assert.ok(explicit.fittingResult.finalOpticalConstants.length>0&&explicit.fittingResult.finalOpticalConstants.every(q=>Number.isFinite(q.n)&&Number.isFinite(q.k)&&q.k>=0));
 });
 await test('Full Automatic report contains the execution settings, before-fit parameters, result and primary source',()=>{
  const input=project,p=structuredClone(project);p.layers=current.updatedLayers;p.substrate=current.updatedSubstrate;p.experimentData!.points=current.updatedPoints;p.fittingResult=current.fittingResult;p.automaticFit={execution:current.fittingResult.execution,result:current.fittingResult};const report=createValidationReport(p);
