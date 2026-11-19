@@ -105,7 +105,7 @@ await test('psiDelta SiO2 matches synthetic truth (|thickness-100.0|<=0.01 nm) w
  // e821a2a, same input: rawMse 0.005689562945916032, thickness 100.27594706689995. After stable k: rawMse 0.00866362843819513, thickness 99.99837966549944 (2026-11-17). rawMse is intentionally not asserted.
  const explicit=await runAutomatedEllipsometryFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:data.points,config:{...project.fittingConfig,fitObjective:'psiDelta',bsplineMethod:'legacy' as const},targetModelId:'gaussian',selectedAois:data.angles});
  assert.ok(Math.abs(explicit.finalThickness-100.0)<=0.01,`thickness ${explicit.finalThickness} not within 0.01 nm of 100.0`);
- assert.ok(explicit.fittingResult.finalOpticalConstants.length>0&&explicit.fittingResult.finalOpticalConstants.every(q=>Number.isFinite(q.n)&&Number.isFinite(q.k)&&q.k>=0));
+ assert.ok(explicit.fittingResult.finalOpticalConstants!.length>0&&explicit.fittingResult.finalOpticalConstants!.every(q=>Number.isFinite(q.n)&&Number.isFinite(q.k)&&q.k>=0));
 });
 await test('Full Automatic report contains the execution settings, before-fit parameters, result and primary source',()=>{
  const input=project,p=structuredClone(project);p.layers=current.updatedLayers;p.substrate=current.updatedSubstrate;p.experimentData!.points=current.updatedPoints;p.fittingResult=current.fittingResult;p.automaticFit={execution:current.fittingResult.execution,result:current.fittingResult};const report=createValidationReport(p);
