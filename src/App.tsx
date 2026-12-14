@@ -155,6 +155,18 @@ export default function App() {
     finally{automaticBusy.current=false;setIsFitting(false);}
   };
 
+  // Free-form comparison on demand: the same fitted result, computed in the compute Worker, cancellable.
+  const [freeFormRun,setFreeFormRun]=useState<{busy:boolean;message?:string;error?:string}>({busy:false});
+  const handleComputeFreeForm=async()=>{
+    if(automaticBusy.current||compute.busy)return;
+    setFreeFormRun({busy:true});
+    try {
+      const output=await compute.run('free-form',undefined,undefined,(progress:Progress)=>{if('stage' in progress)setFreeFormRun(r=>({...r,message:progress.message}));});
+      setPipelineCache(cache=>cache?{...cache,result:output.project?.fittingResult??cache.result}:cache);
+      setFreeFormRun({busy:false});
+    }catch(e){setFreeFormRun({busy:false,...(typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError'?{}:{error:String(e)})});}
+  };
+
   const handleValidationReport=async()=>{
     try{const output=await compute.run('validation');downloadValidationReport(output.report);}
     catch(e){if(!(typeof e==='object'&&e!==null&&'name' in e&&e.name==='AbortError'))alert('驗證報告失敗: '+String(e));}
@@ -767,6 +779,7 @@ export default function App() {
           onExportNk={handleExportNk}
           onExportFullReport={handleExportFittedCurve}
           onExportParametersJson={handleExportParametersJson}
+          freeForm={{onCompute:handleComputeFreeForm,onCancel:compute.cancel,busy:freeFormRun.busy,message:freeFormRun.message,error:freeFormRun.error}}
         />
       )}
 

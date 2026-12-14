@@ -1,12 +1,24 @@
 import {UnderdeterminedWarning} from './FitAssessmentSummary';
 import {GenOscReferencePanel} from './GenOscReferencePanel';
-import {defaultOpticalExport} from '../fitting/fitPresentation';
+import {defaultOpticalExport,freeFormComparisonAvailable} from '../fitting/fitPresentation';
 import {unreliableUncertainty} from '../fitting/freeFormOptics';
 import type {FittingResult} from '../types/ellipsometry';
 import {exportOpticalConstantsCsv} from '../data/export';
 import {OpticalComparisonCurves} from './OpticalConstantsPanel';
-export function OpticalModelComparisonPanel({result}:{result:FittingResult}) {
-  return <><GenOscReferencePanel result={result}/><ExistingOpticalComparison result={result}/></>;
+/** Controls for the on-demand free-form comparison (computed in a Worker; cancellable). */
+export interface FreeFormOnDemandControls {onCompute?:()=>void;onCancel?:()=>void;busy?:boolean;message?:string;error?:string}
+export function OpticalModelComparisonPanel({result,freeForm}:{result:FittingResult;freeForm?:FreeFormOnDemandControls}) {
+  return <><GenOscReferencePanel result={result}/><FreeFormOnDemand result={result} controls={freeForm}/><ExistingOpticalComparison result={result}/></>;
+}
+function FreeFormOnDemand({result,controls}:{result:FittingResult;controls?:FreeFormOnDemandControls}) {
+  if(!freeFormComparisonAvailable(result))return null;
+  return <div className="my-3 rounded border border-slate-700 p-3 text-xs text-slate-200" data-testid="free-form-on-demand">
+    <p>free-form 對照不會在 Automatic 中自動計算；物理模型為主結果與預設匯出。需要時可以本次擬合結果在背景 Worker 計算（可取消）。</p>
+    {controls?.busy
+      ?<><p role="status" className="mt-2">計算中…{controls.message?` ${controls.message}`:''}</p><button className="mt-2 rounded bg-slate-700 px-3 py-2" onClick={controls.onCancel}>取消計算</button></>
+      :<button className="mt-2 rounded bg-slate-700 px-3 py-2" disabled={!controls?.onCompute} onClick={controls?.onCompute}>計算 free-form 對照</button>}
+    {controls?.error&&<p role="alert" className="mt-2 text-amber-300">⚠ {controls.error}</p>}
+  </div>;
 }
 function ExistingOpticalComparison({result}:{result:FittingResult}) {
   const comparison=result.opticalModelComparison;

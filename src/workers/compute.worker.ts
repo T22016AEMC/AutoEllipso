@@ -6,6 +6,7 @@ import {workflowStageList,type WorkflowStageId} from '../fitting/workflowStages'
 import {runExpertStage,freshForward} from '../fitting/expertWorkflow';
 import {runAutoFit} from '../fitting/engine';
 import {createValidationReport} from '../data/validationReport';
+import {computeFreeFormComparison} from '../fitting/freeFormComparison';
 const scope=self as unknown as DedicatedWorkerGlobalScope;
 let current:{jobId:string;cancelled:boolean}|null=null;
 scope.onmessage=(event:MessageEvent<WorkerRequest>)=>{
@@ -36,6 +37,14 @@ async function execute(message:StartMessage) {
         const stage=workflowStageList[message.stage??0];
         if(!stage)throw new Error('無效的手動步驟');
         result.project=await runManualWorkflowStage(project,stage.id as WorkflowStageId,onProgress,shouldStop);
+      }
+      else if(message.operation==='free-form') {
+        // On-demand free-form comparison for the project's own Automatic result (same fit, same inputs).
+        const fitted=project.fittingResult;if(!fitted)throw new Error('沒有可計算 free-form 對照的擬合結果');
+        const patch=await computeFreeFormComparison({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:project.experimentData?.points??[],
+          config:project.fittingConfig,fittingResult:fitted,shouldStop,onProgress});
+        const merged={...fitted,...patch};
+        result.project={...project,fittingResult:merged,automaticFit:project.automaticFit?{...project.automaticFit,result:merged}:project.automaticFit};
       }
       else if(message.operation==='local') {
         const fit=await runAutoFit({ambient:project.ambient,layers:project.layers,substrate:project.substrate,points:project.experimentData?.points??[],config:project.fittingConfig,onProgress,shouldStop});

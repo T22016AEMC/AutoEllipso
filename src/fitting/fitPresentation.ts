@@ -20,6 +20,10 @@ export function defaultOpticalExport(result:FittingResult) {
   return {source,rawMse:rawMse??result.rawMse,points,label:result.bsplineMethod==='manual'?'主結果與預設：物理模型；對照：B-spline（手冊方法，ε／KK）':'主結果與預設：物理模型；自由形式僅供對照（非因果自由形式）'} as const;
 }
 
+/** The free-form comparison can still be computed for this (legacy-path) Automatic result. */
+export const freeFormComparisonAvailable=(result:FittingResult|null|undefined)=>
+  !!result?.freeFormComparisonContext&&!result.freeFormRefinement?.ladderV2;
+
 /** Legacy fit arrays stay bitwise intact; Automatic presentation uses p25 confidence. */
 export function automaticParameterStability(result:FittingResult|null|undefined){
  const s=result?.statistics;

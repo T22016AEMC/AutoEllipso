@@ -12,8 +12,8 @@ import type {GenOscResult} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
 import {oxideThicknessVariable} from './oxideFit';
 import {createBoundedLM,optimizePhysicalStart,PhysicalStartPool,StartPoolUnavailableError,startPoolSize,browserStartWorkerFactory,type PhysicalStartResult,type PhysicalStartTask,type StartWorkerFactory} from './multiStart';
-import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
-import {runFreeFormLadder,freeFormSteps} from './freeFormLadder';
+import type {FreeFormRefinement} from './freeFormRefine';
+import type {FreeFormComparisonContext} from './freeFormComparison';
 import {SPLINE_STAGES,effectiveSplineParameters,splineBic,continueSplineRefinement,bestSplineStage} from './splineRefinement';
 import type {SplineStageResult} from './splineRefinement';
 import type {PeakInitialization} from '../models/peakInitialization';
@@ -2068,58 +2068,12 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
   let selectedFreeMetrics=computeResidualMetrics(bsplineEval,config.fitWeighting,psiWeight,deltaWeight,freeFormStatistics?.covariance.ids.length??0);
   const freeFormRefinement:FreeFormRefinement=manualFit?{origin:'manual',ladder:{mseWoollam:manualFit.metrics.mseWoollam,rawMse:manualFit.metrics.rawMse}}:freeFormWarning?{skipped:true,warning:freeFormWarning}:
     {origin:'ladder',ladder:{mseWoollam:selectedFreeMetrics.mseWoollam,rawMse:selectedFreeMetrics.rawMse}};
-  if(!manualFit&&freeFormWarning) {
-    const skipped=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,objective,thicknessBounds:{min:tMin,max:tMax},shouldStop},
-      finalMetrics.weightingMode==='sigma'?'sigma':'sigmaHat',()=>{});
-    freeFormRefinement.ladderV2=skipped.selection;
-  }
-  if(!manualFit&&!freeFormWarning) {
-    reportProgress({stage:'stage_free_form_refine',stageName:'自由形式精修',stepNumber:8,progressPercent:96,
-      currentThickness:finalThickness,message:'物理模型僅作起點：全資料自由形式精修'});
-    try {
-      // The existing M2 is the identical (40,1) source; reuse it instead of fitting it twice.
-      const fullLadder=freeFormSteps(2*fittingPoints.length)[0].count===40;
-      const sigma=finalMetrics.weightingMode==='sigma',N=(useNcs?3:2)*fittingPoints.length;
-      const ladder=await runFreeFormLadder({ambient,layers:finalLayers,substrate,primaryLayerIndex,points:fittingPoints,config,objective,
-        outputWavelengths:freeWavelengths,thicknessBounds:{min:tMin,max:tMax},shouldStop},sigma?'sigma':'sigmaHat',(step,index,total)=>{
-          reportProgress({stage:'stage_free_form_refine',stageName:'自由形式階梯',stepNumber:8,
-            progressPercent:96+2*(index+1)/total,currentThickness:finalThickness,
-            message:`自由形式階梯 ${index+1}/${total}：M=${step.count}，s=${step.scale}，${step.status}`});
-        });
-      const refined=fullLadder?ladder.baseline:undefined;
-      if(refined)freeFormRefinement.physicalSeeded={mseWoollam:refined.metrics.mseWoollam,rawMse:refined.metrics.rawMse,
-        thickness:refined.model.layers[primaryLayerIndex].thickness,converged:refined.result.converged,
-        status:refined.result.status,iterations:refined.result.iterations,elapsedMs:refined.elapsedMs};
-      freeFormRefinement.ladderV2=ladder.selection;
-      const score=(metrics:typeof selectedFreeMetrics)=>sigma?metrics.mseWoollam:
-        ladder.selection.sigmaHat2===null||metrics.dof<=0?null:Math.sqrt((useNcs?metrics.chiSquare:metrics.rawMse*N)/ladder.selection.sigmaHat2/metrics.dof);
-      const oldScore=score(selectedFreeMetrics),seedScore=refined?score(refined.metrics):null,newScore=ladder.output?score(ladder.output.metrics):null;
-      freeFormRefinement.comparisonScores={ladder:oldScore,physical_seeded:seedScore,ladder_v2:newScore};
-      freeFormRefinement.origin=refined?chooseFreeFormOrigin(oldScore??Infinity,seedScore??Infinity):'ladder';
-      let chosen=freeFormRefinement.origin==='physical_seeded'?refined:undefined;
-      freeFormRefinement.selectedSetting=chosen?{count:40,scale:1}:{count:activeKnots.length,scale:1};
-      // Ties with the existing sources retain their established source rule.
-      if(ladder.output&&(ladder.selection.fallback||(newScore!==null&&newScore<Math.min(oldScore??Infinity,seedScore??Infinity)))) {
-        chosen=ladder.output;freeFormRefinement.origin=chosen===refined?'physical_seeded':'ladder_v2';freeFormRefinement.selectedSetting=ladder.selection.selected!;
-      }
-      if(ladder.selection.noAvailableCandidate){
-        freeFormRefinement.warning='無可用候選（小節點階梯基準不合法）；未執行 fallback';
-        freeFormRefinement.skipped=true;freeFormRefinement.origin=undefined;freeFormRefinement.selectedSetting=undefined;
-        freeFormOpticalConstants=undefined;freeFormStatistics=undefined;freeFormModel=undefined;freeFormCoefficientBounds=[];
-      }
-      else if(ladder.selection.sigmaUnavailable)freeFormRefinement.warning='σ̂不可用，退回階梯基準';
-      if(chosen) {
-        freeFormOpticalConstants=chosen.curve;freeFormStatistics=chosen.statistics;
-        freeFormModel=chosen.model;freeFormCoefficientBounds=chosen.coefficientBounds;selectedFreeMetrics=chosen.metrics;
-      }
-    } catch(error) {
-      if(shouldStop?.())throw error;
-      freeFormRefinement.warning=`自由形式精修失敗，保留階梯結果：${error instanceof Error?error.message:String(error)}`;
-      log('⚠ '+freeFormRefinement.warning);
-    }
-    freeFormOpticalConstants=freeFormOpticalConstants?.map(p=>({...p,freeFormOrigin:freeFormRefinement.origin,underdetermined:selectedFreeMetrics.underdetermined}));
-    log(`自由形式來源：${freeFormRefinement.origin}；階梯 MSE_W=${freeFormRefinement.ladder!.mseWoollam}；精修 MSE_W=${freeFormRefinement.physicalSeeded?.mseWoollam??'未取得'}`);
-  }
+  // The free-form refinement (ladder, ladder_v2, physical_seeded) is not run by Automatic any more: the physical
+  // model is the only main result. It is computed on demand from this result (freeFormComparison.ts), using the
+  // context saved below; the legacy B-spline free-form model is the state before any refinement.
+  const freeFormComparisonContext:FreeFormComparisonContext|undefined=manualFit?undefined:
+    {freeWavelengths,thicknessBounds:{min:tMin,max:tMax},activeKnots:activeKnots.length,baselineMetrics:selectedFreeMetrics,weightingMode:finalMetrics.weightingMode,finalThickness,skipped:!!freeFormWarning};
+  if(!manualFit&&!freeFormWarning)freeFormOpticalConstants=freeFormOpticalConstants?.map(p=>({...p,freeFormOrigin:freeFormRefinement.origin,underdetermined:selectedFreeMetrics.underdetermined}));
   const physicalAdequacy=assessFitAdequacy(statistics,finalMetrics.weightingMode);
   const freeAdequacy=freeFormStatistics?assessFitAdequacy(freeFormStatistics,residualWeights(fittingPoints,config).mode):undefined;
   const freeCount=freeFormStatistics?.covariance.ids.length??0,physicalCount=statistics.covariance.ids.length;
@@ -2237,6 +2191,7 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
       freeFormWarning:freeFormWarning??(freeFormRefinement.skipped?freeFormRefinement.warning:undefined),freeFormOrigin:freeFormRefinement.origin,freeFormRefinement,
       freeFormFitAdequacy:freeAdequacy?.fitAdequacy,freeFormFitAdequacyWarning:freeAdequacy?.warning,
       freeFormStatistics,freeFormOpticalConstants,freeFormCoefficientBounds,opticalModelComparison,freeFormModel,
+      ...(freeFormComparisonContext?{freeFormComparisonContext}:{}),
       finalOpticalConstants:physicalComparisonCurve.map(p=>({...p,fitAdequacy:physicalAdequacy.fitAdequacy,underdetermined:finalMetrics.underdetermined})),
       underdetermined:finalMetrics.underdetermined,freeFormUnderdetermined:selectedFreeMetrics.underdetermined,
       fitObjective:objective,objectiveDefaulted:config.fitObjective===undefined,manualMse:manualMse(finalFittingPoints,numActiveParams),bandMse:bandMse(finalFittingPoints),thresholdDecisions,

@@ -13,3 +13,8 @@ Fitting 與 forward 使用分開的 Worker client；每次改值合併到最新�
 候選解留在 UI，不在每次 worker payload 中重複傳送。Undo 數量隨光譜大小調整，仍保留 Undo/Redo/候選還原。大量點的 SVG 使用包含所有點的線條，避免每個點都生成 marker；不改任何 calculation/validation/export 數據。Validation Report 的 full fresh TMM、n/k 與 JSON 序列化亦在 Worker。
 
 參考：[Vite module worker constructor](https://vite.dev/guide/features.html#web-workers)、[MDN Worker lifecycle](https://developer.mozilla.org/en-US/docs/Web/API/Web_Workers_API/Using_web_workers)。
+
+## 物理多起點 Worker 池與按需 free-form
+
+- 每個物理模型／起點組的 24 組多起點彼此獨立。`src/fitting/multiStart.ts` 的 `optimizePhysicalStart` 是單一起點 LM 的唯一實作；瀏覽器中由 compute worker 建立巢狀 Dedicated Worker（`src/workers/multistart.worker.ts`）組成的池執行，池大小為 `max(1, min(hardwareConcurrency − 1, 起點數))`。沒有 `Worker`（Node 測試、舊瀏覽器）、池只有 1 個或子 Worker 無法啟動時，自動退回同一函式的逐一執行；結果以起點順序取回，因此排序、同分判定與最佳起點規則不變。`shouldStop` 為真時終止所有子 Worker 並以「使用者中止擬合」結束。
+- Automatic 不再自動執行 free-form 精修（ladder、ladder_v2、physical_seeded）。舊版 B-spline 路徑的結果保存 `freeFormComparisonContext`；結果頁的「計算 free-form 對照」以 `free-form` 操作在 compute worker 內以同一次擬合的結果執行原精修（`src/fitting/freeFormComparison.ts`），可取消。手冊方法的結果本來就沒有精修步驟，其 B-spline 對照照常顯示。

@@ -2,7 +2,7 @@ import {AutomaticResultDiagnostics} from './AutomaticResultDiagnostics';
 import {FitAssessmentSummary} from './FitAssessmentSummary';
 import {automaticParameterStability,defaultOpticalExport} from '../fitting/fitPresentation';
 import {FitStatisticsPanel,StatisticsWarning,ParameterEstimate} from './FitStatisticsPanel';
-import {OpticalModelComparisonPanel} from './OpticalModelComparisonPanel';
+import {OpticalModelComparisonPanel,type FreeFormOnDemandControls} from './OpticalModelComparisonPanel';
 /**
  * AutoEllipso — Final Fitting Results & Diagnostics Modal
  *
@@ -38,6 +38,7 @@ interface FinalFitResultModalProps {
   onExportNk: () => void;
   onExportFullReport: () => void;
   onExportParametersJson?: () => void;
+  freeForm?: FreeFormOnDemandControls;
 }
 
 export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
@@ -48,6 +49,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
   onExportNk,
   onExportFullReport,
   onExportParametersJson,
+  freeForm,
 }) => {
   if (!isOpen) return null;
   const fittingResult=automatic?{...rawFittingResult,parameterStability:automaticParameterStability(rawFittingResult)}:rawFittingResult;
@@ -219,7 +221,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
           )}
 
           {automatic&&<AutomaticResultDiagnostics result={fittingResult}/>}
-          <OpticalModelComparisonPanel result={fittingResult}/>
+          <OpticalModelComparisonPanel result={fittingResult} freeForm={freeForm}/>
           {/* Fitted Parameters Summary Table */}
           <div className="pt-4 space-y-2">
             <span className="font-semibold tone-text block">

@@ -247,6 +247,8 @@ export interface FittingResult extends TransparentDisclosure, AutomaticPipelineD
   freeFormWarning?:string;
   freeFormOrigin?:import('../fitting/freeFormRefine').FreeFormOrigin;
   freeFormRefinement?:import('../fitting/freeFormRefine').FreeFormRefinement;
+  /** Legacy B-spline path only: snapshot from which the free-form comparison can be computed on demand. */
+  freeFormComparisonContext?:import('../fitting/freeFormComparison').FreeFormComparisonContext;
   freeFormOpticalConstants?: import('../fitting/freeFormOptics').OpticalConstantPoint[];
   finalOpticalConstants?: import('../fitting/freeFormOptics').OpticalConstantPoint[];
   freeFormStatistics?: FitStatistics;
