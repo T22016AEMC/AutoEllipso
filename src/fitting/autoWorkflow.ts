@@ -10,7 +10,8 @@ import {automaticStartingRange} from './automaticRange';
 import {captureAutomaticExecution} from '../data/fitExecution';
 import type {GenOscResult} from './genOscWorkflow';
 import {describeSubstrateOxide} from '../solver/substrateOxide';
-import {oxideThicknessVariable,optimizeWithSubstrateOxide} from './oxideFit';
+import {oxideThicknessVariable} from './oxideFit';
+import {createBoundedLM,optimizePhysicalStart,PhysicalStartPool,StartPoolUnavailableError,startPoolSize,browserStartWorkerFactory,type PhysicalStartResult,type PhysicalStartTask,type StartWorkerFactory} from './multiStart';
 import {chooseFreeFormOrigin,FreeFormRefinement} from './freeFormRefine';
 import {runFreeFormLadder,freeFormSteps} from './freeFormLadder';
 import {SPLINE_STAGES,effectiveSplineParameters,splineBic,continueSplineRefinement,bestSplineStage} from './splineRefinement';
@@ -201,6 +202,9 @@ export interface AutoFitWorkflowOptions {
   selectedAois?: number[];
   onProgress?: (progress: WorkflowProgress) => void;
   shouldStop?: () => boolean;
+  /** Independent physical multi-starts run in a Worker pool when a factory exists (browser default) and are
+   *  otherwise run one after another in-process. Overrides are for tests. */
+  physicalStartWorkers?: {factory?: StartWorkerFactory; hardwareConcurrency?: number};
 }
 
 export interface AutoFitWorkflowOutput {
@@ -584,6 +588,7 @@ export function createWorkflowRuntime(options: AutoFitWorkflowOptions) {
     selectedAois,
     onProgress,
     shouldStop,
+    physicalStartWorkers,
   } = options;
 
   // 暫時換算，階段 3/5 依手冊重新檢討：25 (Cauchy rescue), 200 (B warning),
@@ -605,7 +610,7 @@ export function createWorkflowRuntime(options: AutoFitWorkflowOptions) {
   const oxideSeed=substrate.oxide?.thicknessNm;
 
   const numericalFailures:{stage:string;message:string}[]=[];
-  const optimizeBoundedLM:typeof runBoundedLM=(v,r,o)=>{const settings=useNcs?{...o,isAngularResidual:()=>false}:o;const safeSettings=counters.safeguardAutomatic?{...settings,numericalSafety:true}:settings;return fitOxide?optimizeWithSubstrateOxide(substrate,v,r,safeSettings??{}):runBoundedLM(v,r,safeSettings);};
+  const optimizeBoundedLM:typeof runBoundedLM=createBoundedLM({useNcs,numericalSafety:()=>counters.safeguardAutomatic,fitOxide,substrate});
   const logs: string[] = [];
   const log = (msg: string) => {
     logs.push(`[${new Date().toISOString().substring(11, 19)}] ${msg}`);
@@ -678,7 +683,7 @@ const reportProgress = (p: Partial<WorkflowProgress>) => {
       currentParams: p.currentParams,
     });
   };
-return {ambient,layers,inputSubstrate,points,config,targetModelId,selectedAois,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,thresholdDecisions,recordThreshold,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,logs,log,TARGET_MSE,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,rawModelId,isAutoSelection,selectedPhysicalModelId,reportProgress,counters};
+return {physicalStartWorkers,ambient,layers,inputSubstrate,points,config,targetModelId,selectedAois,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,thresholdDecisions,recordThreshold,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,logs,log,TARGET_MSE,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,rawModelId,isAutoSelection,selectedPhysicalModelId,reportProgress,counters};
 }
 export type WorkflowRuntime=ReturnType<typeof createWorkflowRuntime>;
 
@@ -1347,7 +1352,7 @@ return {rangeExpansionHistory,manualMode,activeKnots,activeBsplineRegPenalty,act
 export type BsplineStageOutput=Awaited<ReturnType<typeof executeBsplineStage>>;
 
 export async function executePhysicalStage(runtime: WorkflowRuntime,data: DataStageOutput,cauchy: CauchyStageOutput,bspline: BsplineStageOutput) {
-let {ambient,layers,points,config,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,log,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,isAutoSelection,selectedPhysicalModelId,reportProgress,counters} = runtime;
+let {physicalStartWorkers,ambient,layers,points,config,onProgress,shouldStop,objective,useNcs,unit,computeResidualMetrics,residualWeights,fitOxide,substrate,oxideSeed,numericalFailures,optimizeBoundedLM,log,isAggressiveMode,psiWeight,deltaWeight,workingLayers,primaryLayerIndex,primaryLayer,isAutoSelection,selectedPhysicalModelId,reportProgress,counters} = runtime;
 let {activeAois,fittingPoints,fastScanPoints,tMin,tMax} = data;
 let {finalCauchyThickness} = cauchy;
 let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} = bspline;
@@ -1392,6 +1397,22 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
   const evaluatedCandidates: CandidateEvaluation[] = [];
   const physicalRuns=new Map<string,NonNullable<NonNullable<FittingResult['physicalCandidates']>[number]['runs']>>();
 
+  // Worker pool for the independent multi-starts (see multiStart.ts); created on first use, released in `finally`.
+  const startWorkerFactory = physicalStartWorkers?.factory ?? browserStartWorkerFactory();
+  const startPoolWorkers = startWorkerFactory ? startPoolSize(minIndependentStarts, physicalStartWorkers?.hardwareConcurrency) : 0;
+  let startPool: PhysicalStartPool | undefined;
+  let startPoolBroken = false;
+  const getStartPool = () => {
+    // A pool of one worker would only add messaging overhead: run in-process (identical results).
+    if (!startWorkerFactory || startPoolWorkers < 2 || startPoolBroken) return undefined;
+    if (!startPool) {
+      startPool = new PhysicalStartPool(startWorkerFactory, startPoolWorkers, shouldStop);
+      log(`[多起點平行化] Worker 池 ${startPoolWorkers} 個（每個模型/起點組 ${minIndependentStarts} 組起點）`);
+    }
+    return startPool;
+  };
+
+  try {
   for (const cModelId of candidateModelIds) {
     if (shouldStop?.()) throw new Error('使用者中止擬合');
 
@@ -1604,7 +1625,8 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
 
     const startStates: StartCandidateState[] = [];
 
-    for (let startIdx = 0; startIdx < minIndependentStarts; startIdx++) {
+    // The starts are mutually independent: everything a start needs is fixed here, before any of them runs.
+    const buildStart = (startIdx: number, isolateSubstrate: boolean) => {
       if(fitOxide)substrate.oxide!.thicknessNm=oxideSeed!;
       if (shouldStop?.()) throw new Error('使用者中止擬合');
 
@@ -1664,54 +1686,43 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
       const useFullPtsImmediately = startIdx < 3;
       const ptsForStart = useFullPtsImmediately ? fittingPoints : fastScanPoints;
 
-      const residualFn = (params: number[]) => {
-        startLayers[primaryLayerIndex].thickness = params[0];
-        let vIdx = 1;
-        for (const [pKey, pVal] of Object.entries(startLayers[primaryLayerIndex].parameters)) {
-          if (pVal.fit) {
-            startLayers[primaryLayerIndex].parameters[pKey].current = params[vIdx++];
-          }
-        }
-        // Physical constraint: for Tauc-Lorentz, enforce E0 > Eg + 0.1
-        if (cModelId === 'tauc_lorentz' && startLayers[primaryLayerIndex].parameters['Eg'] && startLayers[primaryLayerIndex].parameters['E0']) {
-          const egVal = startLayers[primaryLayerIndex].parameters['Eg'].current;
-          if (startLayers[primaryLayerIndex].parameters['E0'].current <= egVal + 0.08) {
-            startLayers[primaryLayerIndex].parameters['E0'].current = egVal + 0.1;
-          }
-        }
-        const residuals: number[] = [];
-        for (const pt of ptsForStart) {
-          const calc = calculatePoint(ambient, startLayers, substrate, pt.wavelength, pt.aoi);
-          residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
-        }
-        return residuals;
-      };
-
-      const optRes = await optimizeBoundedLM(activeVars, residualFn, {
-        residualWeights:residualWeights(ptsForStart,config).weights,
-        // Same relative ftol (dimensionless), normalized-u xtol, cost-relative gtol fit NCS.
-        // Stop on convergence, with 4× legacy iteration safety cap; LM itself is unchanged.
+      const task: PhysicalStartTask = {
+        cModelId,primaryLayerIndex,ambient,
+        // A pooled start reads the substrate when it is dispatched, which may be after the oxide thickness of an
+        // earlier start was written back: give each such start its own copy of the seeded substrate.
+        substrate: isolateSubstrate&&fitOxide ? structuredClone(substrate) : substrate,
+        fitOxide,startLayers,activeVars,points:ptsForStart,
+        weights:residualWeights(ptsForStart,config).weights,
+        objective,useNcs,numericalSafety:counters.safeguardAutomatic,
         maxIterations: useFullPtsImmediately ? 100 : 56,
         tolerance: 1e-5,
-        shouldStop,
-        onIteration: (iter, cost, _prev, _params, _raw, _reg, weightedCost) => {
-          counters.totalOptimizerIterations++;
-          if (iter % 4 === 0) {
-            reportProgress({
-              stage: 'stage_multistart',
-              stageName: `物理多起點 ${startGroup}：${cModelDef.name}`,
-              stepNumber: 7,
-              progressPercent: 68 + Math.min(20, Math.round(((startIdx + 1) / minIndependentStarts) * 20)),
-              currentMse: (useNcs?1000:1)*Math.sqrt(weightedCost!*(useNcs?3:2)*ptsForStart.length/Math.max(1,(useNcs?3:2)*ptsForStart.length-activeVars.length)),
-              currentThickness: startLayers[primaryLayerIndex].thickness,
-              currentModelName: cModelDef.name,
-              multiStartRun: startIdx + 1,
-              totalMultiStartRuns: minIndependentStarts,
-              message: `[7/8] [${cModelDef.name}] Start #${startIdx + 1}/${minIndependentStarts}: d = ${startLayers[primaryLayerIndex].thickness.toFixed(2)} nm, ${useNcs?'NCS mean squared residual':'Raw MSE'} = ${cost.toFixed(4)}`,
-            });
-          }
-        },
-      });
+      };
+      return {startIdx,startT,initialParamsRecord,ptsForStart,useFullPtsImmediately,activeVars,task};
+    };
+    type BuiltStart = ReturnType<typeof buildStart>;
+
+    const reportStartIteration = (b: BuiltStart, iter: number, cost: number, weightedCost: number|undefined, thicknessNm: number) => {
+      if (iter % 4 === 0) {
+        reportProgress({
+          stage: 'stage_multistart',
+          stageName: `物理多起點 ${startGroup}：${cModelDef.name}`,
+          stepNumber: 7,
+          progressPercent: 68 + Math.min(20, Math.round(((b.startIdx + 1) / minIndependentStarts) * 20)),
+          currentMse: (useNcs?1000:1)*Math.sqrt(weightedCost!*(useNcs?3:2)*b.ptsForStart.length/Math.max(1,(useNcs?3:2)*b.ptsForStart.length-b.activeVars.length)),
+          currentThickness: thicknessNm,
+          currentModelName: cModelDef.name,
+          multiStartRun: b.startIdx + 1,
+          totalMultiStartRuns: minIndependentStarts,
+          message: `[7/8] [${cModelDef.name}] Start #${b.startIdx + 1}/${minIndependentStarts}: d = ${thicknessNm.toFixed(2)} nm, ${useNcs?'NCS mean squared residual':'Raw MSE'} = ${cost.toFixed(4)}`,
+        });
+      }
+    };
+
+    // Post-processing of one finished start; always applied in start order.
+    const finishStart = (b: BuiltStart, run: PhysicalStartResult) => {
+      const {startIdx,startT,initialParamsRecord,ptsForStart,useFullPtsImmediately,activeVars}=b;
+      const {optRes,startLayers}=run;
+      if(fitOxide&&run.oxideThicknessNm!==undefined)substrate.oxide!.thicknessNm=run.oxideThicknessNm;
 
       runs.push({stage:'multi-start',startIndex:startIdx+1,n:ptsForStart.length,iterations:optRes.iterations,maxIterations:useFullPtsImmediately?100:56,converged:optRes.converged,status:optRes.status,ftol:1e-5,xtol:FIT_NUMERICS.xtol,gtol:FIT_NUMERICS.gtol});
       startLayers[primaryLayerIndex].thickness = optRes.finalParams[0];
@@ -1750,6 +1761,42 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
         weightedMse:fullMetrics.weightedMse,converged:optRes.converged,improved:optRes.improved,convergenceStatus:optRes.status,
         iterations: optRes.iterations,
       });
+    };
+
+    const runInProcess = (b: BuiltStart) => optimizePhysicalStart(b.task, {
+      shouldStop,
+      onIteration: (iter, cost, weightedCost, thicknessNm) => {
+        counters.totalOptimizerIterations++;
+        reportStartIteration(b, iter, cost, weightedCost, thicknessNm);
+      },
+    });
+
+    const pool = getStartPool();
+    if (!pool) {
+      // Workers unavailable (Node, older browsers) or a single worker would add nothing: one start after another.
+      for (let startIdx = 0; startIdx < minIndependentStarts; startIdx++) {
+        const built = buildStart(startIdx, false);
+        finishStart(built, await runInProcess(built));
+      }
+    } else {
+      // Dispatch every start to the pool; results are consumed in start order, so the winner selection (stable sort
+      // on index order), run records and progress are exactly those of the sequential execution.
+      const builtStarts = Array.from({length: minIndependentStarts}, (_, startIdx) => buildStart(startIdx, true));
+      const submitted = builtStarts.map(b => pool.submit(b.task, (iter, cost, weightedCost, thicknessNm) => reportStartIteration(b, iter, cost, weightedCost, thicknessNm)));
+      for (let i = 0; i < builtStarts.length; i++) {
+        let run: PhysicalStartResult;
+        try {
+          run = await submitted[i];
+          counters.totalOptimizerIterations += run.iterationCount;
+        } catch (error) {
+          if (!(error instanceof StartPoolUnavailableError)) throw error;
+          // A worker could not run (script blocked/crashed): the remaining starts fall back to in-process execution.
+          startPoolBroken = true;
+          startPool?.dispose();
+          run = await runInProcess(builtStarts[i]);
+        }
+        finishStart(builtStarts[i], run);
+      }
     }
 
     if(manualMode&&!startStates.length){numericalFailures.push({stage:cModelId+'/'+startGroup,message:'No finite independent starts; completed B-spline retained'});continue;}
@@ -1889,6 +1936,9 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
     }
   }
 
+  } finally {
+    startPool?.dispose();
+  }
 
 return {genOscByModel,evaluatedCandidates,physicalRuns};
 }
