@@ -34,10 +34,14 @@ export interface SolverResult {
 /*
  * Allocation-free kernel.
  *
- * Every helper below reproduces the corresponding Complex method operation for operation and in the
- * same order, including the Complex constructor's non-finite → 0 sanitisation of each component
- * (`fin`), so the floating-point result is bit-identical to the Complex-object formulation.
- * Results are returned through the module-level registers (R[0], R[1]) instead of new objects.
+ * The solver body below is straight-line code on real (re/im) scalars: every statement reproduces the
+ * corresponding Complex method operation for operation and in the same order, including the Complex
+ * constructor's non-finite → 0 sanitisation of each component (`fin`), so the floating-point result is
+ * bit-identical to the Complex-object formulation. (The expanded form is generated from a small
+ * complex-operation table; keep it textually regular when editing.)
+ *
+ * The helpers cmul/cdiv/csqrt (results in the module-level register R) are only used by the rarely taken
+ * opaque-film branch.
  */
 const R = new Float64Array(2);
 
@@ -105,186 +109,127 @@ export function solveEllipsometryTMM(
 ): SolverResult {
   const theta0Rad = (aoiDeg * Math.PI) / 180.0;
   const sinTheta0 = Math.sin(theta0Rad);
-  const cosTheta0 = fin(Math.cos(theta0Rad)); // was new Complex(cos, 0): non-finite → 0
-
+  const c0r = fin(Math.cos(theta0Rad)), c0i = 0; // was new Complex(cos, 0): non-finite -> 0
   // Invariant from Snell's law: S0 = ambientN * sin(theta0)
-  const S0r = fin(ambientN.re * sinTheta0);
-  const S0i = fin(ambientN.im * sinTheta0);
-  cmul(S0r, S0i, S0r, S0i);
-  const S02r = R[0];
-  const S02i = R[1];
-
-  // With N=n+ik and exp(-i wt), forward waves decay as exp(+i beta).
-  // Characteristic matrices therefore use -i off-diagonal entries.
-  // Avoid cos/sin overflow for opaque films with the equivalent stable
-  // bottom-up interface recursion, retaining the same solver API.
+  const amr = ambientN.re, ami = ambientN.im, sbr = substrateN.re, sbi = substrateN.im;
+  const S0r = fin(amr * sinTheta0), S0i = fin(ami * sinTheta0);
+  const S2r=fin(S0r*S0r-S0i*S0i),S2i=fin(S0r*S0i+S0i*S0r);
+  // Opaque films: avoid cos/sin overflow with the equivalent stable bottom-up interface recursion.
   let thick = false;
-  for (let i = 0; i < layers.length; i++) {
-    const l = layers[i];
-    cmul(l.N.re, l.N.im, l.N.re, l.N.im);
-    csqrt(fin(R[0] - S02r), fin(R[1] - S02i));
-    if (R[1] * 2 * Math.PI * l.thicknessNm / wavelengthNm > 30) {
-      thick = true;
-      break;
-    }
-  }
-  if (thick) {
-    return solveThickStack(ambientN, layers, substrateN, wavelengthNm, S0r, S0i, S02r, S02i);
-  }
-
-  // Compute cosTheta for substrate
-  // cosThetaSub = sqrt(1 - (S0 / substrateN)^2)
-  cdiv(S0r, S0i, substrateN.re, substrateN.im);
-  ccosTheta(R[0], R[1]);
-  const cosSubR = R[0];
-  const cosSubI = R[1];
-
-  // Substrate optical admittances
-  // s-pol: eta_s = N * cos(theta)
-  // p-pol: eta_p = N / cos(theta)
-  cmul(substrateN.re, substrateN.im, cosSubR, cosSubI);
-  const etaSsubR = R[0];
-  const etaSsubI = R[1];
-  cdiv(substrateN.re, substrateN.im, cosSubR, cosSubI);
-  const etaPsubR = R[0];
-  const etaPsubI = R[1];
-
-  // Ambient optical admittances (cosTheta0 is a real Complex(cosTheta0, 0))
-  cmul(ambientN.re, ambientN.im, cosTheta0, 0);
-  const etaS0R = R[0];
-  const etaS0I = R[1];
-  cdiv(ambientN.re, ambientN.im, cosTheta0, 0);
-  const etaP0R = R[0];
-  const etaP0I = R[1];
-
-  // Identity characteristic matrices (s and p)
-  let sA11r = 1, sA11i = 0, sA12r = 0, sA12i = 0, sA21r = 0, sA21i = 0, sA22r = 1, sA22i = 0;
-  let pA11r = 1, pA11i = 0, pA12r = 0, pA12i = 0, pA21r = 0, pA21i = 0, pA22r = 1, pA22i = 0;
-
-  // Iterate through layers from top to bottom
   for (let li = 0; li < layers.length; li++) {
-    const layer = layers[li];
-    const d = layer.thicknessNm;
-    if (d <= 0) continue; // Skip zero thickness layers
-
-    const Nr = layer.N.re;
-    const Ni = layer.N.im;
-
-    // Compute cosTheta for this layer
-    cdiv(S0r, S0i, Nr, Ni);
-    ccosTheta(R[0], R[1]);
-    const cosLr = R[0];
-    const cosLi = R[1];
-
-    // Phase thickness delta = (2 * pi * d / lambda) * N * cosThetaL
-    const phaseFactor = (2.0 * Math.PI * d) / wavelengthNm;
-    cmul(Nr, Ni, cosLr, cosLi);
-    const etaSr = R[0];
-    const etaSi = R[1];
-    const deltaR = fin(etaSr * phaseFactor);
-    const deltaI = fin(etaSi * phaseFactor);
-
-    // cos(a+ib) = cos(a)cosh(b) - i sin(a)sinh(b); sin(a+ib) = sin(a)cosh(b) + i cos(a)sinh(b)
-    const coshB = Math.cosh(deltaI);
-    const sinhB = Math.sinh(deltaI);
-    const cdr = fin(Math.cos(deltaR) * coshB);
-    const cdi = fin(-Math.sin(deltaR) * sinhB);
-    const sdr = fin(Math.sin(deltaR) * coshB);
-    const sdi = fin(Math.cos(deltaR) * sinhB);
-
-    // s-polarization characteristic matrix: m12 = (-i / eta) sin(delta); m21 = -i eta sin(delta)
-    cdiv(-0, -1, etaSr, etaSi);
-    cmul(R[0], R[1], sdr, sdi);
-    const m12sr = R[0];
-    const m12si = R[1];
-    cmul(-0, -1, etaSr, etaSi);
-    cmul(R[0], R[1], sdr, sdi);
-    const m21sr = R[0];
-    const m21si = R[1];
-
-    // Ms = Ms * layerMs, layerMs = [cosDelta m12_s; m21_s cosDelta]
-    let t1r: number, t1i: number;
-    cmul(sA11r, sA11i, cdr, cdi); t1r = R[0]; t1i = R[1];
-    cmul(sA12r, sA12i, m21sr, m21si);
-    const n11r = fin(t1r + R[0]), n11i = fin(t1i + R[1]);
-    cmul(sA11r, sA11i, m12sr, m12si); t1r = R[0]; t1i = R[1];
-    cmul(sA12r, sA12i, cdr, cdi);
-    const n12r = fin(t1r + R[0]), n12i = fin(t1i + R[1]);
-    cmul(sA21r, sA21i, cdr, cdi); t1r = R[0]; t1i = R[1];
-    cmul(sA22r, sA22i, m21sr, m21si);
-    const n21r = fin(t1r + R[0]), n21i = fin(t1i + R[1]);
-    cmul(sA21r, sA21i, m12sr, m12si); t1r = R[0]; t1i = R[1];
-    cmul(sA22r, sA22i, cdr, cdi);
-    sA22r = fin(t1r + R[0]); sA22i = fin(t1i + R[1]);
-    sA11r = n11r; sA11i = n11i; sA12r = n12r; sA12i = n12i; sA21r = n21r; sA21i = n21i;
-
-    // p-polarization characteristic matrix
-    cdiv(Nr, Ni, cosLr, cosLi);
-    const etaPr = R[0];
-    const etaPi = R[1];
-    cdiv(-0, -1, etaPr, etaPi);
-    cmul(R[0], R[1], sdr, sdi);
-    const m12pr = R[0];
-    const m12pi = R[1];
-    cmul(-0, -1, etaPr, etaPi);
-    cmul(R[0], R[1], sdr, sdi);
-    const m21pr = R[0];
-    const m21pi = R[1];
-
-    cmul(pA11r, pA11i, cdr, cdi); t1r = R[0]; t1i = R[1];
-    cmul(pA12r, pA12i, m21pr, m21pi);
-    const q11r = fin(t1r + R[0]), q11i = fin(t1i + R[1]);
-    cmul(pA11r, pA11i, m12pr, m12pi); t1r = R[0]; t1i = R[1];
-    cmul(pA12r, pA12i, cdr, cdi);
-    const q12r = fin(t1r + R[0]), q12i = fin(t1i + R[1]);
-    cmul(pA21r, pA21i, cdr, cdi); t1r = R[0]; t1i = R[1];
-    cmul(pA22r, pA22i, m21pr, m21pi);
-    const q21r = fin(t1r + R[0]), q21i = fin(t1i + R[1]);
-    cmul(pA21r, pA21i, m12pr, m12pi); t1r = R[0]; t1i = R[1];
-    cmul(pA22r, pA22i, cdr, cdi);
-    pA22r = fin(t1r + R[0]); pA22i = fin(t1i + R[1]);
-    pA11r = q11r; pA11i = q11i; pA12r = q12r; pA12i = q12i; pA21r = q21r; pA21i = q21i;
+    const lN = layers[li].N, lnr = lN.re, lni = lN.im;
+    const L2r=fin(lnr*lnr-lni*lni),L2i=fin(lnr*lni+lni*lnr);
+    const Ldr=fin(L2r-S2r),Ldi=fin(L2i-S2i);
+    const Lqh=Math.hypot(Ldr,Ldi);
+    const Lqr=Lqh===0?0:fin(Math.sqrt((Lqh+Ldr)/2)),Lqi=Lqh===0?0:fin(Math.sign(Ldi===0?1:Ldi)*Math.sqrt((Lqh-Ldr)/2));
+    if (Lqi * 2 * Math.PI * layers[li].thicknessNm / wavelengthNm > 30) { thick = true; break; }
   }
+  if (thick) return solveThickStack(ambientN, layers, substrateN, wavelengthNm, S2r, S2i);
+  const ssd=sbr*sbr+sbi*sbi;
+  const ssr=ssd===0?0:fin((S0r*sbr+S0i*sbi)/ssd),ssi=ssd===0?0:fin((S0i*sbr-S0r*sbi)/ssd);
+  const csqr=fin(ssr*ssr-ssi*ssi),csqi=fin(ssr*ssi+ssi*ssr);
+  const csur=fin(1-csqr),csui=fin(0-csqi);
+  const cssh=Math.hypot(csur,csui);
+  const cssr=cssh===0?0:fin(Math.sqrt((cssh+csur)/2)),cssi=cssh===0?0:fin(Math.sign(csui===0?1:csui)*Math.sqrt((cssh-csur)/2));
+  const csf=cssr<0;const csr=csf?-cssr:cssr,csi=csf?-cssi:cssi;
+  const es_subr=fin(sbr*csr-sbi*csi),es_subi=fin(sbr*csi+sbi*csr);
+  const ep_subd=csr*csr+csi*csi;
+  const ep_subr=ep_subd===0?0:fin((sbr*csr+sbi*csi)/ep_subd),ep_subi=ep_subd===0?0:fin((sbi*csr-sbr*csi)/ep_subd);
+  const es_0r=fin(amr*c0r-ami*c0i),es_0i=fin(amr*c0i+ami*c0r);
+  const ep_0d=c0r*c0r+c0i*c0i;
+  const ep_0r=ep_0d===0?0:fin((amr*c0r+ami*c0i)/ep_0d),ep_0i=ep_0d===0?0:fin((ami*c0r-amr*c0i)/ep_0d);
+  // Identity characteristic matrices (s and p)
+  let s11r = 1, s11i = 0, s12r = 0, s12i = 0, s21r = 0, s21i = 0, s22r = 1, s22i = 0;
+  let p11r = 1, p11i = 0, p12r = 0, p12i = 0, p21r = 0, p21i = 0, p22r = 1, p22i = 0;
+  for (let li = 0; li < layers.length; li++) {
+    const layer = layers[li], d = layer.thicknessNm;
+    if (d <= 0) continue; // Skip zero thickness layers
+    const nr = layer.N.re, ni = layer.N.im;
+    const sld=nr*nr+ni*ni;
+    const slr=sld===0?0:fin((S0r*nr+S0i*ni)/sld),sli=sld===0?0:fin((S0i*nr-S0r*ni)/sld);
+    const clqr=fin(slr*slr-sli*sli),clqi=fin(slr*sli+sli*slr);
+    const clur=fin(1-clqr),clui=fin(0-clqi);
+    const clsh=Math.hypot(clur,clui);
+    const clsr=clsh===0?0:fin(Math.sqrt((clsh+clur)/2)),clsi=clsh===0?0:fin(Math.sign(clui===0?1:clui)*Math.sqrt((clsh-clur)/2));
+    const clf=clsr<0;const clr=clf?-clsr:clsr,cli=clf?-clsi:clsi;
+    const phaseFactor = (2.0 * Math.PI * d) / wavelengthNm;
+    const etsr=fin(nr*clr-ni*cli),etsi=fin(nr*cli+ni*clr);
+    const dlr = fin(etsr * phaseFactor), dli = fin(etsi * phaseFactor);
+    const coshB = Math.cosh(dli), sinhB = Math.sinh(dli);
+    const cdr = fin(Math.cos(dlr) * coshB), cdi = fin(-Math.sin(dlr) * sinhB);
+    const sdr = fin(Math.sin(dlr) * coshB), sdi = fin(Math.cos(dlr) * sinhB);
+    const mIr = -0, mIi = -1; // Complex.I.neg()
+    const t12sd=etsr*etsr+etsi*etsi;
+    const t12sr=t12sd===0?0:fin((mIr*etsr+mIi*etsi)/t12sd),t12si=t12sd===0?0:fin((mIi*etsr-mIr*etsi)/t12sd);
+    const m12sr=fin(t12sr*sdr-t12si*sdi),m12si=fin(t12sr*sdi+t12si*sdr);
+    const t21sr=fin(mIr*etsr-mIi*etsi),t21si=fin(mIr*etsi+mIi*etsr);
+    const m21sr=fin(t21sr*sdr-t21si*sdi),m21si=fin(t21sr*sdi+t21si*sdr);
+    const mm_s_ar=fin(s11r*cdr-s11i*cdi),mm_s_ai=fin(s11r*cdi+s11i*cdr);
+    const mm_s_br=fin(s12r*m21sr-s12i*m21si),mm_s_bi=fin(s12r*m21si+s12i*m21sr);
+    const mm_s_n11r=fin(mm_s_ar+mm_s_br),mm_s_n11i=fin(mm_s_ai+mm_s_bi);
+    const mm_s_cr=fin(s11r*m12sr-s11i*m12si),mm_s_ci=fin(s11r*m12si+s11i*m12sr);
+    const mm_s_dr=fin(s12r*cdr-s12i*cdi),mm_s_di=fin(s12r*cdi+s12i*cdr);
+    const mm_s_n12r=fin(mm_s_cr+mm_s_dr),mm_s_n12i=fin(mm_s_ci+mm_s_di);
+    const mm_s_er=fin(s21r*cdr-s21i*cdi),mm_s_ei=fin(s21r*cdi+s21i*cdr);
+    const mm_s_fr=fin(s22r*m21sr-s22i*m21si),mm_s_fi=fin(s22r*m21si+s22i*m21sr);
+    const mm_s_n21r=fin(mm_s_er+mm_s_fr),mm_s_n21i=fin(mm_s_ei+mm_s_fi);
+    const mm_s_gr=fin(s21r*m12sr-s21i*m12si),mm_s_gi=fin(s21r*m12si+s21i*m12sr);
+    const mm_s_hr=fin(s22r*cdr-s22i*cdi),mm_s_hi=fin(s22r*cdi+s22i*cdr);
+    const mm_s_n22r=fin(mm_s_gr+mm_s_hr),mm_s_n22i=fin(mm_s_gi+mm_s_hi);
+    s11r=mm_s_n11r;s11i=mm_s_n11i;
+    s12r=mm_s_n12r;s12i=mm_s_n12i;
+    s21r=mm_s_n21r;s21i=mm_s_n21i;
+    s22r=mm_s_n22r;s22i=mm_s_n22i;
+    const etpd=clr*clr+cli*cli;
+    const etpr=etpd===0?0:fin((nr*clr+ni*cli)/etpd),etpi=etpd===0?0:fin((ni*clr-nr*cli)/etpd);
+    const t12pd=etpr*etpr+etpi*etpi;
+    const t12pr=t12pd===0?0:fin((mIr*etpr+mIi*etpi)/t12pd),t12pi=t12pd===0?0:fin((mIi*etpr-mIr*etpi)/t12pd);
+    const m12pr=fin(t12pr*sdr-t12pi*sdi),m12pi=fin(t12pr*sdi+t12pi*sdr);
+    const t21pr=fin(mIr*etpr-mIi*etpi),t21pi=fin(mIr*etpi+mIi*etpr);
+    const m21pr=fin(t21pr*sdr-t21pi*sdi),m21pi=fin(t21pr*sdi+t21pi*sdr);
+    const mm_p_ar=fin(p11r*cdr-p11i*cdi),mm_p_ai=fin(p11r*cdi+p11i*cdr);
+    const mm_p_br=fin(p12r*m21pr-p12i*m21pi),mm_p_bi=fin(p12r*m21pi+p12i*m21pr);
+    const mm_p_n11r=fin(mm_p_ar+mm_p_br),mm_p_n11i=fin(mm_p_ai+mm_p_bi);
+    const mm_p_cr=fin(p11r*m12pr-p11i*m12pi),mm_p_ci=fin(p11r*m12pi+p11i*m12pr);
+    const mm_p_dr=fin(p12r*cdr-p12i*cdi),mm_p_di=fin(p12r*cdi+p12i*cdr);
+    const mm_p_n12r=fin(mm_p_cr+mm_p_dr),mm_p_n12i=fin(mm_p_ci+mm_p_di);
+    const mm_p_er=fin(p21r*cdr-p21i*cdi),mm_p_ei=fin(p21r*cdi+p21i*cdr);
+    const mm_p_fr=fin(p22r*m21pr-p22i*m21pi),mm_p_fi=fin(p22r*m21pi+p22i*m21pr);
+    const mm_p_n21r=fin(mm_p_er+mm_p_fr),mm_p_n21i=fin(mm_p_ei+mm_p_fi);
+    const mm_p_gr=fin(p21r*m12pr-p21i*m12pi),mm_p_gi=fin(p21r*m12pi+p21i*m12pr);
+    const mm_p_hr=fin(p22r*cdr-p22i*cdi),mm_p_hi=fin(p22r*cdi+p22i*cdr);
+    const mm_p_n22r=fin(mm_p_gr+mm_p_hr),mm_p_n22i=fin(mm_p_gi+mm_p_hi);
+    p11r=mm_p_n11r;p11i=mm_p_n11i;
+    p12r=mm_p_n12r;p12i=mm_p_n12i;
+    p21r=mm_p_n21r;p21i=mm_p_n21i;
+    p22r=mm_p_n22r;p22i=mm_p_n22i;
+  }
+  const bs0r=fin(s12r*es_subr-s12i*es_subi),bs0i=fin(s12r*es_subi+s12i*es_subr);
+  const Bsr=fin(s11r+bs0r),Bsi=fin(s11i+bs0i);
+  const cs0r=fin(s22r*es_subr-s22i*es_subi),cs0i=fin(s22r*es_subi+s22i*es_subr);
+  const Csr=fin(s21r+cs0r),Csi=fin(s21i+cs0i);
+  const ebsr=fin(es_0r*Bsr-es_0i*Bsi),ebsi=fin(es_0r*Bsi+es_0i*Bsr);
+  const nSr=fin(ebsr-Csr),nSi=fin(ebsi-Csi);
+  const dSr=fin(ebsr+Csr),dSi=fin(ebsi+Csi);
+  const rsd=dSr*dSr+dSi*dSi;
+  const rsr=rsd===0?0:fin((nSr*dSr+nSi*dSi)/rsd),rsi=rsd===0?0:fin((nSi*dSr-nSr*dSi)/rsd);
+  const bp0r=fin(p12r*ep_subr-p12i*ep_subi),bp0i=fin(p12r*ep_subi+p12i*ep_subr);
+  const Bpr=fin(p11r+bp0r),Bpi=fin(p11i+bp0i);
+  const cp0r=fin(p22r*ep_subr-p22i*ep_subi),cp0i=fin(p22r*ep_subi+p22i*ep_subr);
+  const Cpr=fin(p21r+cp0r),Cpi=fin(p21i+cp0i);
+  const ebpr=fin(ep_0r*Bpr-ep_0i*Bpi),ebpi=fin(ep_0r*Bpi+ep_0i*Bpr);
+  const nPr=fin(Cpr-ebpr),nPi=fin(Cpi-ebpi);
+  const dPr=fin(Cpr+ebpr),dPi=fin(Cpi+ebpi);
+  const rpd=dPr*dPr+dPi*dPi;
+  const rpr=rpd===0?0:fin((nPr*dPr+nPi*dPi)/rpd),rpi=rpd===0?0:fin((nPi*dPr-nPr*dPi)/rpd);
+  const rhod=rsr*rsr+rsi*rsi;
+  const rhor=rhod===0?0:fin((rpr*rsr+rpi*rsi)/rhod),rhoi=rhod===0?0:fin((rpi*rsr-rpr*rsi)/rhod);
 
-  // Reflection coefficient for s-polarization:
-  // [Bs, Cs]^T = Ms * [1, etaS_sub]^T
-  cmul(sA12r, sA12i, etaSsubR, etaSsubI);
-  const BsR = fin(sA11r + R[0]), BsI = fin(sA11i + R[1]);
-  cmul(sA22r, sA22i, etaSsubR, etaSsubI);
-  const CsR = fin(sA21r + R[0]), CsI = fin(sA21i + R[1]);
-  // rs = (etaS_0 * Bs - Cs) / (etaS_0 * Bs + Cs)
-  cmul(etaS0R, etaS0I, BsR, BsI);
-  const numSr = fin(R[0] - CsR), numSi = fin(R[1] - CsI);
-  cmul(etaS0R, etaS0I, BsR, BsI);
-  const denSr = fin(R[0] + CsR), denSi = fin(R[1] + CsI);
-  cdiv(numSr, numSi, denSr, denSi);
-  const rsR = R[0];
-  const rsI = R[1];
-
-  // Reflection coefficient for p-polarization:
-  // [Bp, Cp]^T = Mp * [1, etaP_sub]^T
-  cmul(pA12r, pA12i, etaPsubR, etaPsubI);
-  const BpR = fin(pA11r + R[0]), BpI = fin(pA11i + R[1]);
-  cmul(pA22r, pA22i, etaPsubR, etaPsubI);
-  const CpR = fin(pA21r + R[0]), CpI = fin(pA21i + R[1]);
-  // Standard ellipsometry sign convention (Azzam & Bashara / Nebraska Woollam):
-  // rp = (Cp - etaP_0 * Bp) / (Cp + etaP_0 * Bp)
-  cmul(etaP0R, etaP0I, BpR, BpI);
-  const numPr = fin(CpR - R[0]), numPi = fin(CpI - R[1]);
-  cmul(etaP0R, etaP0I, BpR, BpI);
-  const denPr = fin(CpR + R[0]), denPi = fin(CpI + R[1]);
-  cdiv(numPr, numPi, denPr, denPi);
-  const rpR = R[0];
-  const rpI = R[1];
-
-  // Ellipsometric ratio rho = rp / rs = tan(Psi) * exp(-i * Delta)
-  cdiv(rpR, rpI, rsR, rsI);
-  const rho = new Complex(R[0], R[1]);
+  const rho = new Complex(rhor, rhoi);
   const { psiDeg, deltaDeg } = psiDeltaFromRho(rho);
-
   return {
-    rp: new Complex(rpR, rpI),
-    rs: new Complex(rsR, rsI),
+    rp: new Complex(rpr, rpi),
+    rs: new Complex(rsr, rsi),
     rho,
     psiDeg,
     deltaDeg,
@@ -301,8 +246,6 @@ function solveThickStack(
   layers: LayerOpticalState[],
   substrateN: Complex,
   wavelengthNm: number,
-  _S0r: number,
-  _S0i: number,
   S02r: number,
   S02i: number
 ): SolverResult {
