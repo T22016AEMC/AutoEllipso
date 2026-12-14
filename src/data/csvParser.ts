@@ -17,6 +17,30 @@ export interface CsvColumnMapping {
   fixedAoi: number;
   wavelengthUnit: 'nm' | 'um';
   hasHeader: boolean;
+  /** Delimiter detected by inspectCsv. With ';' or tab, "12,5" is read as 12.5. Absent/',' = unchanged behaviour. */
+  delimiter?: string;
+}
+
+export type SkipReason = 'blank_row' | 'non_numeric' | 'wavelength_nonpositive' | 'aoi_invalid' | 'psi_out_of_range';
+
+export interface SkippedRows {
+  reason: SkipReason;
+  count: number;
+  /** 1-based line numbers in the file (header = line 1), at most 5 */
+  firstRows: number[];
+}
+
+export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
+  blank_row: '整列空白',
+  non_numeric: 'λ/Ψ/Δ 為空白或非數字',
+  wavelength_nonpositive: '波長 ≤ 0',
+  aoi_invalid: 'AOI 欄值無效（非數字或不在 0–90°）',
+  psi_out_of_range: 'Ψ 超出 [0°, 90°]',
+};
+
+/** Wavenumber-style headers (cm-1) are not wavelengths in µm; the user must confirm the unit. */
+export function isWavenumberHeader(header: string): boolean {
+  return /wave\s*number|cm\s*\^?\s*[-−⁻]\s*[1¹]|1\s*\/\s*cm|波數/i.test(header);
 }
 
 export interface ParseCsvResult {
@@ -25,6 +49,9 @@ export interface ParseCsvResult {
   suggestedMapping: CsvColumnMapping;
   distinctAngles: number[];
   points: EllipsometryDataPoint[];
+  skipped?: SkippedRows[];
+  /** Set when the wavelength header looks like a wavenumber; unit is left at nm and must be confirmed. */
+  unitWarning?: string;
   error?: string;
 }
 
@@ -37,8 +64,23 @@ export function detectDelimiter(text: string): string {
   const semicolons = (sample.match(/;/g) || []).length;
   const tabs = (sample.match(/\t/g) || []).length;
 
-  if (tabs > commas && tabs > semicolons) return '\t';
-  if (semicolons > commas && semicolons > tabs) return ';';
+  let result = ',';
+  if (tabs > commas && tabs > semicolons) result = '\t';
+  else if (semicolons > commas && semicolons > tabs) result = ';';
+  if (result !== ',') return result;
+
+  // Decimal-comma files (";"-separated) can have more commas than semicolons.
+  // Only switch when ';'/tab appears the same number of times on every line and ',' does not.
+  const lines = sample.split(/\r?\n/).filter((l) => l.trim().length > 0);
+  if (text.length > 4000) lines.pop(); // last line may be cut off
+  if (lines.length < 2) return ',';
+  const consistent = (ch: string) => {
+    const n = lines[0].split(ch).length - 1;
+    return n > 0 && lines.every((l) => l.split(ch).length - 1 === n);
+  };
+  if (consistent(',')) return ',';
+  if (consistent(';')) return ';';
+  if (consistent('\t')) return '\t';
   return ',';
 }
 
@@ -85,7 +127,7 @@ function deduceColumnMapping(headers: string[]): CsvColumnMapping {
     } else if (/wave|lambda|λ|wl/.test(lower) || /^(nm|um|µm)$/.test(lower) || /\((nm|um|µm)\)$/.test(lower)) {
       if (wavelengthCol < 0) {
         wavelengthCol = idx;
-        if (/um|µm|mic/.test(lower)) wavelengthUnit = 'um';
+        if (!isWavenumberHeader(h) && /um|µm|mic/.test(lower)) wavelengthUnit = 'um';
       }
     } else if (/psi|ψ|tanpsi/.test(lower) || lower === 'p') {
       if (psiCol < 0) psiCol = idx;
@@ -174,6 +216,10 @@ export function inspectCsv(csvContent: string): ParseCsvResult {
 
   const mapping = deduceColumnMapping(headers);
   mapping.hasHeader = isHeaderRow;
+  mapping.delimiter = delimiter;
+  const unitWarning = isHeaderRow && isWavenumberHeader(headers[mapping.wavelengthCol] ?? '')
+    ? `波長欄標頭「${headers[mapping.wavelengthCol]}」看起來是波數（cm⁻¹）。程式不會自動換算，單位暫設為 nm，請確認單位與欄位。`
+    : undefined;
 
   // Attempt initial conversion
   const parsed = convertRowsToPoints(rawRows, mapping);
@@ -184,58 +230,88 @@ export function inspectCsv(csvContent: string): ParseCsvResult {
     suggestedMapping: mapping,
     distinctAngles: parsed.distinctAngles,
     points: parsed.points,
+    skipped: parsed.skipped,
+    ...(unitWarning ? { unitWarning } : {}),
   };
 }
 
+/** parseFloat, but with ';'/tab delimiters "-?\d+,\d+" is read with a decimal comma. */
+function parseCell(cell: string | undefined, decimalComma: boolean): number {
+  if (cell === undefined) return NaN;
+  const t = cell.trim();
+  return parseFloat(decimalComma && /^-?\d+,\d+$/.test(t) ? t.replace(',', '.') : t);
+}
+
 /**
- * Convert parsed rows to typed EllipsometryDataPoint array using specified mapping
+ * Convert parsed rows to typed EllipsometryDataPoint array using specified mapping.
+ * Rows that cannot be used are skipped and reported in `skipped`; no value is altered or clamped.
  */
 export function convertRowsToPoints(
   rawRows: string[][],
   mapping: CsvColumnMapping
-): { points: EllipsometryDataPoint[]; distinctAngles: number[]; error?: string } {
+): { points: EllipsometryDataPoint[]; distinctAngles: number[]; skipped: SkippedRows[]; error?: string } {
   const startIndex = mapping.hasHeader ? 1 : 0;
   const points: EllipsometryDataPoint[] = [];
   const anglesSet = new Set<number>();
+  const decimalComma = mapping.delimiter === ';' || mapping.delimiter === '\t';
+  const skippedMap = new Map<SkipReason, SkippedRows>();
+  const skip = (reason: SkipReason, lineNo: number) => {
+    let e = skippedMap.get(reason);
+    if (!e) skippedMap.set(reason, (e = { reason, count: 0, firstRows: [] }));
+    e.count++;
+    if (e.firstRows.length < 5) e.firstRows.push(lineNo);
+  };
+  const skippedList = () => Array.from(skippedMap.values());
 
   for (let i = startIndex; i < rawRows.length; i++) {
     const row = rawRows[i];
-    if (row.length === 0 || row.every((c) => c.trim() === '')) continue;
-
-    const rawWl = parseFloat(row[mapping.wavelengthCol]);
-    const rawPsi = parseFloat(row[mapping.psiCol]);
-    const rawDelta = parseFloat(row[mapping.deltaCol]);
-
-    let aoi = mapping.fixedAoi;
-    if (mapping.aoiCol >= 0 && mapping.aoiCol < row.length) {
-      const parsedAoi = parseFloat(row[mapping.aoiCol]);
-      if (!isNaN(parsedAoi) && parsedAoi > 0 && parsedAoi < 90) {
-        aoi = parsedAoi;
-      }
+    if (row.length === 0 || row.every((c) => c.trim() === '')) {
+      skip('blank_row', i + 1);
+      continue;
     }
 
-    if (![rawWl,rawPsi,rawDelta].every(Number.isFinite)) {
-      continue; // Skip invalid numeric rows
+    const rawWl = parseCell(row[mapping.wavelengthCol], decimalComma);
+    const rawPsi = parseCell(row[mapping.psiCol], decimalComma);
+    const rawDelta = parseCell(row[mapping.deltaCol], decimalComma);
+
+    if (![rawWl, rawPsi, rawDelta].every(Number.isFinite)) {
+      skip('non_numeric', i + 1);
+      continue;
     }
 
     const wavelength = mapping.wavelengthUnit === 'um' ? rawWl * 1000 : rawWl;
-    if (wavelength <= 0) continue;
+    if (wavelength <= 0) {
+      skip('wavelength_nonpositive', i + 1);
+      continue;
+    }
+
+    let aoi = mapping.fixedAoi;
+    if (mapping.aoiCol >= 0) {
+      const parsedAoi = parseCell(row[mapping.aoiCol], decimalComma);
+      if (!(Number.isFinite(parsedAoi) && parsedAoi > 0 && parsedAoi < 90)) {
+        skip('aoi_invalid', i + 1);
+        continue;
+      }
+      aoi = parsedAoi;
+    }
+
+    if (rawPsi < 0 || rawPsi > 90) {
+      skip('psi_out_of_range', i + 1);
+      continue;
+    }
 
     // Standardize Delta to [0, 360] range
     let stdDelta = normalizeDeltaDeg(rawDelta);
     if (mapping.deltaConvention === 'reversed') stdDelta = normalizeDeltaDeg(360 - stdDelta);
-    const psiSigma = mapping.sigmaPsiCol >= 0 ? Number(row[mapping.sigmaPsiCol]) : NaN;
-    const deltaSigma = mapping.sigmaDeltaCol >= 0 ? Number(row[mapping.sigmaDeltaCol]) : NaN;
-
-    // Standardize Psi to [0, 90] range
-    const stdPsi = Math.max(0, Math.min(90, rawPsi));
+    const psiSigma = mapping.sigmaPsiCol >= 0 ? parseCell(row[mapping.sigmaPsiCol], decimalComma) : NaN;
+    const deltaSigma = mapping.sigmaDeltaCol >= 0 ? parseCell(row[mapping.sigmaDeltaCol], decimalComma) : NaN;
 
     anglesSet.add(aoi);
     points.push({
       id: `pt_${i}`,
       wavelength,
       aoi,
-      psiExp: stdPsi,
+      psiExp: rawPsi,
       deltaExp: stdDelta,
       ...(Number.isFinite(psiSigma) && psiSigma > 0 ? { psiSigma } : {}),
       ...(Number.isFinite(deltaSigma) && deltaSigma > 0 ? { deltaSigma } : {}),
@@ -246,6 +322,7 @@ export function convertRowsToPoints(
     return {
       points: [],
       distinctAngles: [],
+      skipped: skippedList(),
       error: 'No valid numerical points could be extracted. Please check column mapping.',
     };
   }
@@ -256,5 +333,6 @@ export function convertRowsToPoints(
   return {
     points,
     distinctAngles: Array.from(anglesSet).sort((a, b) => a - b),
+    skipped: skippedList(),
   };
 }

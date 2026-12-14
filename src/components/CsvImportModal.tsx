@@ -3,7 +3,7 @@
  * Allows uploading spectroscopic CSV data, mapping columns, selecting delimiters,
  * overriding fixed angles of incidence, and previewing mapped data.
  */
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Upload,
   FileSpreadsheet,
@@ -15,6 +15,8 @@ import {
 import {
   inspectCsv,
   convertRowsToPoints,
+  isWavenumberHeader,
+  SKIP_REASON_LABELS,
   CsvColumnMapping,
   ParseCsvResult,
 } from '../data/csvParser';
@@ -126,6 +128,20 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
       setInspectResult(null);
     }
   }, [csvRawText]);
+
+  // Live conversion so skipped rows are visible before importing (not blocking).
+  const preview = useMemo(
+    () =>
+      inspectResult && inspectResult.rawRows.length > 0
+        ? convertRowsToPoints(inspectResult.rawRows, { ...mapping, aoiCol: useFixedAngle ? -1 : mapping.aoiCol })
+        : null,
+    [inspectResult, mapping, useFixedAngle],
+  );
+  const skippedTotal = preview ? preview.skipped.reduce((a, s) => a + s.count, 0) : 0;
+  const wavelengthHeader = inspectResult?.headers[mapping.wavelengthCol] ?? '';
+  const unitWarning = inspectResult && mapping.hasHeader && isWavenumberHeader(wavelengthHeader)
+    ? `波長欄標頭「${wavelengthHeader}」看起來是波數（cm⁻¹）。程式不會自動換算；請確認上方單位與欄位是否正確（目前單位：${mapping.wavelengthUnit === 'um' ? 'μm' : 'nm'}）。`
+    : null;
 
   if (!isOpen) return null;
 
@@ -256,6 +272,29 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
             <div className="p-3 rounded bg-rose-950/60 border border-rose-800 text-rose-300 flex items-center space-x-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
               <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {unitWarning && (
+            <div className="p-3 rounded bg-amber-950/60 border border-amber-800 text-amber-300 flex items-center space-x-2">
+              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <span>{unitWarning}</span>
+            </div>
+          )}
+
+          {skippedTotal > 0 && preview && (
+            <div className="p-3 rounded bg-amber-950/40 border border-amber-800/70 text-amber-200 space-y-1">
+              <div className="flex items-center space-x-2 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>略過 {skippedTotal} 列（不會被修改或夾值；不阻擋匯入）</span>
+              </div>
+              <ul className="list-disc pl-6 text-[11px] text-amber-300/90">
+                {preview.skipped.map((s) => (
+                  <li key={s.reason}>
+                    {SKIP_REASON_LABELS[s.reason]}：{s.count} 列（檔案第 {s.firstRows.join('、')} 列{s.count > s.firstRows.length ? ' …' : ''}）
+                  </li>
+                ))}
+              </ul>
             </div>
           )}
 
@@ -483,8 +522,8 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
           <div className="text-[11px] text-slate-400">
             {inspectResult && (
               <span>
-                偵測到共 {Math.max(0, inspectResult.rawRows.length - (mapping.hasHeader ? 1 : 0))}{' '}
-                列有效數據
+                檔案共 {Math.max(0, inspectResult.rawRows.length - (mapping.hasHeader ? 1 : 0))}{' '}
+                列；可用 {preview?.points.length ?? 0} 點、略過 {skippedTotal} 列
               </span>
             )}
           </div>
