@@ -61,7 +61,7 @@ import {
   ParameterValue,
 } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
-import { calculateSpectrum, calculatePoint } from '../solver/calculator';
+import { calculateSpectrum, calculatePoint, stackParameterValues } from '../solver/calculator';
 import {
   computeResidualMetrics as legacyMetrics,
   computeMultiAoiResidualMetrics,
@@ -1565,8 +1565,9 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
             relaxLayers[primaryLayerIndex].parameters['A'].current = pVec[2];
           }
           const r: number[] = [];
+          const values = stackParameterValues(relaxLayers, substrate);
           for (const pt of fastScanPoints) {
-            const c = calculatePoint(ambient, relaxLayers, substrate, pt.wavelength, pt.aoi);
+            const c = calculatePoint(ambient, relaxLayers, substrate, pt.wavelength, pt.aoi, values);
             r.push(...measurementResidual(c.psiDeg,c.deltaDeg,pt,objective));
           }
           return r;
@@ -1829,8 +1830,9 @@ let {manualMode,bsplineLayers,finalBsplineThickness,bsplineContinuousSpectrum} =
             }
           }
           const residuals: number[] = [];
+          const values = stackParameterValues(polishLayers, substrate);
           for (const pt of fittingPoints) {
-            const calc = calculatePoint(ambient, polishLayers, substrate, pt.wavelength, pt.aoi);
+            const calc = calculatePoint(ambient, polishLayers, substrate, pt.wavelength, pt.aoi, values);
             residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,objective));
           }
           return residuals;
@@ -2062,7 +2064,8 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
       if(record.layerId==='substrate'){substrate.oxide!.thicknessNm=vector[i];return;}
       const l=statisticsLayers.find(l=>l.id===record.layerId)!;
       if(record.paramId==='thickness')l.thickness=vector[i];else l.parameters[record.paramId].current=vector[i];});
-    return finalFittingPoints.flatMap(pt=>{const c=calculatePoint(ambient,statisticsLayers,substrate,pt.wavelength,pt.aoi);
+    const values=stackParameterValues(statisticsLayers,substrate);
+    return finalFittingPoints.flatMap(pt=>{const c=calculatePoint(ambient,statisticsLayers,substrate,pt.wavelength,pt.aoi,values);
       return measurementResidual(c.psiDeg,c.deltaDeg,pt,objective);});
   },{...(useNcs?{isAngularResidual:()=>false}:{}),weights:residualWeights(finalFittingPoints,config).weights});
   let selectedFreeMetrics=computeResidualMetrics(bsplineEval,config.fitWeighting,psiWeight,deltaWeight,freeFormStatistics?.covariance.ids.length??0);

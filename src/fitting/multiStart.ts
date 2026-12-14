@@ -9,7 +9,7 @@
  * results are identical; the pool only changes which thread runs it.
  */
 import type {Ambient,EllipsometryDataPoint,Layer,Substrate} from '../types/ellipsometry';
-import {calculatePoint} from '../solver/calculator';
+import {calculatePoint,stackParameterValues} from '../solver/calculator';
 import {measurementResidual,type FitObjective} from './measurementObjective';
 import {optimizeBoundedLM as runBoundedLM,type OptimizationVariable,type OptimizerResult} from './optimizer';
 import {optimizeWithSubstrateOxide} from './oxideFit';
@@ -70,8 +70,9 @@ export async function optimizePhysicalStart(task:PhysicalStartTask,hooks:Physica
       if(startLayers[primaryLayerIndex].parameters['E0'].current<=egVal+0.08)startLayers[primaryLayerIndex].parameters['E0'].current=egVal+0.1;
     }
     const residuals:number[]=[];
+    const values=stackParameterValues(startLayers,substrate);
     for(const pt of points) {
-      const calc=calculatePoint(ambient,startLayers,substrate,pt.wavelength,pt.aoi);
+      const calc=calculatePoint(ambient,startLayers,substrate,pt.wavelength,pt.aoi,values);
       residuals.push(...measurementResidual(calc.psiDeg,calc.deltaDeg,pt,task.objective));
     }
     return residuals;
