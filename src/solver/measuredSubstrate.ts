@@ -57,6 +57,16 @@ export function measuredSubstrateIndex(data:Measured,wavelength:number,aoi?:numb
  return evaluate(wavelength);
 }
 
+/** True when the measured table that applies at this AOI covers the wavelength (same bounds measuredSubstrateIndex enforces; no extrapolation). */
+export function measuredSubstrateCovers(data:Measured,wavelength:number,aoi?:number):boolean {
+ if(!Number.isFinite(wavelength))return false;
+ const table=data.kind==='nk'?data.tables[0]:data.tables.find(t=>t.aoi===aoi);
+ if(!table||!table.points.length)return false;
+ let lo=Infinity,hi=-Infinity;
+ for(const p of table.points){if(p.wavelength<lo)lo=p.wavelength;if(p.wavelength>hi)hi=p.wavelength;}
+ return wavelength>=lo&&wavelength<=hi;
+}
+
 /** Simple local CSV/TSV import; XLSX worksheets must first be exported as CSV. */
 export function parseSubstrateTable(text:string,kind:'nk'|'pseudo',ambient:Ambient,source:string):Measured {
  const lines=text.replace(/^\uFEFF/,'').trim().split(/\r?\n/).filter(l=>l.trim()&&!l.trim().startsWith('#'));

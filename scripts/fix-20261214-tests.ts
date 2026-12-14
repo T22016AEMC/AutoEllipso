@@ -9,6 +9,9 @@ import {createMultiAoiSiO2OnSiProject} from '../src/data/defaultProjects';
 import {calculatePoint} from '../src/solver/calculator';
 import {solveEllipsometryTMM} from '../src/solver/transferMatrix';
 import {Complex} from '../src/optics/complex';
+import {evaluateSubstrateOpticalConstants} from '../src/solver/calculator';
+import {measuredSubstrateCovers} from '../src/solver/measuredSubstrate';
+import {runAutomatedEllipsometryFit} from '../src/fitting/autoWorkflow';
 
 const only=process.argv[2];
 const outDir='.qa/fix_20261214';mkdirSync(outDir,{recursive:true});
@@ -131,6 +134,48 @@ await test('F2','finite input is bit-identical to the pre-change forward calcula
   pts.forEach((q,i)=>{const r=calculatePoint(p.ambient,p.layers,p.substrate,q.wavelength,q.aoi);
     for(const [a,b] of [[r.psiDeg,before[i][0]],[r.deltaDeg,before[i][1]],[r.rho.re,before[i][2]],[r.rho.im,before[i][3]]])assert.ok(Object.is(a,b),`point ${i}: ${a} vs ${b}`);});
 });
+
+// ---------------------------------------------------------------- F3
+{
+  const base=createMultiAoiSiO2OnSiProject();
+  const ws=[...Array.from({length:Math.floor((1684-290)/10)+1},(_,i)=>290+10*i),1684.55];
+  const measured={kind:'nk' as const,source:'F3 test table (Si-final sampled)',ambient:{...base.ambient},
+    tables:[{points:ws.map(wavelength=>{const N=evaluateSubstrateOpticalConstants(base.substrate,wavelength);return {wavelength,n:N.re,k:N.im};})}]};
+  const substrate={...base.substrate,measured};
+  const dataMin=Math.min(...base.experimentData!.points.map(p=>p.wavelength));
+  /** Runs the workflow only through the data stage: stops as soon as the first progress report after the preflight arrives. */
+  const dataStage=async(min:number,max:number)=>{
+    let stop=false,passed=false;
+    try{
+      await runAutomatedEllipsometryFit({ambient:base.ambient,layers:base.layers,substrate,points:base.experimentData!.points,
+        config:{...base.fittingConfig,fitWavelengthMin:min,fitWavelengthMax:max},targetModelId:'gaussian',selectedAois:[65,70,75],
+        shouldStop:()=>stop,onProgress:r=>{if(r.stage==='validating_data'){passed=true;stop=true;}}});
+    }catch(e){return {passed,error:String(e)};}
+    return {passed,error:''};
+  };
+  await test('F3','covers() mirrors the table range (290-1684.55 nm)',()=>{
+    assert.equal(dataMin,190);
+    assert.equal(measuredSubstrateCovers(measured,190),false);assert.equal(measuredSubstrateCovers(measured,289.99),false);
+    assert.equal(measuredSubstrateCovers(measured,290),true);assert.equal(measuredSubstrateCovers(measured,1684.55),true);assert.equal(measuredSubstrateCovers(measured,1684.56),false);
+    assert.equal(measuredSubstrateCovers(measured,NaN),false);
+  });
+  await test('F3','data contains 190 nm, fit range 300-900: data stage passes (no substrate range error)',async()=>{
+    const r=await dataStage(300,900);
+    assert.equal(r.passed,true,r.error);assert.match(r.error,/中止/);assert.doesNotMatch(r.error,/超出表格有效範圍/);
+  });
+  await test('F3','fit range including 190 nm still errors, and the message says the fit range can be narrowed',async()=>{
+    const r=await dataStage(190,900);
+    assert.equal(r.passed,false);assert.match(r.error,/超出表格有效範圍/);assert.match(r.error,/可縮小擬合範圍/);
+  });
+  await test('F3','full fit with fit range 300-900 completes; points outside the table keep no calculated values',async()=>{
+    const out=await runAutomatedEllipsometryFit({ambient:base.ambient,layers:base.layers,substrate,points:base.experimentData!.points,
+      config:{...base.fittingConfig,fitWavelengthMin:300,fitWavelengthMax:900},targetModelId:'gaussian',selectedAois:[65,70,75]});
+    const uncalc=out.updatedPoints.filter(p=>p.psiCalc===undefined);
+    assert.equal(out.updatedPoints.length,base.experimentData!.points.length);
+    assert.ok(uncalc.length>0&&uncalc.every(p=>p.wavelength<290));
+    assert.ok(out.updatedPoints.filter(p=>p.wavelength>=290).every(p=>Number.isFinite(p.psiCalc)&&Number.isFinite(p.deltaCalc)));
+  });
+}
 
 // ---------------------------------------------------------------- end
 writeFileSync(`${outDir}/fix-tests${only?'-'+only:''}.json`,JSON.stringify(results,null,2));

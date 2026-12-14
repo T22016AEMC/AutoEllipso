@@ -62,6 +62,7 @@ import {
 } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
 import { calculateSpectrum, calculatePoint, stackParameterValues } from '../solver/calculator';
+import { measuredSubstrateCovers } from '../solver/measuredSubstrate';
 import {
   computeResidualMetrics as legacyMetrics,
   computeMultiAoiResidualMetrics,
@@ -718,8 +719,12 @@ let {ambient,layers,inputSubstrate,points,config,targetModelId,selectedAois,onPr
   }
   const rangeWarnings=materialRangeWarnings(substrate,datasetPoints);
   rangeWarnings.forEach(w=>log('⚠ '+w));
-  // Preflight every point: final forward/export evaluates all imported points, not only fit points.
-  if(substrate.measured)for(const p of datasetPoints)calculatePoint(ambient,workingLayers,substrate,p.wavelength,p.aoi);
+  // Preflight only the points that will be fitted (after AOI and fit-range selection). Points outside the fit range
+  // may lie outside the measured substrate table: they are not evaluated here, and the final forward skips them.
+  if(substrate.measured){
+    try{for(const p of fittingPoints)calculatePoint(ambient,workingLayers,substrate,p.wavelength,p.aoi);}
+    catch(e){if(e instanceof RangeError)throw new RangeError(`${e.message}。目前擬合範圍 ${fitWlMin}–${fitWlMax} nm 含超出基板表的點，可縮小擬合範圍（只檢查會被擬合的點）`);throw e;}
+  }
   const startingRange=automaticStartingRange(config,fittingPoints,fitWlMin,fitWlMax);
   const execution=await captureAutomaticExecution({ambient,layers,substrate:inputSubstrate,points,config,targetModelId:rawModelId,
     selectedAois:activeAois,fitRangeNm:[fitWlMin,fitWlMax],startingRange});
@@ -1977,12 +1982,19 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
     message: `[8/8] 驗證最終光學常數與真實正向回算 (Fresh Forward Calculation)...`,
   });
 
-  const finalAllPoints = calculateSpectrum(
-    ambient,
-    finalLayers,
-    substrate,
-    datasetPoints
-  );
+  // Imported points outside a measured substrate table (and outside the fit range) cannot be evaluated without
+  // extrapolation: they stay as imported data without calculated values.
+  const measuredTable=substrate.measured;
+  let finalAllPoints:typeof datasetPoints;
+  if(measuredTable){
+    const covered=(p:typeof datasetPoints[number])=>measuredSubstrateCovers(measuredTable,p.wavelength,p.aoi);
+    const evaluated=calculateSpectrum(ambient,finalLayers,substrate,datasetPoints.filter(covered));
+    let next=0;
+    // Stale calculated values from an earlier model must not remain on points that were not evaluated.
+    finalAllPoints=datasetPoints.map(p=>{if(covered(p))return evaluated[next++];const {psiCalc,deltaCalc,psiResidual,deltaResidual,...bare}=p;return bare;});
+  }else{
+    finalAllPoints=calculateSpectrum(ambient,finalLayers,substrate,datasetPoints);
+  }
 
   const finalFittingPoints = finalAllPoints.filter(
     (p) => activeAois.includes(p.aoi) && p.wavelength >= fitWlMin && p.wavelength <= fitWlMax
