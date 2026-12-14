@@ -21,6 +21,13 @@ export interface Matrix2x2 {
 export interface LayerOpticalState {
   thicknessNm: number;
   N: Complex; // complex refractive index n + i*k
+  /** Only used in error messages. */
+  name?: string;
+}
+
+/** Error for a non-finite optical constant / thickness, naming the layer, wavelength and AOI. */
+export function nonFiniteOpticalError(what: string, detail: string, wavelengthNm: number, aoiDeg?: number): Error {
+  return new Error(`光學常數或厚度不是有限數值：${what}（${detail}），波長 ${wavelengthNm} nm，AOI ${aoiDeg ?? '—'}°。請檢查模型參數或輸入表格。`);
 }
 
 export interface SolverResult {
@@ -107,6 +114,13 @@ export function solveEllipsometryTMM(
   wavelengthNm: number,
   aoiDeg: number
 ): SolverResult {
+  // Complex already maps non-finite components to 0, so only thicknesses can still arrive non-finite here;
+  // raw n/k are checked before Complex construction in calculatePoint.
+  for (let li = 0; li < layers.length; li++) {
+    if (!Number.isFinite(layers[li].thicknessNm)) {
+      throw nonFiniteOpticalError(`第 ${li + 1} 層「${layers[li].name ?? '未命名'}」`, `厚度=${layers[li].thicknessNm}`, wavelengthNm, aoiDeg);
+    }
+  }
   const theta0Rad = (aoiDeg * Math.PI) / 180.0;
   const sinTheta0 = Math.sin(theta0Rad);
   const c0r = fin(Math.cos(theta0Rad)), c0i = 0; // was new Complex(cos, 0): non-finite -> 0

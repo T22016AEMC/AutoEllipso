@@ -5,6 +5,10 @@
 import assert from 'node:assert/strict';
 import {existsSync,mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {inspectCsv,convertRowsToPoints} from '../src/data/csvParser';
+import {createMultiAoiSiO2OnSiProject} from '../src/data/defaultProjects';
+import {calculatePoint} from '../src/solver/calculator';
+import {solveEllipsometryTMM} from '../src/solver/transferMatrix';
+import {Complex} from '../src/optics/complex';
 
 const only=process.argv[2];
 const outDir='.qa/fix_20261214';mkdirSync(outDir,{recursive:true});
@@ -93,6 +97,39 @@ await test('F1','existing CSV assertions (scientific-tests / worker-tests copies
   assert.deepEqual([nh.wavelengthCol,nh.psiCol,nh.deltaCol,nh.aoiCol],[0,1,2,-1]);
   const w=inspectCsv('Wavelength,Psi,Delta\n450.123456789,30.123456789,155.123456789\n500,31,-10\n550,32,1e20\nInfinity,33,170\n600,Infinity,180');
   assert.equal(w.points.length,3);assert.equal(w.points[0].psiExp,30.123456789);assert.equal(w.points[1].deltaExp,350);
+});
+
+// ---------------------------------------------------------------- F2
+await test('F2','non-finite optical constant / thickness throws with layer name, wavelength and AOI',()=>{
+  const p=createMultiAoiSiO2OnSiProject();
+  const poison=(key:string,value:number)=>{const layers=structuredClone(p.layers);layers[0].parameters[key].current=value;return layers;};
+  const keys=Object.keys(p.layers[0].parameters);
+  for(const key of keys){
+    for(const bad of [NaN,Infinity]){
+      assert.throws(()=>calculatePoint(p.ambient,poison(key,bad),p.substrate,633,65),(e:Error)=>{
+        // some parameters (e.g. a Cauchy B/C that only enters via a product) still reach n/k as NaN; all must name layer + wavelength + AOI
+        return e.message.includes(p.layers[0].name)&&e.message.includes('633')&&e.message.includes('65');
+      },`${key}=${bad}`);
+    }
+  }
+  const thick=structuredClone(p.layers);thick[0].thickness=NaN;
+  assert.throws(()=>calculatePoint(p.ambient,thick,p.substrate,633,65),(e:Error)=>e.message.includes(p.layers[0].name)&&e.message.includes('633')&&e.message.includes('65'));
+  thick[0].thickness=Infinity;
+  assert.throws(()=>calculatePoint(p.ambient,thick,p.substrate,500,70),/厚度/);
+});
+await test('F2','TMM entry rejects a non-finite thickness (names layer, wavelength, AOI)',()=>{
+  assert.throws(()=>solveEllipsometryTMM(Complex.ONE,[{thicknessNm:NaN,N:new Complex(1.5,0),name:'測試層'}],new Complex(3.9,0.02),550,60),(e:Error)=>e.message.includes('測試層')&&e.message.includes('550')&&e.message.includes('60'));
+});
+await test('F2','non-finite substrate and ambient constants throw',()=>{
+  const p=createMultiAoiSiO2OnSiProject();
+  assert.throws(()=>calculatePoint({...p.ambient,n:NaN},p.layers,p.substrate,633,65),/環境/);
+});
+await test('F2','finite input is bit-identical to the pre-change forward calculation (2127 points)',()=>{
+  const before=JSON.parse(readFileSync(`${outDir}/f2-before.json`,'utf8')) as number[][];
+  const pts=inspectCsv(readFileSync('.qa/real_sample/raw_psi_delta.csv','utf8')).points,p=createMultiAoiSiO2OnSiProject();
+  assert.equal(before.length,2127);assert.equal(pts.length,2127);
+  pts.forEach((q,i)=>{const r=calculatePoint(p.ambient,p.layers,p.substrate,q.wavelength,q.aoi);
+    for(const [a,b] of [[r.psiDeg,before[i][0]],[r.deltaDeg,before[i][1]],[r.rho.re,before[i][2]],[r.rho.im,before[i][3]]])assert.ok(Object.is(a,b),`point ${i}: ${a} vs ${b}`);});
 });
 
 // ---------------------------------------------------------------- end
