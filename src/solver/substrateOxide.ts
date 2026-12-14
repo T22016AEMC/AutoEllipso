@@ -11,12 +11,17 @@ export function withSubstrateOxide(substrate:Substrate,thicknessNm=2,enabled=tru
   describeSubstrateOxide(configured);
   return configured;
 }
-export function describeSubstrateOxide(substrate:Substrate,statistics?:FitStatistics):SubstrateOxideInfo {
-  const oxide=substrate.oxide;
-  if(!oxide)return {enabled:false,thicknessNm:0,material:'',name:'',reference:'',source:'',license:''};
+/** The checks shared by describeSubstrateOxide and the per-point expansion (same errors, same order). */
+function validatedOxide(substrate:Substrate,oxide:NonNullable<Substrate['oxide']>) {
   if(!Number.isFinite(oxide.thicknessNm)||oxide.thicknessNm<0)throw new Error(`Invalid substrate oxide thickness: ${oxide.thicknessNm} nm`);
   const data=getOxideMaterial(oxide.material);
   if(oxide.enabled&&oxide.thicknessNm>0&&substrate.modelId!=='tabulated_si')throw new Error('Substrate oxide requires tabulated_si substrate');
+  return data;
+}
+export function describeSubstrateOxide(substrate:Substrate,statistics?:FitStatistics):SubstrateOxideInfo {
+  const oxide=substrate.oxide;
+  if(!oxide)return {enabled:false,thicknessNm:0,material:'',name:'',reference:'',source:'',license:''};
+  const data=validatedOxide(substrate,oxide);
   const min=oxide.minNm??1,max=oxide.maxNm??3,parameter=statistics?.parameters.find(p=>p.id==='substrate.oxideThickness');
   const boundaryHit=parameter?.boundaryHit??(!!oxide.fit&&(oxide.thicknessNm<=min+FIT_NUMERICS.boundaryEpsilon*(max-min)||oxide.thicknessNm>=max-FIT_NUMERICS.boundaryEpsilon*(max-min)));
   const oxideIndex=statistics?.correlation.ids.indexOf('substrate.oxideThickness')??-1;
@@ -30,7 +35,18 @@ export function describeSubstrateOxide(substrate:Substrate,statistics?:FitStatis
 }
 /** The only oxide expansion: append a fixed optical state adjacent to Si, leaving user layers alone. */
 export function expandSubstrateOxide(states:LayerOpticalState[],substrate:Substrate,wavelengthNm:number):LayerOpticalState[] {
-  if(!substrate.oxide?.enabled||substrate.oxide.thicknessNm===0)return states;
-  const info=describeSubstrateOxide(substrate),optical=getOxideMaterial(info.material).calculate(wavelengthNm);
-  return [...states,{thicknessNm:info.thicknessNm,N:new Complex(optical.n,optical.k)}];
+  const oxide=substrate.oxide;
+  if(!oxide?.enabled||oxide.thicknessNm===0)return states;
+  const material=validatedOxide(substrate,oxide);
+  // The oxide's optical constants are fixed per (material, wavelength); the thickness is read from the
+  // substrate on every call because it may be a fitted parameter.
+  let byWavelength=oxideIndexCache.get(oxide.material);
+  if(!byWavelength){byWavelength=new Map();oxideIndexCache.set(oxide.material,byWavelength);}
+  let index=byWavelength.get(wavelengthNm);
+  if(!index){
+    const optical=material.calculate(wavelengthNm);index=new Complex(optical.n,optical.k);
+    if(byWavelength.size>=100000)byWavelength.clear();byWavelength.set(wavelengthNm,index);
+  }
+  return [...states,{thicknessNm:oxide.thicknessNm,N:index}];
 }
+const oxideIndexCache=new Map<string,Map<number,Complex>>();

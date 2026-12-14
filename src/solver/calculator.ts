@@ -35,6 +35,10 @@ export function evaluateLayerOpticalConstants(
   return new Complex(opt.n, opt.k);
 }
 
+/** Complex is immutable, so cached instances may be shared. Cleared wholesale if it ever grows unreasonably. */
+const MAX_CACHED_WAVELENGTHS = 100_000;
+const siliconIndexCache = new Map<number, Complex>();
+
 /**
  * Extract optical constants for the substrate at a specific wavelength
  */
@@ -48,13 +52,24 @@ export function evaluateSubstrateOpticalConstants(
     throw new Error(`Unknown substrate model ID: ${substrate.modelId}`);
   }
 
+  // Si-final (tabulated_si) is a fixed material with no fittable parameters: its n/k depends only on the
+  // wavelength, so it is memoised per wavelength. Every other substrate model is evaluated as before.
+  const memo = substrate.modelId === 'tabulated_si' ? siliconIndexCache : undefined;
+  const cached = memo?.get(wavelengthNm);
+  if (cached) return cached;
+
   const paramValues: Record<string, number> = {};
   for (const [key, p] of Object.entries(substrate.parameters)) {
     paramValues[key] = p.current;
   }
 
   const opt = model.calculate(wavelengthNm, paramValues);
-  return new Complex(opt.n, opt.k);
+  const index = new Complex(opt.n, opt.k);
+  if (memo) {
+    if (memo.size >= MAX_CACHED_WAVELENGTHS) memo.clear();
+    memo.set(wavelengthNm, index);
+  }
+  return index;
 }
 
 /**

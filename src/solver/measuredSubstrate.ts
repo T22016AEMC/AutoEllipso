@@ -37,13 +37,17 @@ export function measuredSubstrateIndex(data:Measured,wavelength:number,aoi?:numb
   for(const table of data.tables) {
    const rows=[...table.points].sort((a,b)=>a.wavelength-b.wavelength),lo=rows[0].wavelength,hi=rows.at(-1)!.wavelength;
    const epsilon=rows.map(p=>new Complex(p.n,p.k).mul(new Complex(p.n,p.k)));
+   // The table is fixed once imported, so each (table, AOI) result depends only on the wavelength: memoise it.
+   const memo=new Map<number,Complex>();
    maps.set(table.aoi,w=>{
+    const hit=memo.get(w);if(hit)return hit;
     if(!Number.isFinite(w)||w<lo||w>hi)throw new RangeError(`實測基板 ${table.aoi??'n/k'}：${w} nm 超出表格有效範圍 [${lo}, ${hi}] nm；禁止外插`);
     let a=0,b=rows.length-1;while(b-a>1){const m=(a+b)>>>1;if(rows[m].wavelength<=w)a=m;else b=m;}
-    if(w===rows[a].wavelength)return new Complex(rows[a].n,rows[a].k);
-    if(w===rows[b].wavelength)return new Complex(rows[b].n,rows[b].k);
-    const t=(w-rows[a].wavelength)/(rows[b].wavelength-rows[a].wavelength);
-    return epsilon[a].mul(1-t).add(epsilon[b].mul(t)).sqrt();
+    let value:Complex;
+    if(w===rows[a].wavelength)value=new Complex(rows[a].n,rows[a].k);
+    else if(w===rows[b].wavelength)value=new Complex(rows[b].n,rows[b].k);
+    else{const t=(w-rows[a].wavelength)/(rows[b].wavelength-rows[a].wavelength);value=epsilon[a].mul(1-t).add(epsilon[b].mul(t)).sqrt();}
+    if(memo.size>=100000)memo.clear();memo.set(w,value);return value;
    });
   }
   cache.set(data,maps);
