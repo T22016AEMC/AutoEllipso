@@ -18,7 +18,39 @@
 import { ModelDefinition, OpticalConstants } from '../types/ellipsometry';
 import { wavelengthNmToEnergyEv, dielectricToRefractiveIndex } from './base';
 import { dawson } from './kk';
-const gaussianCache = new Map<string, number>();
+/**
+ * eps1 "unit" cache keyed by the numeric (sigma, E0, E) triple as nested Maps. Map keys compare with SameValueZero,
+ * which is exactly the equality the former joined-string key had (same double hits; +0 and -0 share a key; NaN matches NaN).
+ * Capacity and eviction are unchanged: at most GAUSSIAN_CACHE_SIZE entries, the oldest inserted entry is dropped first
+ * (tracked by a ring of the inserted triples).
+ */
+const GAUSSIAN_CACHE_SIZE = 8192;
+const gaussianCache = new Map<number, Map<number, Map<number, number>>>();
+const gaussianRing = new Float64Array(3 * GAUSSIAN_CACHE_SIZE);
+let gaussianCount = 0;
+let gaussianTail = 0;
+function gaussianCacheEvict(slot: number): void {
+  const sigma = gaussianRing[slot], e0 = gaussianRing[slot + 1], energy = gaussianRing[slot + 2];
+  const byE0 = gaussianCache.get(sigma)!, byE = byE0.get(e0)!;
+  byE.delete(energy);
+  if (byE.size === 0) {
+    byE0.delete(e0);
+    if (byE0.size === 0) gaussianCache.delete(sigma);
+  }
+}
+function gaussianCacheStore(E: number, E0: number, sigma: number, unit: number): void {
+  if (gaussianCount >= GAUSSIAN_CACHE_SIZE) gaussianCacheEvict(gaussianTail);
+  else gaussianCount++;
+  gaussianRing[gaussianTail] = sigma;
+  gaussianRing[gaussianTail + 1] = E0;
+  gaussianRing[gaussianTail + 2] = E;
+  gaussianTail = (gaussianTail + 3) % gaussianRing.length;
+  let byE0 = gaussianCache.get(sigma);
+  if (byE0 === undefined) gaussianCache.set(sigma, (byE0 = new Map()));
+  let byE = byE0.get(E0);
+  if (byE === undefined) byE0.set(E0, (byE = new Map()));
+  byE.set(E, unit);
+}
 
 /**
  * Compute imaginary dielectric response eps2(E) for Gaussian oscillator
@@ -64,11 +96,10 @@ export function computeGaussianEps1(
   if (A <= 0 || sigma <= 0) return epsInf;
 
   // Analytic Hilbert transform of the odd Gaussian absorption pair.
-  const key=[E,E0,sigma].join('|');let unit=gaussianCache.get(key);
+  let unit=gaussianCache.get(sigma)?.get(E0)?.get(E);
   if(unit===undefined) {
     unit=2/Math.sqrt(Math.PI)*(dawson((E+E0)/sigma)-dawson((E-E0)/sigma));
-    if(gaussianCache.size>=8192)gaussianCache.delete(gaussianCache.keys().next().value!);
-    gaussianCache.set(key,unit);
+    gaussianCacheStore(E,E0,sigma,unit);
   }
   return epsInf+A*unit;
 }
