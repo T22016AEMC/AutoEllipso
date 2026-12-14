@@ -26,10 +26,12 @@ export const GEN_OSC_BUDGET={startsPerOrder:5,maxIterations:80};
 export function isGenOscParameterization(value:unknown):value is GenOscResult {
   const v=value as Partial<GenOscResult>|null;return v?.mode==='parameterization'&&v.source==='registry_nk_v1';
 }
-/** One epsilon evaluation, using the selected registry template and the shared square root. */
-export function genOscOptics(modelId:string,parameters:Record<string,ParameterValue>,wavelength:number) {
+/** Current parameter values as the plain record the model templates read. */
+const genOscValues=(parameters:Record<string,ParameterValue>)=>Object.fromEntries(Object.entries(parameters).map(([id,p])=>[id,p.current]));
+/** One epsilon evaluation, using the selected registry template and the shared square root.
+ * `values` may be passed when the same parameter set is evaluated at many wavelengths (identical numbers, built once). */
+export function genOscOptics(modelId:string,parameters:Record<string,ParameterValue>,wavelength:number,values:Record<string,number>=genOscValues(parameters)) {
   const model=modelRegistry.get(modelId);if(!model)throw new Error('Unknown Gen-Osc template: '+modelId);
-  const values=Object.fromEntries(Object.entries(parameters).map(([id,p])=>[id,p.current]));
   const e=model.calculateEpsilon(wavelength,values),opt=dielectricToRefractiveIndex(e.eps1,e.eps2);
   if(![e.eps1,e.eps2,opt.n,opt.k].every(Number.isFinite))throw new Error('Nonfinite Gen-Osc optical constants');
   return {n:opt.n,k:opt.k,...e};
@@ -92,7 +94,8 @@ export async function parameterizeGenOsc(input:{modelId:string;spectrum:GenOscPo
         const initialParameters=record(params),variables=Object.values(params).filter(p=>p.fit&&p.max>p.min).map(p=>({id:p.id,name:p.name,value:clamp(p.current,p),min:p.min,max:p.max}));
         const initialCentersEv=amplitudes.length?Array.from({length:order},(_,i)=>params[slotKeys(params,i+1,input.modelId).energy].current):[];
         const residual=(vector:number[])=>{variables.forEach((v,i)=>params[v.id].current=vector[i]);
-          return spectrum.flatMap(p=>{const q=genOscOptics(input.modelId,params,p.wavelength);return [q.n-p.n,q.k-p.k];});};
+          const values=genOscValues(params);
+          return spectrum.flatMap(p=>{const q=genOscOptics(input.modelId,params,p.wavelength,values);return [q.n-p.n,q.k-p.k];});};
         const t=performance.now();
         try {
           const fit=await optimizeBoundedLM(variables,residual,{numericalSafety:input.numericalSafety,maxIterations:GEN_OSC_BUDGET.maxIterations,residualWeights:weights,shouldStop:input.shouldStop,isAngularResidual:()=>false});
@@ -108,7 +111,8 @@ export async function parameterizeGenOsc(input:{modelId:string;spectrum:GenOscPo
             for(let i=0;i<capacity;i++){const keys=slotKeys(params,i+1,input.modelId),vals=active[i];
               [keys.amplitude,keys.energy,keys.width].forEach((key,j)=>{params[key].fit=!!vals;if(vals)params[key].current=vals[j];else if(j===0)params[key].current=0;});}
           }
-          const r=spectrum.flatMap(p=>{const q=genOscOptics(input.modelId,params,p.wavelength);return [q.n-p.n,q.k-p.k];});
+          const finalValues=genOscValues(params);
+          const r=spectrum.flatMap(p=>{const q=genOscOptics(input.modelId,params,p.wavelength,finalValues);return [q.n-p.n,q.k-p.k];});
           const nRms=Math.sqrt(r.reduce((s,x,i)=>s+(i%2===0?x*x:0),0)/spectrum.length),kRms=Math.sqrt(r.reduce((s,x,i)=>s+(i%2?x*x:0),0)/spectrum.length);
           const parameterCount=Object.values(params).filter(p=>p.fit&&p.max>p.min).length;
           const rss=r.reduce((s,x)=>s+x*x,0),bic=splineBic(r.length,parameterCount,0,rss,false);
@@ -127,7 +131,7 @@ export async function parameterizeGenOsc(input:{modelId:string;spectrum:GenOscPo
     else result.warnings.push('Gen-Osc 未取得收斂候選，已退回原峰偵測起點。');
   } catch(error){result.status=input.shouldStop?.()?'cancelled':'fallback';result.warnings.push(String(error));}
   if(result.fallbackToPeaks&&result.status!=='cancelled')result.warnings.push('使用原峰偵測參數；未把未收斂候選標為已收斂。');
-  try {result.curve=spectrum.map(p=>({wavelength:p.wavelength,...genOscOptics(input.modelId,result.parameters,p.wavelength)}));}
+  try {const values=genOscValues(result.parameters);result.curve=spectrum.map(p=>({wavelength:p.wavelength,...genOscOptics(input.modelId,result.parameters,p.wavelength,values)}));}
   catch(error){result.warnings.push(String(error));result.curve=[];}
   result.elapsedMs=performance.now()-begin;return result;
 }
