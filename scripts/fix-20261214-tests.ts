@@ -12,6 +12,11 @@ import {Complex} from '../src/optics/complex';
 import {evaluateSubstrateOpticalConstants} from '../src/solver/calculator';
 import {measuredSubstrateCovers} from '../src/solver/measuredSubstrate';
 import {runAutomatedEllipsometryFit} from '../src/fitting/autoWorkflow';
+import {resolveObjectURL} from 'node:buffer';
+import {exportOpticalConstantsCsv,exportFittedCurveCsv,opticalConstantsCsv,fittedCurveCsv} from '../src/data/export';
+import {manualMse} from '../src/fitting/measurementObjective';
+import {computeMultiAoiResidualMetrics} from '../src/fitting/residual';
+import {describeSubstrateOxide,withSubstrateOxide} from '../src/solver/substrateOxide';
 
 const only=process.argv[2];
 const outDir='.qa/fix_20261214';mkdirSync(outDir,{recursive:true});
@@ -174,6 +179,74 @@ await test('F2','finite input is bit-identical to the pre-change forward calcula
     assert.equal(out.updatedPoints.length,base.experimentData!.points.length);
     assert.ok(uncalc.length>0&&uncalc.every(p=>p.wavelength<290));
     assert.ok(out.updatedPoints.filter(p=>p.wavelength>=290).every(p=>Number.isFinite(p.psiCalc)&&Number.isFinite(p.deltaCalc)));
+  });
+}
+
+// ---------------------------------------------------------------- F4
+{
+  /** Runs fn with a stubbed document and returns the text of every downloaded file (name -> content). */
+  const captureDownloads=async(fn:()=>void)=>{
+    const saved=Object.getOwnPropertyDescriptor(globalThis,'document'),pending:{name:string;href:string}[]=[];
+    Object.defineProperty(globalThis,'document',{configurable:true,value:{createElement:()=>{const a={download:'',href:'',click:()=>pending.push({name:a.download,href:a.href})};return a;},body:{appendChild(){},removeChild(){}}}});
+    try{fn();}finally{if(saved)Object.defineProperty(globalThis,'document',saved);else delete (globalThis as any).document;}
+    const out:Record<string,string>={},bytes:Record<string,number[]>={};
+    for(const d of pending){const blob=resolveObjectURL(d.href);assert.ok(blob,'download blob not found');const buf=new Uint8Array(await blob!.arrayBuffer());bytes[d.name]=[...buf.slice(0,4)];out[d.name]=new TextDecoder('utf-8',{ignoreBOM:true}).decode(buf);}
+    return {out,bytes};
+  };
+  const csvFields=(line:string)=>{const f:string[]=[];let cur='',q=false;for(let i=0;i<line.length;i++){const c=line[i];if(c==='"'){if(q&&line[i+1]==='"'){cur+='"';i++;}else q=!q;}else if(c===','&&!q){f.push(cur);cur='';}else cur+=c;}f.push(cur);return f;};
+  const count=(text:string,needle:string)=>text.split(needle).length-1;
+  const reason='長文字原因：透明捷徑診斷 XYZ-REASON-UNIQUE，含逗號, 與引號"';
+  const project=()=>{
+    const p=createMultiAoiSiO2OnSiProject();
+    p.fittingResult={numParameters:4,transparent_shortcut_used:false,transparent_shortcut_reason:reason,parameters:[]} as any;
+    return p;
+  };
+
+  await test('F4','CSV downloads start with a UTF-8 BOM (optical constants and fitted curve)',async()=>{
+    const p=project(),curve=[{wavelength:300,n:1.5,k:0},{wavelength:400,n:1.49,k:0},{wavelength:500,n:1.48,k:0}];
+    const {out:files,bytes}=await captureDownloads(()=>{exportOpticalConstantsCsv(curve,'AutoEllipso_optical_constants.csv','physical');exportFittedCurveCsv(p);});
+    for(const name of ['AutoEllipso_optical_constants.csv','AutoEllipso_fitted_curve.csv']){
+      assert.ok(files[name]!==undefined,name);assert.deepEqual(bytes[name].slice(0,3),[0xEF,0xBB,0xBF],name);assert.equal(files[name].charCodeAt(0),0xFEFF,name);assert.equal(files[name].charCodeAt(1)===0xFEFF,false);
+    }
+    assert.ok(files['AutoEllipso_optical_constants.csv'].startsWith('\uFEFFWavelength,n,k'));
+    // the CSV builders themselves (used by existing tests) stay BOM-free
+    assert.ok(opticalConstantsCsv(curve).startsWith('Wavelength,'));
+  });
+  await test('F4','long text appears only on the first row; column count and order are unchanged',()=>{
+    const p=project(),{csv}=fittedCurveCsv(p),lines=csv.split('\n');
+    assert.equal(count(csv,'XYZ-REASON-UNIQUE'),1);
+    const header=csvFields(lines[0]),idx=header.indexOf('transparent_shortcut_reason');assert.ok(idx>0);
+    for(const [i,l] of lines.slice(1).entries()){const f=csvFields(l);assert.equal(f.length,header.length,`row ${i}`);assert.equal(f[idx],i===0?reason:'',`row ${i}`);}
+    // optical constants: oxide reference/source/license + shortcut reason
+    const info=describeSubstrateOxide(withSubstrateOxide(p.substrate)),curve=[300,400,500,600].map(wavelength=>({wavelength,n:1.5,k:0}));
+    const oc=opticalConstantsCsv(curve,'physical',info,{transparent_shortcut_used:false,transparent_shortcut_reason:reason} as any),ol=oc.split('\n'),oh=csvFields(ol[0]);
+    assert.equal(count(oc,'XYZ-REASON-UNIQUE'),1);assert.ok(info.reference.length>10);assert.equal(count(oc,info.reference),1);assert.equal(count(oc,info.source),1);assert.equal(count(oc,info.license),1);
+    for(const key of ['substrate_oxide_reference','substrate_oxide_source','substrate_oxide_license','transparent_shortcut_reason']){
+      const k=oh.indexOf(key);assert.ok(k>0,key);ol.slice(1).forEach((l,i)=>{const f=csvFields(l);assert.equal(f.length,oh.length);assert.equal(f[k]===''||f[k]==='""',i>0,`${key} row ${i}`);});
+    }
+    // short columns are still filled on every row
+    const en=oh.indexOf('substrate_oxide_enabled');ol.slice(1).forEach(l=>assert.equal(csvFields(l)[en],String(info.enabled)));
+  });
+  await test('F4','NCS project: statistics columns equal the manual MSE; psiDelta project unchanged',()=>{
+    const p=project();assert.notEqual(p.fittingConfig.fitObjective,'psiDelta');
+    const pts=p.experimentData!.points,aois=p.fittingConfig.activeFitAois;
+    assert.ok(pts.every(q=>q.psiCalc!==undefined));
+    const selected=pts.filter(q=>!aois||aois.length===0||aois.includes(q.aoi)),q=manualMse(selected,4);
+    const {csv}=fittedCurveCsv(p),lines=csv.split('\n'),h=csvFields(lines[0]),row=csvFields(lines[1]);
+    assert.equal(h[8],'MSE Manual (x1000; NCS)');assert.equal(h[11],'DOF (3n-m)');
+    assert.equal(Number(row[8]),q.mse);assert.equal(Number(row[10]),q.rss);assert.equal(Number(row[11]),q.dof);assert.equal(q.dof,3*selected.length-4);
+    assert.equal(Number(row[9]),q.rss/q.dof);
+    assert.ok(Number(row[8])!==computeMultiAoiResidualMetrics(pts,aois,'uniform',1,1,4).mseWoollam);
+    // psiDelta: identical to the legacy statistics
+    const d=project();d.fittingConfig={...d.fittingConfig,fitObjective:'psiDelta'};
+    const legacy=computeMultiAoiResidualMetrics(pts,d.fittingConfig.activeFitAois,d.fittingConfig.fitWeighting,d.fittingConfig.psiWeight,d.fittingConfig.deltaWeight,4);
+    const dl=fittedCurveCsv(d).csv.split('\n'),dh=csvFields(dl[0]),dr=csvFields(dl[1]);
+    assert.equal(dh.slice(8,14).join(','),'MSE Woollam,Reduced Chi Square,Chi Square,DOF,Weighting Mode,AOI MSE Woollam');
+    assert.equal(dr.slice(8,13).join(','),[legacy.mseWoollam,legacy.reducedChiSquare,legacy.chiSquare,legacy.dof,legacy.weightingMode].join(','));
+    // fit wavelength range is honoured for NCS (same points as the fit)
+    const r=project();r.fittingConfig={...r.fittingConfig,fitWavelengthMin:300,fitWavelengthMax:600};
+    const inRange=selected.filter(x=>x.wavelength>=300&&x.wavelength<=600),qr=manualMse(inRange,4);
+    assert.equal(Number(csvFields(fittedCurveCsv(r).csv.split('\n')[1])[8]),qr.mse);assert.ok(qr.n<q.n);
   });
 }
 

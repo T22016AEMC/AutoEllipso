@@ -22,6 +22,7 @@ import { APP_VERSION } from '../version';
 import {validateTaucLorentzParameters} from '../models/taucLorentz';
 import { modelRegistry } from '../modelRegistry/registry';
 import { computeMultiAoiResidualMetrics } from '../fitting/residual';
+import { manualMse, resolvedObjective } from '../fitting/measurementObjective';
 import { splineGrid, values, parameter } from '../fitting/expertWorkflow';
 
 function automaticCsvColumns(result?:AutomaticPipelineDisclosure|null) {
@@ -52,6 +53,12 @@ export function downloadFile(filename: string, content: string, mimeType: string
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
+/** UTF-8 BOM so Excel opens the Chinese text correctly. Applied where CSV files are written, not to the CSV builders. */
+export const UTF8_BOM = '\uFEFF';
+export function withUtf8Bom(text: string): string {
+  return text.startsWith(UTF8_BOM) ? text : UTF8_BOM + text;
+}
+
 /**
  * Export 1: AutoEllipso_optical_constants.csv
  * Columns: Wavelength, n, k
@@ -65,7 +72,7 @@ export function exportOpticalConstantsCsv(
   genOsc?:import('../fitting/genOscWorkflow').GenOscResult
 ): void {
   const target=filename.endsWith('.csv')?filename:filename+'.csv';
-  downloadFile(target,opticalConstantsCsv(opticalConstants,source,substrateOxide,transparent,genOsc),'text/csv');
+  downloadFile(target,withUtf8Bom(opticalConstantsCsv(opticalConstants,source,substrateOxide,transparent,genOsc)),'text/csv');
 }
 
 export function opticalConstantsCsv(opticalConstants:import('../fitting/freeFormOptics').OpticalConstantPoint[],source:'physical'|'free_form'|'genosc'='physical',substrateOxide?:SubstrateOxideInfo,transparent?:TransparentDisclosure & AutomaticPipelineDisclosure,genOsc?:import('../fitting/genOscWorkflow').GenOscResult):string {
@@ -76,14 +83,16 @@ export function opticalConstantsCsv(opticalConstants:import('../fitting/freeForm
   const rows: string[] = [];
   const oxideHeader=substrateOxide?',substrate_oxide_enabled,substrate_oxide_thickness_nm,substrate_oxide_material,substrate_oxide_name,substrate_oxide_reference,substrate_oxide_source,substrate_oxide_license,substrate_oxide_min_nm,substrate_oxide_max_nm,substrate_oxide_thickness_mode,substrate_oxide_std_error_nm,substrate_oxide_ci95_low_nm,substrate_oxide_ci95_high_nm,substrate_oxide_fit_min_nm,substrate_oxide_fit_max_nm,substrate_oxide_boundary_hit':'';
   const csvCell=(value:unknown)=>'"'+String(value??'').replaceAll('"','""')+'"';
-  const oxideCells=substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,substrateOxide.reference,substrateOxide.source,substrateOxide.license,...(substrateOxide.rangeNm??['','']),substrateOxide.fit?'fitted':'fixed',substrateOxide.stdError??'',...(substrateOxide.ci95??['','']),substrateOxide.minNm??'',substrateOxide.maxNm??'',substrateOxide.boundaryHit??false].map(csvCell).join(','):'';
+  // Long free-text cells (reference / source / license / shortcut reason) are filled on the first row only.
+  const oxideCellsFor=(first:boolean)=>substrateOxide?','+[substrateOxide.enabled,substrateOxide.thicknessNm,substrateOxide.material,substrateOxide.name,first?substrateOxide.reference:'',first?substrateOxide.source:'',first?substrateOxide.license:'',...(substrateOxide.rangeNm??['','']),substrateOxide.fit?'fitted':'fixed',substrateOxide.stdError??'',...(substrateOxide.ci95??['','']),substrateOxide.minNm??'',substrateOxide.maxNm??'',substrateOxide.boundaryHit??false].map(csvCell).join(','):'';
   const transparentHeader=transparent?',transparent_shortcut_used,transparent_shortcut_reason':'';
-  const transparentCells=transparent?','+[transparent.transparent_shortcut_used??'',transparent.transparent_shortcut_reason??'未記錄透明捷徑診斷'].map(csvCell).join(','):'';
+  const transparentCellsFor=(first:boolean)=>transparent?','+[transparent.transparent_shortcut_used??'',first?transparent.transparent_shortcut_reason??'未記錄透明捷徑診斷':''].map(csvCell).join(','):'';
   const hasOrigin=source==='free_form'&&opticalConstants.some(p=>p.freeFormOrigin!==undefined);
   const {header:genHeader}=genOscCsvColumns(genOsc);
   const automatic=automaticCsvColumns(transparent);
   rows.push('Wavelength,n,k,k_sigma,flag,source'+(hasOrigin?',free_form_origin':'')+oxideHeader+transparentHeader+genHeader+automatic.header);
-  for (const pt of opticalConstants) {
+  for (const [rowIndex,pt] of opticalConstants.entries()) {
+    const oxideCells=oxideCellsFor(rowIndex===0),transparentCells=transparentCellsFor(rowIndex===0);
     if(![pt.wavelength,pt.n,pt.k].every(Number.isFinite)||pt.kSigma!=null&&(!Number.isFinite(pt.kSigma)||pt.kSigma<0))throw new Error('Optical constants export requires finite values');
     // 17 significant digits preserve IEEE-754 doubles on CSV round-trip, including very small k.
     rows.push(`${pt.wavelength},${pt.n.toPrecision(17)},${pt.k.toExponential(16)},${pt.kSigma==null?'':pt.kSigma.toExponential(16)},${[pt.belowDetection?'below_detection':'',unreliableUncertainty(pt.fitAdequacy)?'unreliable':'',pt.underdetermined?'underdetermined':''].filter(Boolean).join(';')},${source}${hasOrigin?','+(pt.freeFormOrigin??''):''}${oxideCells}${transparentCells}${genOscCsvColumns(genOsc,pt.wavelength).cells}${automatic.cells}`);
@@ -96,29 +105,56 @@ export function opticalConstantsCsv(opticalConstants:import('../fitting/freeForm
  * Columns: Wavelength, AOI, Psi Experimental, Psi Calculated, Psi Residual, Delta Experimental, Delta Calculated, Delta Residual
  */
 export function exportFittedCurveCsv(project: EllipsometryProject): void {
+  const {csv,underdetermined}=fittedCurveCsv(project);
+  if(underdetermined)window.alert('欠定：總觀測數 − 參數數 ≤ 0；匯出數值仍保留');
+  downloadFile('AutoEllipso_fitted_curve.csv', withUtf8Bom(csv), 'text/csv');
+}
+
+/**
+ * Statistic columns follow the project's fit objective, as the UI does:
+ * - psiDelta: Raw-degree metrics (MSE Woollam, reduced χ², χ², DOF) — unchanged.
+ * - ncs: the manual MSE (1000·sqrt(RSS/(3n−m)), no σ/weights), its RSS and 3n−m, over the fitted points.
+ * The fitted-parameter count m is the fit result's own (numParameters), as before.
+ */
+export function fittedCurveCsv(project: EllipsometryProject): {csv:string;underdetermined:boolean} {
   if (!project.experimentData || project.experimentData.points.length === 0) {
     throw new Error('無可匯出的擬合光譜數據 (No fitted curves to export)。');
   }
 
   const rows: string[] = [];
-  const metrics=computeMultiAoiResidualMetrics(project.experimentData.points,project.fittingConfig.activeFitAois,project.fittingConfig.fitWeighting,project.fittingConfig.psiWeight,project.fittingConfig.deltaWeight,project.fittingResult?.numParameters??project.fittingResult?.parameters.filter(p=>p.fitted).length??0);
+  const config=project.fittingConfig,m=project.fittingResult?.numParameters??project.fittingResult?.parameters.filter(p=>p.fitted).length??0;
+  const points=project.experimentData.points;
+  const metrics=computeMultiAoiResidualMetrics(points,config.activeFitAois,config.fitWeighting,config.psiWeight,config.deltaWeight,m);
+  const ncsMode=resolvedObjective(config)==='ncs';
+  // NCS statistics: same point selection as the fit (AOI selection and fit wavelength range).
+  const ncsPoints=points.filter(p=>metrics.selectedAois.includes(p.aoi)&&(config.fitWavelengthMin===undefined||p.wavelength>=config.fitWavelengthMin)&&(config.fitWavelengthMax===undefined||p.wavelength<=config.fitWavelengthMax));
+  const ncs=ncsMode?manualMse(ncsPoints,m):undefined;
+  const ncsPerAoi=(aoi:number)=>{const q=manualMse(ncsPoints.filter(p=>p.aoi===aoi),0);return q.mse??'';};
   const gen=genOscCsvColumns(project.fittingResult?.genOsc);
   const automatic=automaticCsvColumns(project.fittingResult);
-  rows.push('Wavelength,AOI,Psi Experimental,Psi Calculated,Psi Residual,Delta Experimental,Delta Calculated,Delta Residual,MSE Woollam,Reduced Chi Square,Chi Square,DOF,Weighting Mode,AOI MSE Woollam,transparent_shortcut_used,transparent_shortcut_reason'+gen.header+automatic.header);
+  const statHeader=ncsMode
+    ?'MSE Manual (x1000; NCS),Reduced Chi Square (NCS),Chi Square (NCS RSS),DOF (3n-m),Weighting Mode,AOI MSE Manual (x1000; m=0)'
+    :'MSE Woollam,Reduced Chi Square,Chi Square,DOF,Weighting Mode,AOI MSE Woollam';
+  rows.push('Wavelength,AOI,Psi Experimental,Psi Calculated,Psi Residual,Delta Experimental,Delta Calculated,Delta Residual,'+statHeader+',transparent_shortcut_used,transparent_shortcut_reason'+gen.header+automatic.header);
 
-  for (const pt of project.experimentData.points) {
+  const csvText=(value:string)=>'"'+value.replaceAll('"','""')+'"';
+  project.experimentData.points.forEach((pt,rowIndex)=>{
     const psiCalc = pt.psiCalc ?? '';
     const psiRes = pt.psiResidual ?? '';
     const deltaCalc = pt.deltaCalc ?? '';
     const deltaRes = pt.deltaResidual ?? '';
+    const stats=ncs
+      ?`${ncs.mse??''},${ncs.dof>0?ncs.rss/ncs.dof:''},${ncs.rss},${ncs.dof},uniform,${metrics.selectedAois.includes(pt.aoi)?ncsPerAoi(pt.aoi):''}`
+      :`${metrics.mseWoollam},${metrics.reducedChiSquare},${metrics.chiSquare},${metrics.dof},${metrics.weightingMode},${metrics.perAoi[pt.aoi]?.mseWoollam??''}`;
+    // The long shortcut-reason text is written on the first row only.
+    const reason=rowIndex===0?(project.fittingResult?.transparent_shortcut_reason??'未記錄透明捷徑診斷'):'';
 
     rows.push(
-      `${pt.wavelength},${pt.aoi},${pt.psiExp},${psiCalc},${psiRes},${pt.deltaExp},${deltaCalc},${deltaRes},${metrics.mseWoollam},${metrics.reducedChiSquare},${metrics.chiSquare},${metrics.dof},${metrics.weightingMode},${metrics.perAoi[pt.aoi]?.mseWoollam??''},${project.fittingResult?.transparent_shortcut_used??''},"${(project.fittingResult?.transparent_shortcut_reason??'未記錄透明捷徑診斷').replaceAll('"','""')}"${genOscCsvColumns(project.fittingResult?.genOsc,pt.wavelength).cells}${automatic.cells}`
+      `${pt.wavelength},${pt.aoi},${pt.psiExp},${psiCalc},${psiRes},${pt.deltaExp},${deltaCalc},${deltaRes},${stats},${project.fittingResult?.transparent_shortcut_used??''},${csvText(reason)}${genOscCsvColumns(project.fittingResult?.genOsc,pt.wavelength).cells}${automatic.cells}`
     );
-  }
+  });
 
-  if(metrics.underdetermined)window.alert('欠定：總觀測數 − 參數數 ≤ 0；匯出數值仍保留');
-  downloadFile('AutoEllipso_fitted_curve.csv', rows.join('\n'), 'text/csv');
+  return {csv:rows.join('\n'),underdetermined:ncs?ncs.dof<=0:metrics.underdetermined};
 }
 
 /**
