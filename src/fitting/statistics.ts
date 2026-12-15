@@ -1,6 +1,7 @@
 import {centralDifferenceJacobian, OptimizationVariable} from './optimizer';
 import {FIT_NUMERICS} from './numerics';
 import {svd} from './svd';
+import {countFittedParameters} from './residual';
 
 export interface StatisticalVariable extends OptimizationVariable { locked?:boolean; splineCoefficient?:boolean }
 export function isSplineCoefficient(key:string):boolean {return /^(?:[NK]|base_[NK]|p\d+_[RI])\d+$/.test(key);}
@@ -8,7 +9,11 @@ export interface FitStatistics {
   available:boolean;
   parameters:{id:string;value:number;stdError:number|null;stdErrorUnscaled:number|null;ci95:[number,number]|null;
     boundaryHit:boolean;nonIdentifiable:boolean;locked:boolean;transform:'linear';derivative:number}[];
-  dof:number;chiSquare:number;reducedChiSquare:number|null;scaleFactor:number|null;
+  /** Reported DOF = residuals − countFittedParameters(variables); same m as the MSE denominators. */
+  dof:number;
+  /** Internal DOF (residuals − parameters off the bounds) behind χ²ᵣ, scaleFactor, covariance and the Student-t CI; absent in old saved results (then = dof). */
+  scaleDof?:number;
+  chiSquare:number;reducedChiSquare:number|null;scaleFactor:number|null;
   covariance:{ids:string[];matrix:number[][];unscaledMatrix:number[][]};
   correlation:{ids:string[];matrix:(number|null)[][];topPairs:{ids:[string,string];correlation:number}[]};
   conditionNumber:number|null;conditionLevel:'ok'|'caution'|'severe';
@@ -56,11 +61,11 @@ export function computeFitStatistics(variables:StatisticalVariable[],params:numb
   if(params.length!==variables.length||base.some(x=>!Number.isFinite(x))||weights.length!==base.length||weights.some(w=>!Number.isFinite(w)||w<0))throw new Error('Invalid statistics residuals or weights');
   const unlocked=variables.map((v,i)=>i).filter(i=>!variables[i].locked&&variables[i].max>variables[i].min);
   const boundary=new Set(unlocked.filter(i=>{const u=(params[i]-variables[i].min)/(variables[i].max-variables[i].min);return u<=FIT_NUMERICS.boundaryEpsilon||u>=1-FIT_NUMERICS.boundaryEpsilon;}));
-  const free=unlocked.filter(i=>!boundary.has(i)),dof=base.length-free.length;
+  const free=unlocked.filter(i=>!boundary.has(i)),dof=base.length-free.length,reportedDof=base.length-countFittedParameters(variables);
   const chiSquare=base.reduce((sum,r,i)=>sum+(r*weights[i])**2,0),scale=dof>0?chiSquare/dof:null;
   const warnings:string[]=[];
   if(boundary.size)warnings.push('其餘參數的不確定度為條件於該參數固定在邊界。');
-  const result:FitStatistics={available:dof>0,parameters:[],dof,chiSquare,reducedChiSquare:scale,scaleFactor:scale,
+  const result:FitStatistics={available:dof>0,parameters:[],dof:reportedDof,scaleDof:dof,chiSquare,reducedChiSquare:scale,scaleFactor:scale,
     covariance:{ids:[],matrix:[],unscaledMatrix:[]},correlation:{ids:[],matrix:[],topPairs:[]},
     conditionNumber:null,conditionLevel:'ok',truncatedSingularValues:0,warnings,elapsedMs:0};
   if(dof<=0){warnings.push('dof ≤ 0，無法計算參數不確定度。');result.elapsedMs=performance.now()-start;return result;}
@@ -135,10 +140,10 @@ export function studentT95(dof:number):number {
  let lo=0,hi=32;for(let i=0;i<70;i++){const t=(lo+hi)/2,cdf=1-.5*regularizedBeta(dof/(dof+t*t),dof/2,.5);if(cdf<.95)lo=t;else hi=t;}return (lo+hi)/2;
 }
 export function automaticStability(s:FitStatistics){
- const t=s.dof>0?studentT95(s.dof):null,pairs:{ids:[string,string];correlation:number}[]=[];
+ const cd=s.scaleDof??s.dof,t=cd>0?studentT95(cd):null,pairs:{ids:[string,string];correlation:number}[]=[];
  s.correlation.ids.forEach((a,i)=>s.correlation.ids.slice(i+1).forEach((b,k)=>{const r=s.correlation.matrix[i][i+1+k];if(r!==null&&Math.abs(r)>.95)pairs.push({ids:[a,b],correlation:r});}));
  return {confidence:.90,parameters:s.parameters.map(p=>({id:p.id,value:p.value,ci90:p.stdError!==null&&t!==null?[p.value-t*p.stdError,p.value+t*p.stdError] as [number,number]:null,boundaryHit:p.boundaryHit,nonIdentifiable:p.nonIdentifiable})),correlatedPairs:pairs};
 }
 export function safeAutomaticStatistics(...args:Parameters<typeof computeFitStatistics>):FitStatistics {
- try{return computeFitStatistics(args[0],args[1],args[2],{...args[3],strictFinite:true});}catch(e){const [variables,params,residualFn,options]=args;let chiSquare=NaN,dof=0;try{const r=residualFn(params),weights=options?.weights??r.map(()=>1);chiSquare=r.reduce((sum,x,i)=>sum+(x*weights[i])**2,0);dof=r.length-variables.filter(v=>v.max>v.min).length;}catch{}return {available:false,parameters:variables.map((v,i)=>({id:v.id,value:params[i],stdError:null,stdErrorUnscaled:null,ci95:null,boundaryHit:false,nonIdentifiable:true,locked:!!v.locked,transform:'linear',derivative:v.max-v.min})),dof,chiSquare,reducedChiSquare:null,scaleFactor:null,covariance:{ids:[],matrix:[],unscaledMatrix:[]},correlation:{ids:[],matrix:[],topPairs:[]},conditionNumber:null,conditionLevel:'severe',truncatedSingularValues:0,warnings:['統計不可用：'+String(e)],elapsedMs:0};}
+ try{return computeFitStatistics(args[0],args[1],args[2],{...args[3],strictFinite:true});}catch(e){const [variables,params,residualFn,options]=args;let chiSquare=NaN,dof=0;try{const r=residualFn(params),weights=options?.weights??r.map(()=>1);chiSquare=r.reduce((sum,x,i)=>sum+(x*weights[i])**2,0);dof=r.length-countFittedParameters(variables);}catch{}return {available:false,parameters:variables.map((v,i)=>({id:v.id,value:params[i],stdError:null,stdErrorUnscaled:null,ci95:null,boundaryHit:false,nonIdentifiable:true,locked:!!v.locked,transform:'linear',derivative:v.max-v.min})),dof,chiSquare,reducedChiSquare:null,scaleFactor:null,covariance:{ids:[],matrix:[],unscaledMatrix:[]},correlation:{ids:[],matrix:[],topPairs:[]},conditionNumber:null,conditionLevel:'severe',truncatedSingularValues:0,warnings:['統計不可用：'+String(e)],elapsedMs:0};}
 }

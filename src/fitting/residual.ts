@@ -25,6 +25,14 @@ export function residualWeights(points: EllipsometryDataPoint[], config: Pick<Fi
   return {weights,mode,warning};
 }
 
+/**
+ * The one definition of m (manual §2.1): parameters that are set to fit and have max > min.
+ * Parameters sitting on a bound still count. `locked` (statistics variables) and `fitted:false` (records) are excluded.
+ */
+export function countFittedParameters(variables: {min:number;max:number;fitted?:boolean;locked?:boolean}[]): number {
+  return variables.filter(v=>v.fitted!==false&&!v.locked&&v.max>v.min).length;
+}
+
 export interface ResidualMetrics {
   mse: number; // Raw MSE (Mean Squared Error)
   rmse: number; // Raw RMSE (Root Mean Squared Error)

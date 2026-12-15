@@ -43,7 +43,7 @@ export async function runFreeFormLadder(options:Parameters<typeof refineFreeForm
    const out=await refineFreeForm({...options,ladderSetting:setting});
    if(options.shouldStop?.())throw new Error('使用者中止擬合');
    results.set(`${setting.count}/${setting.scale}`,out);
-   step={...step,status:out.result.status,converged:out.result.converged,dof:out.statistics.dof,
+   step={...step,status:out.result.status,converged:out.result.converged,dof:out.statistics.scaleDof??out.statistics.dof,
     rawRSS:options.objective==='ncs'?out.metrics.chiSquare:out.metrics.rawMse*N,w:mode==='sigma'?out.metrics.mseWoollam:null,elapsedMs:out.elapsedMs};
    step.legal=legalFreeForm(step,N);
   }catch(error){

@@ -4,7 +4,7 @@ import {HC_EV_NM} from '../models/base';
 import {fitManualBspline,uniqueEnergySpectrum} from './manualBspline';
 import {ManualBsplineModel} from '../models/manualBspline';
 import {materialRangeWarnings} from '../solver/materialRanges';
-import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,DEG2_TO_NCS,manualMse,bandMse,meetsTarget,targetMseUnit} from './measurementObjective';
+import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,DEG2_TO_NCS,manualMse,bandMse,meetsTarget,targetMseUnit,countFittedParameters} from './measurementObjective';
 import {diagnoseTransparentResidual} from './transparentResidual';
 import {automaticStartingRange} from './automaticRange';
 import {captureAutomaticExecution} from '../data/fitExecution';
@@ -1321,7 +1321,7 @@ let {finalCauchyThickness,finalCauchyA,finalCauchyB,finalCauchyC,cauchyMetrics,c
   });
 
   const bsplineEval = calculateSpectrum(ambient, bsplineLayers, substrate, fittingPoints);
-  const bsplineMetrics = computeResidualMetrics(bsplineEval, config.fitWeighting, psiWeight, deltaWeight, manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length);
+  const bsplineMetrics = computeResidualMetrics(bsplineEval, config.fitWeighting, psiWeight, deltaWeight, manualFit?countFittedParameters(manualFit.variables):1+2*activeKnots.length);
   const bsplineFinalMse = bsplineMetrics.rawMse;
   const bsplineFinalRmse = bsplineMetrics.rawRmse;
   const { psiRmse: bsplinePsiRmse, deltaRmse: bsplineDeltaRmse } = computePsiDeltaRmse(bsplineEval);
@@ -2000,7 +2000,7 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
     (p) => activeAois.includes(p.aoi) && p.wavelength >= fitWlMin && p.wavelength <= fitWlMax
   );
 
-  const numActiveParams=useNcs?winningCandidate.parametersRecord.filter(p=>p.fitted&&p.max>p.min).length:winningCandidate.parametersRecord.length;
+  const numActiveParams=countFittedParameters(winningCandidate.parametersRecord);
 
   const finalMetrics = computeResidualMetrics(
     finalFittingPoints,
@@ -2023,7 +2023,7 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
 
   // Physical Model Mismatch Diagnostic:
   // If B-spline MSE <= TARGET_MSE, but Physical Model MSE > TARGET_MSE:
-  const bTargetValue=useNcs?manualMse(bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length).mse:bsplineFinalMse;
+  const bTargetValue=useNcs?manualMse(bsplineEval,manualFit?countFittedParameters(manualFit.variables):1+2*activeKnots.length).mse:bsplineFinalMse;
   const finalTargetValue=useNcs?manualMse(finalFittingPoints,numActiveParams).mse:finalMetrics.rawMse;
   const isPhysicalModelMismatch = !manualMode&&bTargetValue!==null&&finalTargetValue!==null&&bTargetValue<=TARGET_MSE&&finalTargetValue>TARGET_MSE;
   if (isPhysicalModelMismatch) {
@@ -2097,7 +2097,7 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
     selectedFreeMetrics,
     computeResidualMetrics(finalFittingPoints,config.fitWeighting,psiWeight,deltaWeight,physicalCount),freeCount,physicalCount,objective):undefined;
 
-  if(!manualMode)for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,manualFit?manualFit.variables.filter(v=>v.max>v.min).length:1+2*activeKnots.length,true]] as const) {
+  if(!manualMode)for(const [name,pts,m,inclusive] of [['targetMse',finalFittingPoints,numActiveParams,false],['B <= targetMse',bsplineEval,manualFit?countFittedParameters(manualFit.variables):1+2*activeKnots.length,true]] as const) {
     const rawValue=legacyMetrics(pts).rawMse,ncsValue=manualMse(pts,m).mse??Infinity;
     thresholdDecisions.push({name,rawValue,ncsValue,rawThreshold:TARGET_MSE,ncsThreshold:TARGET_MSE,psiDelta:meetsTarget(pts,m,'psiDelta',TARGET_MSE,inclusive),ncs:meetsTarget(pts,m,'ncs',TARGET_MSE,inclusive)});
   }

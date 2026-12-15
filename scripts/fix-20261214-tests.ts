@@ -17,6 +17,10 @@ import {exportOpticalConstantsCsv,exportFittedCurveCsv,opticalConstantsCsv,fitte
 import {manualMse} from '../src/fitting/measurementObjective';
 import {computeMultiAoiResidualMetrics} from '../src/fitting/residual';
 import {describeSubstrateOxide,withSubstrateOxide} from '../src/solver/substrateOxide';
+import {calculateSpectrum} from '../src/solver/calculator';
+import {computeFitStatistics} from '../src/fitting/statistics';
+import {countFittedParameters,objectiveMetrics,measurementResidual} from '../src/fitting/measurementObjective';
+import type {FitObjective} from '../src/fitting/measurementObjective';
 
 const only=process.argv[2];
 const outDir='.qa/fix_20261214';mkdirSync(outDir,{recursive:true});
@@ -247,6 +251,37 @@ await test('F2','finite input is bit-identical to the pre-change forward calcula
     const r=project();r.fittingConfig={...r.fittingConfig,fitWavelengthMin:300,fitWavelengthMax:600};
     const inRange=selected.filter(x=>x.wavelength>=300&&x.wavelength<=600),qr=manualMse(inRange,4);
     assert.equal(Number(csvFields(fittedCurveCsv(r).csv.split('\n')[1])[8]),qr.mse);assert.ok(qr.n<q.n);
+  });
+}
+
+// ---------------------------------------------------------------- F5
+{
+  const run=(objective:FitObjective,thicknessValue:number)=>{
+    const p=createMultiAoiSiO2OnSiProject(),layer=p.layers[0],points=p.experimentData!.points;
+    const variables=[{id:'thickness',name:'d',value:thicknessValue,min:40,max:200},{id:'A',name:'A',value:1.46,min:1.3,max:1.7}];
+    const evaluate=(v:number[])=>{const l=structuredClone(p.layers);l[0].thickness=v[0];l[0].parameters.A.current=v[1];return calculateSpectrum(p.ambient,l,p.substrate,points);};
+    const residual=(v:number[])=>evaluate(v).flatMap(q=>measurementResidual(q.psiCalc!,q.deltaCalc!,q,objective));
+    const values=variables.map(v=>v.value),stats=computeFitStatistics(variables,values,residual,{...(objective==='ncs'?{isAngularResidual:()=>false}:{})});
+    const m=countFittedParameters(variables),metrics=objectiveMetrics(evaluate(values),'uniform',1,1,m,objective);
+    return {stats,metrics,m,n:points.length,layer};
+  };
+  for(const objective of ['ncs','psiDelta'] as const){
+    await test('F5',`${objective}: one parameter on its bound -> metrics and statistics report the same DOF`,()=>{
+      const atBound=run(objective,40);                      // thickness sits on its lower bound (counted in m, excluded from covariance)
+      const k=objective==='ncs'?3:2;
+      assert.equal(atBound.m,2);assert.equal(atBound.stats.dof,k*atBound.n-2);assert.equal(atBound.metrics.dof,k*atBound.n-2);
+      assert.equal(atBound.stats.dof,atBound.metrics.dof);
+      assert.equal(atBound.stats.parameters.find(q=>q.id==='thickness')!.boundaryHit,true);
+      // covariance / CI machinery keeps its internal DOF (boundary parameter excluded)
+      assert.equal(atBound.stats.scaleDof,k*atBound.n-1);assert.equal(atBound.stats.covariance.ids.length,1);
+      assert.equal(atBound.stats.reducedChiSquare,atBound.stats.chiSquare/(k*atBound.n-1));
+      // no parameter on a bound: internal and reported DOF coincide, as before
+      const inside=run(objective,100);
+      assert.equal(inside.stats.dof,k*inside.n-2);assert.equal(inside.stats.scaleDof,inside.stats.dof);assert.equal(inside.stats.dof,inside.metrics.dof);
+    });
+  }
+  await test('F5','countFittedParameters: fit flag, max>min, bound-hitters counted',()=>{
+    assert.equal(countFittedParameters([{min:0,max:1},{min:2,max:2},{min:0,max:5,fitted:false},{min:0,max:5,locked:true},{min:0,max:5,fitted:true}]),2);
   });
 }
 

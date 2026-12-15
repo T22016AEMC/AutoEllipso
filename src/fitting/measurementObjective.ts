@@ -1,5 +1,6 @@
 import type {EllipsometryDataPoint,FittingConfig} from '../types/ellipsometry';
-import {circularDifferenceDeg,computeResidualMetrics,residualWeights} from './residual';
+import {circularDifferenceDeg,computeResidualMetrics,residualWeights,countFittedParameters} from './residual';
+export {countFittedParameters};
 
 export type FitObjective='ncs'|'psiDelta';
 export const resolvedObjective=(config:Pick<FittingConfig,'fitObjective'>):FitObjective=>config.fitObjective??'ncs';

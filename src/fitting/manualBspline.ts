@@ -5,7 +5,7 @@ import {Complex} from '../optics/complex';
 import {evaluateLayerOpticalConstants,evaluateSubstrateOpticalConstants} from '../solver/calculator';
 import {expandSubstrateOxide} from '../solver/substrateOxide';
 import {solveEllipsometryTMM} from '../solver/transferMatrix';
-import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,manualMse,bandMse} from './measurementObjective';
+import {measurementResidual,objectiveMetrics,objectiveWeights,resolvedObjective,manualMse,bandMse,countFittedParameters} from './measurementObjective';
 import {circularDifferenceDeg} from './residual';
 import {optimizeBoundedLM,OptimizationVariable} from './optimizer';
 import {safeAutomaticStatistics as computeFitStatistics} from './statistics';
@@ -98,20 +98,20 @@ async function fitManualSinglePass(o:ManualBsplineOptions) {
   if(kk)variables.push(variable('eps_inf',p.eps_inf,.01,30),variable('ir_A',p.ir_A,0,30*emin**2));
   const indices=[2,3,4,...active,grid.length-5,grid.length-4,grid.length-3];
   for(const i of indices){if(!kk)variables.push(variable('e1_'+i,p['e1_'+i],-100,100));if(transparentMask(p)[i])p['e2_'+i]=0;else variables.push(variable('e2_'+i,p['e2_'+i],p._forcePositive===0?-100:0,100));}
-  const problem=manualMeasuredProblem(o,p,variables,points),initialManualMse=manualMse(problem.predictions(variables.map(v=>v.value)),variables.filter(v=>v.max>v.min).length),run=async(v:OptimizationVariable[])=>optimizeBoundedLM(v,problem.residual,{numericalSafety:true,maxIterations:600,tolerance:1e-8,residualWeights:problem.weights,isAngularResidual:i=>resolvedObjective(o.config)==='psiDelta'&&i%2===1,jacobianFn:problem.jacobian,shouldStop:o.shouldStop,onIteration:(i,c)=>o.onIteration?.(wi,i,c)});
+  const problem=manualMeasuredProblem(o,p,variables,points),initialManualMse=manualMse(problem.predictions(variables.map(v=>v.value)),countFittedParameters(variables)),run=async(v:OptimizationVariable[])=>optimizeBoundedLM(v,problem.residual,{numericalSafety:true,maxIterations:600,tolerance:1e-8,residualWeights:problem.weights,isAngularResidual:i=>resolvedObjective(o.config)==='psiDelta'&&i%2===1,jacobianFn:problem.jacobian,shouldStop:o.shouldStop,onIteration:(i,c)=>o.onIteration?.(wi,i,c)});
   if(wi===0){const b=problem.baselinePredictions(thickness),q=problem.predictions(variables.map(v=>v.value)),delta=points.map(q=>{const a=o.baseline(q.wavelength),b=ManualBsplineModel.calculate(q.wavelength,p);return {dn:Math.abs(a.n-b.n),dk:Math.abs(a.k-b.k)};});conversion={maxAbsDn:Math.max(...delta.map(v=>v.dn)),maxAbsDk:Math.max(...delta.map(v=>v.dk)),commonParameterCount:4,cauchy:manualMse(b,4),spline:manualMse(q,4),firstWindowNativeMse:initialManualMse,range:wl};}
   const result=await run(variables);
   if(result!.stopped||o.shouldStop?.())throw new Error('使用者中止擬合');
   finalVector=result!.finalParams;problem.residual(finalVector);thickness=finalVector[0];previous=active;
   const predictions=problem.predictions(finalVector),energyNodes=grid.map(E=>HC_EV_NM/E),epsilon=energyNodes.map(w=>manualEpsilon(w,p)),curve=energyNodes.map(w=>({wavelength:w,...ManualBsplineModel.calculate(w,p)}));
   const dense=[...new Set([...o.points.map(q=>q.wavelength),...Array.from({length:Math.ceil((emax-emin)/(step/4))+1},(_,i)=>HC_EV_NM/Math.min(emax,emin+i*step/4))])].sort((a,b)=>a-b),fullCurve=dense.map(w=>({wavelength:w,...ManualBsplineModel.calculate(w,p)}));
-  const record:ManualSplineWindow={wavelengthRangeNm:wl,resolutionEv:resolution,actualResolutionEv:step,knots:core.length,activeParameters:variables.filter(v=>v.max>v.min).length,energyNodesEv:[...grid],epsilon1:epsilon.map(e=>e.eps1),epsilon2:epsilon.map(e=>e.eps2),curve:fullCurve,coefficients:{...p},thicknessNm:thickness,manualMse:manualMse(predictions,variables.filter(v=>v.max>v.min).length),bands:bandMse(predictions),initialManualMse,numericalDiagnostics:result!.numericalDiagnostics,maxK230280:Math.max(0,...fullCurve.filter(q=>q.wavelength>=230&&q.wavelength<=280).map(q=>q.k)),converged:result!.converged,status:result!.status,iterations:result!.iterations,maxIterations:600,elapsedMs:performance.now()-started};
+  const record:ManualSplineWindow={wavelengthRangeNm:wl,resolutionEv:resolution,actualResolutionEv:step,knots:core.length,activeParameters:countFittedParameters(variables),energyNodesEv:[...grid],epsilon1:epsilon.map(e=>e.eps1),epsilon2:epsilon.map(e=>e.eps2),curve:fullCurve,coefficients:{...p},thicknessNm:thickness,manualMse:manualMse(predictions,countFittedParameters(variables)),bands:bandMse(predictions),initialManualMse,numericalDiagnostics:result!.numericalDiagnostics,maxK230280:Math.max(0,...fullCurve.filter(q=>q.wavelength>=230&&q.wavelength<=280).map(q=>q.k)),converged:result!.converged,status:result!.status,iterations:result!.iterations,maxIterations:600,elapsedMs:performance.now()-started};
   records.push(record);o.onWindow?.(record);finalVariables=variables.map((v,i)=>({...v,value:finalVector[i]}));finalProblem=problem;
  }
  const statistics=computeFitStatistics(finalVariables.map(v=>({...v,splineCoefficient:false})),finalVector,finalProblem!.residual,{weights:finalProblem!.weights,isAngularResidual:i=>resolvedObjective(o.config)==='psiDelta'&&i%2===1});
  finalProblem!.residual(finalVector);
  const layer=structuredClone(o.layers[o.primaryLayerIndex??0]);layer.modelId=MANUAL_BSPLINE_ID;layer.thickness=thickness;layer.parameters=Object.fromEntries(Object.entries(p).map(([id,v])=>{const variable=finalVariables.find(q=>q.id===id);return [id,parameter(id,v,variable?.min??v,variable?.max??v,!!variable)];}));
- const last=records.at(-1)!,curve=last.curve.map(q=>({...q,kSigma:null,kCi95:null,freeFormOrigin:'manual' as const})),metrics=objectiveMetrics(finalProblem!.predictions(finalVector),o.config.fitWeighting,o.config.psiWeight,o.config.deltaWeight,finalVariables.filter(v=>v.max>v.min).length,resolvedObjective(o.config));
+ const last=records.at(-1)!,curve=last.curve.map(q=>({...q,kSigma:null,kCi95:null,freeFormOrigin:'manual' as const})),metrics=objectiveMetrics(finalProblem!.predictions(finalVector),o.config.fitWeighting,o.config.psiWeight,o.config.deltaWeight,countFittedParameters(finalVariables),resolvedObjective(o.config));
  return {layer,curve,statistics,metrics,records,variables:finalVariables,params:finalVector,residual:finalProblem!.residual,coreEnergy:core,globalStarts,initial,conversion};
 }
 

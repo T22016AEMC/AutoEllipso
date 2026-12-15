@@ -73,7 +73,7 @@ export async function stage3Tests(test:Test) {
     const out=await optimizeBoundedLM(vars,fn,{isAngularResidual:()=>false,maxIterations:60});
     const s=computeFitStatistics(vars,out.finalParams,fn,{isAngularResidual:()=>false});
     assert.equal(s.parameters[0].boundaryHit,true);assert.equal(s.parameters[0].stdError,null);
-    assert.ok(s.parameters[1].stdError!>0);assert.equal(s.dof,3);assert.match(s.warnings.join(),/條件/);
+    assert.ok(s.parameters[1].stdError!>0);assert.equal(s.dof,2)/* 依 CompleteEASE 手冊 §2.1，撞邊界參數仍計入 m（2026-12-15 使用者核准） */;assert.match(s.warnings.join(),/條件/);
   });
   await test('Locked variables excluded and spline coefficients included in dof and covariance',()=>{
     const s=computeFitStatistics([{...variable('locked'),locked:true},{...variable('N0'),splineCoefficient:true},variable('physical')],[0,0,0],([a,b,c])=>[a+b,b-c,c,1],{isAngularResidual:()=>false});

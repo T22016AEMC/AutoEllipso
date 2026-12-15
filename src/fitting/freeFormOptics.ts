@@ -25,7 +25,7 @@ export interface OpticalModelComparison {
 }
 /** Propagate the existing final-point physical covariance; do not estimate another covariance. */
 export function freeFormCurve(wavelengths:number[],knots:number[],n:number[],k:number[],statistics:FitStatistics,weightingMode?:string):OpticalConstantPoint[] {
-  const {ids,matrix}=statistics.covariance,t=statistics.available?studentT975(statistics.dof):0;
+  const {ids,matrix}=statistics.covariance,t=statistics.available?studentT975(statistics.scaleDof??statistics.dof):0;
   return wavelengths.map(wavelength=>{
     const b=cubicBasis(wavelength,knots),nv=b.reduce((s,x,i)=>s+x*n[i],0),kv=b.reduce((s,x,i)=>s+x*k[i],0);
     const indices=k.map((_,i)=>ids.indexOf(`K${i}`));
