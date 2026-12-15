@@ -767,6 +767,9 @@ export default function App() {
         }
         onStartFit={handleAutoFit}
         isFitting={isFitting}
+        substrate={project.substrate}
+        ambient={project.ambient}
+        onUpdateSubstrate={handleUpdateSubstrate}
       />
 
       {project.fittingResult && (

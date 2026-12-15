@@ -5,6 +5,7 @@ import {FitAssessmentSummary} from './FitAssessmentSummary';
 import {FitStatisticsPanel,ParameterEstimate} from './FitStatisticsPanel';
 import {GenOscReferencePanel} from './GenOscReferencePanel';
 import {KkPassSummary,ResidualCharts,StabilityDetails} from './AutomaticResultDiagnostics';
+import {BSPLINE_RESOLUTION_HINT} from './uiText';
 import {ExistingOpticalComparison,FreeFormOnDemand,ManualWindowsTable,type FreeFormOnDemandControls} from './OpticalModelComparisonPanel';
 
 /**
@@ -126,6 +127,7 @@ function BsplinePage({result}:{result:FittingResult}) {
   return <div className="space-y-2" data-testid="stage-bspline">
     <KkPassSummary result={result}/>
     <Row label="解析度">{mb?`${mb.resolutionEv} eV`:'—'}</Row>
+    <p className="text-[11px] tone-muted" data-testid="bspline-resolution-hint">{BSPLINE_RESOLUTION_HINT}</p>
     <NkCurves title="B-Spline n/k" curves={curves}/>
     {mb&&<details open><summary>逐窗擴展紀錄</summary><ManualWindowsTable windows={mb.windows}/></details>}
     <Details>
