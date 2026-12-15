@@ -4,13 +4,15 @@ import {fitAssessment} from '../fitting/fitPresentation';
 export function UnderdeterminedWarning({value}:{value?:boolean}) {
   return value?<span role="alert" className="text-amber-300">欠定：總觀測數 − 參數數 ≤ 0；數值保留，不應直接判讀充分性</span>:null;
 }
-export function FitAssessmentSummary({result,automatic=true}:{result:FittingResult;automatic?:boolean}) {
+/** `compact` omits the manual-MSE block (the result page header already shows it). */
+export function FitAssessmentSummary({result,automatic=true,compact=false}:{result:FittingResult;automatic?:boolean;compact?:boolean}) {
   const assessment=fitAssessment(result);
   return <div className="text-xs text-slate-300">
-    {result.manualMse&&<div data-testid="manual-mse">MSE(手冊定義,可與 CompleteEASE 比較)：{result.manualMse.mse?.toPrecision(6)??'欠定'} · n={result.manualMse.n} · m={result.manualMse.m}
+    {!compact&&result.manualMse&&<div data-testid="manual-mse">MSE(手冊定義,可與 CompleteEASE 比較)：{result.manualMse.mse?.toPrecision(6)??'欠定'} · n={result.manualMse.n} · m={result.manualMse.m}
       <p>fitObjective：{result.fitObjective}{result.objectiveDefaulted?'（未設定，採預設 ncs）':''}</p>
       <p>分波段，未扣自由度：{result.bandMse?.map(b=>`${b.range} nm: ${b.mse?.toPrecision(5)??'—'}`).join(' · ')}</p></div>}
-    <span>{!result.manualMse&&<>MSE_W：{result.mseWoollam?.toPrecision(6)??'—'} · </>}Raw MSE：{(result.rawMse??result.finalMse).toPrecision(6)} deg² · fitAdequacy：{assessment.fitAdequacy}</span>
+    <span>fitAdequacy：{assessment.fitAdequacy}</span>
+    <details data-testid="assessment-details"><summary>詳細</summary><p>{!result.manualMse&&<>MSE_W：{result.mseWoollam?.toPrecision(6)??'—'} · </>}Raw MSE：{(result.rawMse??result.finalMse).toPrecision(6)} deg²</p></details>
     <p>{assessment.description}</p>
     {result.transparent_shortcut_reason&&<p data-testid="transparent-residual-diagnostic" role={result.transparentResidualDiagnostic?.status==='rejected'?'alert':undefined}>{result.transparent_shortcut_reason}</p>}
     <p data-testid="fit-substrate-oxide" title={result.substrateOxide?.name}>{result.substrateOxide?.enabled?`擬合包含 ${result.substrateOxide.thicknessNm} nm 基板氧化層（${result.substrateOxide.name}）`:'擬合不含基板氧化層'}</p>

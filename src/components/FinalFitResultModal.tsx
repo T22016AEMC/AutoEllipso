@@ -3,13 +3,13 @@ import {FitAssessmentSummary} from './FitAssessmentSummary';
 import {automaticParameterStability,defaultOpticalExport} from '../fitting/fitPresentation';
 import {FitStatisticsPanel,StatisticsWarning,ParameterEstimate} from './FitStatisticsPanel';
 import {OpticalModelComparisonPanel,type FreeFormOnDemandControls} from './OpticalModelComparisonPanel';
+import {ResultHeader,ResultStageTabs,thicknessOf} from './ResultStageTabs';
 /**
  * AutoEllipso — Final Fitting Results & Diagnostics Modal
  *
  * Implements:
  * - Fit adequacy from existing statistics, independently of optimizer convergence
  * - B-spline Diagnostic Summary (Raw MSE, RMSE, Psi RMSE, Delta RMSE)
- * - Physical Model Mismatch Alert
  * - Fresh Forward Recalculation verification badge
  * - Export buttons for AutoEllipso:
  *   1. AutoEllipso_optical_constants.csv
@@ -68,7 +68,6 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
 
   const bsplineDiag = fittingResult.bsplineDiagnostic;
   const multiStartSummary = fittingResult.multiStartSummary;
-  const isPhysicalModelMismatch = !!fittingResult.opticalModelComparison?.warning;
 
   const defaultPossibleCauses = [
     '光學色散模型不匹配 (Optical model mismatch) - 膜層可能具有未涵蓋的帶尾吸收或複雜晶態',
@@ -81,6 +80,29 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
     fittingResult.possibleCauses && fittingResult.possibleCauses.length > 0
       ? fittingResult.possibleCauses
       : defaultPossibleCauses;
+
+  if(automatic){
+    const thickness=thicknessOf(fittingResult,primaryLayer.thickness);
+    return (
+      <div role="dialog" aria-modal="true" aria-label="擬合結果詳細視窗" className="ui1-surface result-modal fixed inset-0 z-50 flex items-center justify-center surface-card backdrop-blur-sm p-4">
+        <div className="result-shell surface-card border border-token rounded-xl shadow-2xl w-full max-w-5xl overflow-hidden flex flex-col max-h-[92vh]">
+          <StatisticsWarning statistics={fittingResult.statistics}/>
+          <div className="result-heading p-4 border-b border-token flex items-start justify-between gap-3">
+            <div className="flex-1 min-w-0 space-y-2">
+              <ResultHeader result={fittingResult} thickness={thickness}/>
+              {fittingResult.converged===false&&<p className="tone-warn text-xs">未收斂</p>}
+              {fittingResult.weightingWarning&&<p role="alert" className="tone-warn text-xs">{fittingResult.weightingWarning}</p>}
+            </div>
+            <button onClick={onClose} className="tone-muted tone-primary" aria-label="關閉結果">✕</button>
+          </div>
+          <div className="result-body p-4 overflow-y-auto text-xs tone-text min-h-[60vh]">
+            <ResultStageTabs result={fittingResult} freeForm={freeForm} automatic thickness={thickness}/>
+          </div>
+          <ResultFooter onExportNk={onExportNk} onExportFullReport={onExportFullReport} onExportParametersJson={onExportParametersJson} onClose={onClose} label={defaultOpticalExport(fittingResult).label}/>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div role="dialog" aria-modal="true" aria-label="擬合結果詳細視窗" className="ui1-surface result-modal fixed inset-0 z-50 flex items-center justify-center surface-card backdrop-blur-sm p-4">
@@ -106,7 +128,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
               >
                 {(fittingResult.manualMse?.mse??fittingResult.mseWoollam)?.toFixed(4)??'—'}
               </span>
-              <span className="text-[10px] tone-muted mt-0.5 block">Raw MSE {rawMse.toFixed(4)} deg² · χ²ᵣ {fittingResult.reducedChiSquare?.toFixed(4)??'—'}</span>
+              <details className="text-[10px] tone-muted mt-0.5"><summary>詳細</summary>Raw MSE {rawMse.toFixed(4)} deg² · χ²ᵣ {fittingResult.reducedChiSquare?.toFixed(4)??'—'}</details>
             </div>
 
             <div className="p-3 surface-card rounded-lg border border-token">
@@ -205,21 +227,6 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
             </div>
           )}
 
-          {/* Physical Model Mismatch Alert */}
-          {isPhysicalModelMismatch && (
-            <div className="pt-4">
-              <div className="result-warning p-3 rounded-lg warning-surface border border-token space-y-1">
-                <div className="flex items-center space-x-2 tone-warn font-semibold">
-                  <AlertTriangle className="w-4 h-4 tone-warn" />
-                  <span>Physical Model Mismatch 警示</span>
-                </div>
-                <p className="text-[11px] tone-warn leading-relaxed">
-                  {fittingResult.opticalModelComparison?.warning}
-                </p>
-              </div>
-            </div>
-          )}
-
           {automatic&&<AutomaticResultDiagnostics result={fittingResult}/>}
           <OpticalModelComparisonPanel result={fittingResult} freeForm={freeForm}/>
           {/* Fitted Parameters Summary Table */}
@@ -273,7 +280,15 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
           </div>
         </div>
 
-        {/* Footer Actions: 3 specific AutoEllipso exports */}
+        <ResultFooter onExportNk={onExportNk} onExportFullReport={onExportFullReport} onExportParametersJson={onExportParametersJson} onClose={onClose} label={defaultOpticalExport(fittingResult).label}/>
+      </div>
+    </div>
+  );
+};
+
+/** Footer actions: the 3 AutoEllipso exports and close. */
+function ResultFooter({onExportNk,onExportFullReport,onExportParametersJson,onClose,label}:{onExportNk:()=>void;onExportFullReport:()=>void;onExportParametersJson?:()=>void;onClose:()=>void;label:string}) {
+  return (
         <div className="result-footer px-5 py-3.5 surface-card border-t border-token flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center space-x-2">
             <button
@@ -285,7 +300,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
               <span>匯出 n/k</span>
             </button>
 
-            <span className="font-mono text-[10px] tone-muted">{defaultOpticalExport(fittingResult).label}</span>
+            <span className="font-mono text-[10px] tone-muted">{label}</span>
             <button
               onClick={onExportFullReport}
               className="px-3 py-1.5 rounded-md text-xs font-semibold surface-card result-hover tone-ok border border-token flex items-center space-x-1.5 shadow-sm transition-colors"
@@ -314,7 +329,5 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
             關閉檢視
           </button>
         </div>
-      </div>
-    </div>
   );
-};
+}
