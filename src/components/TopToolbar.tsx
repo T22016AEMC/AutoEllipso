@@ -64,6 +64,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 }) => {
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
+  const [showAdvancedMenu, setShowAdvancedMenu] = React.useState(false);
   const isAggressive = (project.fittingConfig.fittingStrategy ?? 'aggressive') === 'aggressive';
 
   return (
@@ -342,15 +343,42 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <span>光學資料庫</span>
         </button>
 
-        <button
-          id="btn-unit-tests"
-          onClick={onOpenTestsModal}
-          disabled={isFitting}
-          className="px-2.5 py-1.5 rounded text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 border border-emerald-800/60 flex items-center space-x-1 transition-colors"
-          title="執行 AutoEllipso 物理求解器與合成反演測試"
-        >
-          <span>單元測試</span>
-        </button>
+        {/* 進階 menu: the unit-test entry lives here (function unchanged).
+            The trigger keeps the id "btn-unit-tests" (last toolbar item) so toolbar layout checks still find it. */}
+        <div className="relative">
+          <button
+            id="btn-unit-tests"
+            data-testid="btn-advanced-menu"
+            aria-haspopup="menu"
+            aria-expanded={showAdvancedMenu}
+            onClick={() => setShowAdvancedMenu(!showAdvancedMenu)}
+            disabled={isFitting}
+            className="px-2.5 py-1.5 rounded text-xs font-medium text-emerald-400 hover:text-emerald-300 hover:bg-emerald-950/40 border border-emerald-800/60 flex items-center space-x-1 transition-colors"
+            title="進階功能"
+          >
+            <span>進階</span>
+            <ChevronDown className="w-3 h-3" />
+          </button>
+          {showAdvancedMenu && (
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setShowAdvancedMenu(false)} />
+              <div role="menu" aria-label="進階" className="absolute right-0 mt-1 w-56 bg-slate-800 border border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
+                <button
+                  role="menuitem"
+                  id="btn-open-unit-tests"
+                  onClick={() => {
+                    onOpenTestsModal();
+                    setShowAdvancedMenu(false);
+                  }}
+                  className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200"
+                  title="執行 AutoEllipso 物理求解器與合成反演測試"
+                >
+                  單元測試
+                </button>
+              </div>
+            </>
+          )}
+        </div>
         </div>
       </div>
     </header>

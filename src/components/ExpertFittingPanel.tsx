@@ -61,6 +61,7 @@ export function ExpertFittingPanel({project,onChange,disabled,onCancel,onRunStag
     <section data-stage-page={id} aria-label={`${stage.name}步驟`}>
       <h3 className="text-lg font-bold expert-text">{stage.name}</h3>
       <p>{stage.description}{stage.pages&&`（手冊第 ${stage.pages} 頁）`}</p>
+      {stage.guidance&&<p data-testid="stage-guidance" className="expert-info">{stage.guidance}</p>}
       {!stage.available&&record?.reason&&<p role="status">上游變更：{record.reason}；此步驟尚未開放。</p>}
       {!stage.available?<p className="expert-info">此步驟等流程統一後開放</p>:<>
         <p role="status">{record?.valid?'此步驟已完成':record?.reason?`結果已失效：${record.reason}`:'尚未執行此步驟'}{prerequisite&&'；請先完成上一個步驟。'}</p>
