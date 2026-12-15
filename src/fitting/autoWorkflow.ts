@@ -2026,11 +2026,7 @@ evaluatedCandidates.sort((a, b) => a.weightedMse - b.weightedMse);
   const bTargetValue=useNcs?manualMse(bsplineEval,manualFit?countFittedParameters(manualFit.variables):1+2*activeKnots.length).mse:bsplineFinalMse;
   const finalTargetValue=useNcs?manualMse(finalFittingPoints,numActiveParams).mse:finalMetrics.rawMse;
   const isPhysicalModelMismatch = !manualMode&&bTargetValue!==null&&finalTargetValue!==null&&bTargetValue<=TARGET_MSE&&finalTargetValue>TARGET_MSE;
-  if (isPhysicalModelMismatch) {
-    log(
-      `⚠️ 【Physical Model Mismatch 警示】B-spline 能精準擬合實驗資料 (MSE = ${bsplineFinalMse.toFixed(2)})，但當前物理模型【${finalModelDef.name}】無法以現有振盪子數目充份再現光學常數。建議增加振盪子複雜度 (+1 oscillator)！`
-    );
-  }
+  // The Physical Model Mismatch message was removed from the UI (2026-12-15): no success/failure verdict from a threshold.
 
   // Breakdown per AOI
   const perAoiMse: Record<number, number> = {};

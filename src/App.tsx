@@ -592,11 +592,11 @@ export default function App() {
                   </span>
 
                   <span className="text-slate-400">
-                    當前 MSE (Woollam): <b className="text-amber-400">{workflowProgress.currentMse.toFixed(4)}</b>
+                    當前 {project.expert||project.fittingConfig.fitObjective==='psiDelta'?'MSE (Woollam)':'手冊 MSE'}: <b className="text-amber-400">{workflowProgress.currentMse.toFixed(4)}</b>
                   </span>
 
                   <span className="text-slate-400">
-                    最佳 MSE (Woollam): <b className="text-emerald-400">{workflowProgress.bestMse.toFixed(4)}</b>
+                    最佳 {project.expert||project.fittingConfig.fitObjective==='psiDelta'?'MSE (Woollam)':'手冊 MSE'}: <b className="text-emerald-400">{workflowProgress.bestMse.toFixed(4)}</b>
                   </span>
 
                   <span className="text-slate-400">

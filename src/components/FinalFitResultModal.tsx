@@ -109,7 +109,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
       <div className="result-shell surface-card border border-token rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[90vh]">
         <StatisticsWarning statistics={fittingResult.statistics}/>
         <div className="result-heading p-5 border-b border-token flex items-start justify-between">
-          <FitAssessmentSummary result={fittingResult} automatic={automatic}/>
+          <FitAssessmentSummary result={fittingResult} automatic={automatic} hideLegacyTarget/>
           <button onClick={onClose} className="tone-muted tone-primary" aria-label="關閉結果">✕</button>
         </div>
 

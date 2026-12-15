@@ -4,8 +4,9 @@ import {fitAssessment} from '../fitting/fitPresentation';
 export function UnderdeterminedWarning({value}:{value?:boolean}) {
   return value?<span role="alert" className="text-amber-300">欠定：總觀測數 − 參數數 ≤ 0；數值保留，不應直接判讀充分性</span>:null;
 }
-/** `compact` omits the manual-MSE block (the result page header already shows it). */
-export function FitAssessmentSummary({result,automatic=true,compact=false}:{result:FittingResult;automatic?:boolean;compact?:boolean}) {
+/** `compact` omits the manual-MSE block and the engineering-target line (the result page header shows both).
+ * `hideLegacyTarget` drops the old targetMse line that non-automatic results print. */
+export function FitAssessmentSummary({result,automatic=true,compact=false,hideLegacyTarget=false}:{result:FittingResult;automatic?:boolean;compact?:boolean;hideLegacyTarget?:boolean}) {
   const assessment=fitAssessment(result);
   return <div className="text-xs text-slate-300">
     {!compact&&result.manualMse&&<div data-testid="manual-mse">MSE(手冊定義,可與 CompleteEASE 比較)：{result.manualMse.mse?.toPrecision(6)??'欠定'} · n={result.manualMse.n} · m={result.manualMse.m}
@@ -18,8 +19,8 @@ export function FitAssessmentSummary({result,automatic=true,compact=false}:{resu
     <p data-testid="fit-substrate-oxide" title={result.substrateOxide?.name}>{result.substrateOxide?.enabled?`擬合包含 ${result.substrateOxide.thicknessNm} nm 基板氧化層（${result.substrateOxide.name}）`:'擬合不含基板氧化層'}</p>
     {result.substrateOxide?.enabled&&<p data-testid="oxide-fit-summary">氧化層厚度：{result.substrateOxide.fit?`擬合值 ${result.substrateOxide.thicknessNm.toPrecision(6)} ± ${result.substrateOxide.stdError?.toPrecision(4)??'無法估計'} nm；範圍 ${result.substrateOxide.minNm}–${result.substrateOxide.maxNm} nm；${result.substrateOxide.boundaryHit?'碰界':'未碰界'}`:`固定值 ${result.substrateOxide.thicknessNm} nm`}</p>}
     {result.substrateOxide?.warning&&<p role="alert">{result.substrateOxide.warning}</p>}
-    {!automatic&&<p>targetMse：{result.targetMse??10} {result.targetMseUnit??'Raw MSE（deg²）'}</p>}
-    {automatic&&result.engineeringTargetComparison&&<p>MSE 與目標的比較：{result.engineeringTargetComparison.actual?.toPrecision(6)??'欠定'} ／目標 {result.engineeringTargetComparison.target}（手冊 MSE ×1000）；差 {result.engineeringTargetComparison.difference?.toPrecision(6)??'—'}</p>}
+    {!automatic&&!hideLegacyTarget&&<p>targetMse：{result.targetMse??10} {result.targetMseUnit??'Raw MSE（deg²）'}</p>}
+    {automatic&&!compact&&result.engineeringTargetComparison&&<p>MSE 與目標的比較：{result.engineeringTargetComparison.actual?.toPrecision(6)??'欠定'} ／目標 {result.engineeringTargetComparison.target}（手冊 MSE ×1000）；差 {result.engineeringTargetComparison.difference?.toPrecision(6)??'—'}</p>}
     {result.physicalConvergenceWarning&&<p role="alert">{result.physicalConvergenceWarning}</p>}
     {result.materialRangeWarnings?.map(w=><p role="alert" key={w}>{w}</p>)}
     {result.physicalCandidates&&<details><summary>物理候選收斂紀錄</summary>{result.physicalCandidates.map(c=><div key={c.modelId+c.startGroup}>

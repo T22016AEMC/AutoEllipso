@@ -1,5 +1,6 @@
 import {automaticParameterStability} from '../fitting/fitPresentation';
-import {FitAssessmentSummary,UnderdeterminedWarning} from './FitAssessmentSummary';
+import {UnderdeterminedWarning} from './FitAssessmentSummary';
+import {thicknessOf} from './ResultStageTabs';
 import {FitStatisticsPanel,StatisticsWarning,ParameterEstimate} from './FitStatisticsPanel';
 /**
  * Fitting Status & Results Bottom Bar
@@ -68,7 +69,6 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
             </div>
           ) : fittingResult ? (
             <div className="flex items-center space-x-2 shrink-0">
-              <FitAssessmentSummary result={fittingResult} automatic={!!automaticObjective}/>
               {fittingResult.status === 'failed' && (
                 <div className="flex items-center space-x-1.5 text-rose-400 font-medium">
                   <AlertCircle className="w-4 h-4" />
@@ -131,7 +131,6 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
           <div className="flex items-center space-x-1 text-slate-400">
             <span>{fittingResult?.manualMse?'MSE(手冊定義,可與 CompleteEASE 比較)':'MSE (Woollam)'}:</span>
             <span className="text-slate-100 font-bold">{(isFitting?liveCost:fittingResult?.manualMse?fittingResult.manualMse.mse:metrics.mseWoollam)?.toFixed(4)??'—'}</span>
-            <small>Raw MSE {(fittingResult?.manualMse?fittingResult.rawMse??metrics.rawMse:metrics.rawMse).toFixed(4)} deg²{!fittingResult?.manualMse&&<> · χ²ᵣ {metrics.reducedChiSquare.toFixed(4)}</>}</small>
             <UnderdeterminedWarning value={metrics.underdetermined}/>
             {metrics.weightingWarning&&<small role="alert" title={metrics.weightingWarning} className="text-amber-300 max-w-56 truncate">{metrics.weightingWarning}</small>}
             {fittingResult?.converged===false&&<small className="text-amber-300">未收斂</small>}
@@ -145,6 +144,11 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
                 <span className="text-amber-300 font-semibold">{metrics.weightedMse.toFixed(4)}</span>
               </div>
             )}
+
+          {!isFitting&&fittingResult&&<div className="flex items-center space-x-1 text-slate-400" data-testid="bar-thickness">
+            <span>膜厚:</span>
+            <span className="text-slate-100 font-bold">{thicknessOf(fittingResult,NaN).toFixed(2)} nm</span>
+          </div>}
 
           <div className="flex items-center space-x-1 text-slate-400">
             <span>RMSE:</span>
@@ -197,31 +201,11 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
 
           <StatisticsWarning statistics={fittingResult.statistics}/>
           <FitStatisticsPanel result={fittingResult}/>
-          {/* Global Summary Stats */}
-          <div className="p-3 bg-slate-950/60 border-b border-slate-800 grid grid-cols-6 gap-2 font-mono text-[11px] text-slate-300">
+          {/* Global summary: manual MSE and thickness first; Raw numbers live in the collapsed 詳細 */}
+          <div className="p-3 bg-slate-950/60 border-b border-slate-800 grid grid-cols-4 gap-2 font-mono text-[11px] text-slate-300">
             <div>
-              <span className="text-slate-500 block">初始 Raw MSE / RMSE</span>
-              <span className="text-amber-400 font-bold">
-                {fittingResult.initialMse.toFixed(4)} / {fittingResult.initialRmse.toFixed(4)}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 block">最終 Raw MSE / RMSE</span>
-              <span className="text-emerald-400 font-bold">
-                {fittingResult.finalMse.toFixed(4)} / {fittingResult.finalRmse.toFixed(4)}
-              </span>
-            </div>
-            <div>
-              <span className="text-slate-500 block">誤差改善率</span>
-              <span className="text-cyan-400 font-bold">
-                {fittingResult.initialMse > 0
-                  ? (
-                      ((fittingResult.initialMse - fittingResult.finalMse) /
-                        fittingResult.initialMse) *
-                      100
-                    ).toFixed(1) + '%'
-                  : '0%'}
-              </span>
+              <span className="text-slate-500 block">手冊 MSE</span>
+              <span className="text-cyan-300 font-bold">{fittingResult.manualMse?.mse?.toFixed(4)??'—'}</span>
             </div>
             <div>
               <span className="text-slate-500 block">最終膜厚 (Thickness)</span>
@@ -248,6 +232,14 @@ export const FittingStatusBottomBar: React.FC<FittingStatusBottomBarProps> = ({
               </span>
             </div>
           </div>
+          <details className="px-3 py-2 bg-slate-950/60 border-b border-slate-800 font-mono text-[11px] text-slate-300" data-testid="bar-details">
+            <summary className="cursor-pointer font-sans text-slate-400">詳細</summary>
+            <div className="grid grid-cols-3 gap-2 pt-2">
+              <div><span className="text-slate-500 block">初始 Raw MSE / RMSE</span>{fittingResult.initialMse.toFixed(4)} / {fittingResult.initialRmse.toFixed(4)}</div>
+              <div><span className="text-slate-500 block">最終 Raw MSE / RMSE</span>{fittingResult.finalMse.toFixed(4)} / {fittingResult.finalRmse.toFixed(4)} deg²</div>
+              <div><span className="text-slate-500 block">{fittingResult?.manualMse?'Raw MSE（deg²）':'χ²ᵣ'}</span>{fittingResult?.manualMse?(fittingResult.rawMse??metrics.rawMse).toFixed(4):metrics.reducedChiSquare.toFixed(4)}</div>
+            </div>
+          </details>
 
           {/* Per-AOI Breakdown if available */}
           {fittingResult.perAoiMse && Object.keys(fittingResult.perAoiMse).length > 1 && (

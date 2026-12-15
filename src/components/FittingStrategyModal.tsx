@@ -8,7 +8,7 @@
  * - Thickness Search Grid: Min (0.1) ~ Max (5000) nm
  * - Fitting Strategy: Standard vs Aggressive
  * - Multi-Start Joint Optimization toggle
- * - Target Raw MSE threshold (Default 10.0)
+ * - Optional engineering target MSE (manual MSE; comparison only, no pass/fail)
  */
 
 import React from 'react';
@@ -150,7 +150,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             <p>能量等距 ε1／ε2 控制點，不使用額外平滑懲罰或 BIC 選節點。每窗停止原因會保存在結果。</p>
             {(!Number.isFinite(config.bsplineResolutionEv??.3)||(config.bsplineResolutionEv??.3)<=0)&&<p role="alert">B-spline 解析度須為正數 (eV)。</p>}
           </fieldset>
-          <label>工程目標 MSE（選填，手冊 MSE ×1000）<input aria-label="工程目標 MSE" type="number" min="0" step="any" className="block bg-slate-800" value={config.engineeringTargetMse??''} onChange={e=>onUpdateConfig({...config,engineeringTargetMse:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+          <label>工程目標 MSE（手冊 MSE，選填）<input aria-label="工程目標 MSE" type="number" min="0" step="any" className="block bg-slate-800" value={config.engineeringTargetMse??''} onChange={e=>onUpdateConfig({...config,engineeringTargetMse:e.target.value===''?undefined:Number(e.target.value)})}/></label>
           <p>只顯示 MSE 與目標的比較，不判定成功／失敗，也不作最佳化停止條件。</p>
 
           {/* 1. Sample Structure Switch */}
