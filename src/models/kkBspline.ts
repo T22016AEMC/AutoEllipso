@@ -1,5 +1,5 @@
 import type {ModelDefinition,ParameterDef} from '../types/ellipsometry';
-import {cubicBasis,cubicKnotVector} from './cubicSpline';
+import {cubicBasis,cubicBasisWithKnots,cubicKnotVector} from './cubicSpline';
 import {dielectricToRefractiveIndex,wavelengthNmToEnergyEv} from './base';
 
 export function kkSplineGrid(p:Record<string,number>):number[] {
@@ -28,8 +28,9 @@ function integrateBasis(f:(x:number)=>number[],a:number,b:number,tol:number,dept
 /** Endpoint coefficients are fixed zero: compact cubic epsilon2 is continuous at both cutoffs. */
 export function kkBasisAtEnergy(E:number,grid:number[]):{real:number[];imaginary:number[]} {
   const lo=grid[0],hi=grid.at(-1)!,n=grid.length;
-  const basis=(x:number)=>{const b=x<lo||x>hi?grid.map(()=>0):cubicBasis(x,grid);b[0]=0;b[n-1]=0;return b;};
-  const y=basis(E),breaks=[...new Set(cubicKnotVector(grid))];
+  const knots=cubicKnotVector(grid);
+  const basis=(x:number)=>{const b=x<lo||x>hi?grid.map(()=>0):cubicBasisWithKnots(x,knots,n);b[0]=0;b[n-1]=0;return b;};
+  const y=basis(E),breaks=[...new Set(knots)];
   const total=grid.map(()=>0);
   const f=(x:number)=>{const b=basis(x);
     if(Math.abs(x-E)<1e-9){const h=1e-5*Math.max(1,E),plus=basis(E+h),minus=basis(E-h);return y.map((v,i)=>.5*((plus[i]-minus[i])/(2*h)+v/(2*E)));}

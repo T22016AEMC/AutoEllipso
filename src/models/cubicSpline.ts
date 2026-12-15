@@ -21,3 +21,32 @@ export function cubicEvaluate(x: number, locations: number[], coefficients: numb
   if (coefficients.length !== locations.length) throw new Error('Spline coefficient count mismatch');
   return cubicBasis(x,locations).reduce((sum,b,i)=>sum+b*coefficients[i],0);
 }
+/**
+ * cubicBasis for a precomputed knot vector t = cubicKnotVector(locations), m = locations.length.
+ * Only the four entries that can be nonzero are evaluated (same formulas, same operand order as the
+ * full Cox–de Boor recursion above); the rest are exactly zero there, so they are filled with 0.
+ */
+export function cubicBasisWithKnots(x: number, t: number[], m: number): number[] {
+  const out: number[] = new Array(m).fill(0);
+  if (x <= t[0]) { out[0] = 1; return out; }
+  if (x >= t[t.length-1]) { out[m-1] = 1; return out; }
+  // The unique interval t[k] <= x < t[k+1]: the largest index with t[k] <= x (knots are nondecreasing).
+  let lo = 0, hi = t.length - 1;
+  while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (t[mid] <= x) lo = mid; else hi = mid; }
+  const k = lo;
+  // b[j] holds the order-p value of entry k-3+j (zero outside the support k-p..k).
+  let b0 = 0, b1 = 0, b2 = 0, b3 = 1;
+  for (let p = 1; p <= 3; p++) {
+    const f = (i: number, left: number, right: number): number =>
+      (t[i+p] === t[i] ? 0 : (x-t[i])/(t[i+p]-t[i])*left) +
+      (t[i+p+1] === t[i+1] ? 0 : (t[i+p+1]-x)/(t[i+p+1]-t[i+1])*right);
+    // entries k-p..k at order p; entry i needs order p-1 values of i and i+1.
+    const n0 = p >= 3 ? f(k-3, b0, b1) : 0;
+    const n1 = p >= 2 ? f(k-2, b1, b2) : 0;
+    const n2 = f(k-1, b2, b3);
+    const n3 = f(k, b3, 0);
+    b0 = n0; b1 = n1; b2 = n2; b3 = n3;
+  }
+  out[k-3] = b0; out[k-2] = b1; out[k-1] = b2; out[k] = b3;
+  return out;
+}
