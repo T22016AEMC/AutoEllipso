@@ -9,9 +9,11 @@ export interface SvdResult { u:number[][]; singularValues:number[]; v:number[][]
  */
 function jacobiColumns(a:number[][],rcond:number) {
   const m=a.length,n=a[0]?.length??0;
-  if(m<n||a.some(row=>row.length!==n||row.some(x=>!Number.isFinite(x)))||!Number.isFinite(rcond)||rcond<0)
-    throw new Error('SVD requires a finite rectangular matrix with m >= n and rcond >= 0');
-  const b=Array.from({length:n},(_,j)=>{const col=new Float64Array(m);for(let i=0;i<m;i++)col[i]=a[i][j];return col;});
+  const invalid=()=>new Error('SVD requires a finite rectangular matrix with m >= n and rcond >= 0');
+  if(m<n||!Number.isFinite(rcond)||rcond<0)throw invalid();
+  // One pass over the rows: shape and finiteness checks (same error) while filling the column arrays.
+  const b=Array.from({length:n},()=>new Float64Array(m));
+  for(let i=0;i<m;i++){const row=a[i];if(row.length!==n)throw invalid();for(let j=0;j<n;j++){const x=row[j];if(!Number.isFinite(x))throw invalid();b[j][i]=x;}}
   const v=Array.from({length:n},(_,j)=>{const col=new Float64Array(n);col[j]=1;return col;});
   let done=n<2,skipRun=0;
   // Pair statistics (alpha, beta, gamma) are the same left-to-right sums over i as always; they are only obtained

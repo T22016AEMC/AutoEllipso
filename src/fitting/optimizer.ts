@@ -86,6 +86,12 @@ export function centralDifferenceJacobian(variables:OptimizationVariable[],param
   return J;
 }
 
+/** True if any row has a length other than `width` (when given) or any nonfinite entry; plain loops instead of nested some(). */
+function malformedMatrix(rows:number[][],width?:number):boolean {
+  for(let i=0;i<rows.length;i++){const row=rows[i];if(width!==undefined&&row.length!==width)return true;for(let j=0;j<row.length;j++)if(!Number.isFinite(row[j]))return true;}
+  return false;
+}
+
 let lastUiYieldTime = 0;
 
 /**
@@ -214,13 +220,15 @@ export async function optimizeBoundedLM(
     unweightedJ=options.jacobianFn?options.jacobianFn(currentParams):centralDifferenceJacobian(variables,currentParams,params=>{
       const state=evaluateFullState(params);return [...state.expRes,...state.regRes];
     },i=>isAngularIdx(i,mExp));
-    if((options.jacobianFn||options.numericalSafety)&&(unweightedJ.length!==mResiduals||unweightedJ.some(row=>row.length!==variables.length||row.some(v=>!Number.isFinite(v)))))throw new Error('Invalid optimizer Jacobian');
+    if((options.jacobianFn||options.numericalSafety)&&(unweightedJ.length!==mResiduals||malformedMatrix(unweightedJ,variables.length)))throw new Error('Invalid optimizer Jacobian');
     }catch(e){if(!options.numericalSafety)throw e;diagnostic('jacobian',e,iter,currentParams);status='numerical_failure';break;}
     const J=unweightedJ.map((row,i)=>row.map(v=>v*currentState.rowWeights[i]));
 
     const mScale=Math.sqrt(mExp);
-    const g=variables.map((_,j)=>J.reduce((sum,row,i)=>sum+row[j]*currentResiduals[i],0)/mExp);
-    const diagonal=variables.map((_,j)=>J.reduce((sum,row)=>sum+row[j]**2,0)/mExp);
+    // Row-wise accumulation: every column sums its terms in the same ascending row order as the per-column reduce.
+    const gSum=new Float64Array(nParams),dSum=new Float64Array(nParams);
+    for(let i=0;i<J.length;i++){const row=J[i],r=currentResiduals[i];for(let j=0;j<nParams;j++){const x=row[j];gSum[j]+=x*r;dSum[j]+=x*x;}}
+    const g=Array.from(gSum,x=>x/mExp),diagonal=Array.from(dSum,x=>x/mExp);
 
     // Project gradient for active bound constraints:
     // If u_i == 0 and gradient points to u_i < 0 (i.e. -g_i < 0 => g_i > 0), or u_i == 1 and -g_i > 0 (g_i < 0)
@@ -250,7 +258,7 @@ export async function optimizeBoundedLM(
       for(let k=0;k<free.length;k++)augmented.push(free.map((j,l)=>l===k?Math.sqrt(lambda*(Math.max(1e-6,diagonal[j])+1e-4)):0));
       const rhs=[...currentResiduals.map(r=>-r/mScale),...free.map(()=>0)];
       let solved;
-      try{if(options.numericalSafety&&(augmented.some(row=>row.some(x=>!Number.isFinite(x)))||rhs.some(x=>!Number.isFinite(x))))throw new Error('Nonfinite linear system');try{solved=solveLeastSquaresSvd(augmented,rhs);}catch(e){if(!options.numericalSafety)throw e;diagnostic('SVD to QR',e,iter,currentParams);solved=solveLeastSquaresQr(augmented,rhs);}}catch(e){if(!options.numericalSafety)throw e;diagnostic('linear solve',e,iter,currentParams);status='numerical_failure';break;}
+      try{if(options.numericalSafety&&(malformedMatrix(augmented)||rhs.some(x=>!Number.isFinite(x))))throw new Error('Nonfinite linear system');try{solved=solveLeastSquaresSvd(augmented,rhs);}catch(e){if(!options.numericalSafety)throw e;diagnostic('SVD to QR',e,iter,currentParams);solved=solveLeastSquaresQr(augmented,rhs);}}catch(e){if(!options.numericalSafety)throw e;diagnostic('linear solve',e,iter,currentParams);status='numerical_failure';break;}
       truncatedSingularValues=Math.max(truncatedSingularValues,solved.truncated);
       const deltaU=variables.map(()=>0);
       free.forEach((j,k)=>deltaU[j]=solved.solution[k]);
