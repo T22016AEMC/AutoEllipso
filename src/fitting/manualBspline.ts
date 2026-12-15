@@ -1,5 +1,5 @@
 import type {Ambient,Layer,Substrate,EllipsometryDataPoint,FittingConfig,ParameterValue,AutomaticStartingRange} from '../types/ellipsometry';
-import {MANUAL_BSPLINE_ID,ManualBsplineModel,manualEnergyGrid,manualBasis,manualEpsilon,projectManualSeed,transparentMask} from '../models/manualBspline';
+import {MANUAL_BSPLINE_ID,ManualBsplineModel,manualEnergyGrid,manualBasis,manualEpsilon,manualEpsilonPlan,projectManualSeed,transparentMask} from '../models/manualBspline';
 import {HC_EV_NM,dielectricToRefractiveIndex} from '../models/base';
 import {Complex} from '../optics/complex';
 import {evaluateLayerOpticalConstants,evaluateSubstrateOpticalConstants} from '../solver/calculator';
@@ -33,17 +33,26 @@ export function manualMeasuredProblem(o:ManualBsplineOptions,p:Record<string,num
   return {...row.q,psiCalc:c.psiDeg,deltaCalc:c.deltaDeg};
  };
  const baselinePredictions=(d:number)=>groups.flatMap(g=>{const v=o.baseline(g.w);return g.points.map(row=>predict(g,row,d,v.n*v.n-v.k*v.k,2*v.n*v.k));});
- const predictions=(v:number[])=>{const d=apply(v);return groups.flatMap(g=>{const e=manualEpsilon(g.w,p,g.b);return g.points.map(row=>predict(g,row,d,e.eps1,e.eps2));});};
+ const predictions=(v:number[])=>{const d=apply(v),plan=manualEpsilonPlan(p);return groups.flatMap(g=>{const e=plan.at(g.w,g.b);return g.points.map(row=>predict(g,row,d,e.eps1,e.eps2));});};
  const residual=(v:number[])=>predictions(v).flatMap(q=>measurementResidual(q.psiCalc,q.deltaCalc,q,objective));
- const jacobian=(v:number[])=>{const d=apply(v),result:number[][]=[];
+ // Per-variable derivative recipe (chain rule through the linear dielectric basis); fixed for the life of the problem.
+ const nv=variables.length,kind=new Int8Array(nv),slot=new Int32Array(nv),scale=new Float64Array(nv),d0=new Float64Array(nv),d1=new Float64Array(nv);
+ variables.forEach((x,j)=>{scale[j]=x.max-x.min;slot[j]=+x.id.slice(3);kind[j]=x.id.startsWith('e2_')?1:x.id.startsWith('e1_')?2:x.id==='eps_inf'?3:x.id==='uv_A'?4:x.id==='ir_A'?5:0;});
+ const jacobian=(v:number[])=>{const d=apply(v),result:number[][]=[],plan=manualEpsilonPlan(p);
   const difference=(a:number[],b:number[],denom:number)=>a.map((x,i)=>(objective==='psiDelta'&&i===1?circularDifferenceDeg(x,b[i]):x-b[i])/denom);
-  for(const g of groups){const E=HC_EV_NM/g.w,e=manualEpsilon(g.w,p,g.b),h1=1e-5*Math.max(1,Math.abs(e.eps1)),h2=1e-5*Math.max(1,e.eps2),hD=Math.max(1e-5,1e-5*Math.abs(d));
+  for(const g of groups){const E=HC_EV_NM/g.w,e=plan.at(g.w,g.b),h1=1e-5*Math.max(1,Math.abs(e.eps1)),h2=1e-5*Math.max(1,e.eps2),hD=Math.max(1e-5,1e-5*Math.abs(d));
    const dPlus=Math.min(variables[0].max,d+hD),dMinus=Math.max(variables[0].min,d-hD);
-   const derivatives=variables.map(x=>x.id.startsWith('e2_')?[p._kk?g.b.real[+x.id.slice(3)]:0,g.b.imaginary[+x.id.slice(3)]]:x.id.startsWith('e1_')?[g.b.real[+x.id.slice(3)],0]:x.id==='eps_inf'?[1,0]:x.id==='uv_A'?[1/(p._uvEnergy**2-E**2),0]:x.id==='ir_A'?[-1/E**2,0]:[0,0]);
+   for(let j=0;j<nv;j++){const k=kind[j];
+    if(k===1){d0[j]=p._kk?g.b.real[slot[j]]:0;d1[j]=g.b.imaginary[slot[j]];}
+    else if(k===2){d0[j]=g.b.real[slot[j]];d1[j]=0;}
+    else if(k===3){d0[j]=1;d1[j]=0;}
+    else if(k===4){d0[j]=1/(p._uvEnergy**2-E**2);d1[j]=0;}
+    else if(k===5){d0[j]=-1/E**2;d1[j]=0;}
+    else{d0[j]=0;d1[j]=0;}}
    for(const row of g.points){const r=(d:number,a:number,b:number)=>{const q=predict(g,row,d,a,b);return measurementResidual(q.psiCalc,q.deltaCalc,q,objective);};
     const da=difference(r(d,e.eps1+h1,e.eps2),r(d,e.eps1-h1,e.eps2),2*h1),db=e.eps2>=h2?difference(r(d,e.eps1,e.eps2+h2),r(d,e.eps1,e.eps2-h2),2*h2):difference(r(d,e.eps1,e.eps2+h2),r(d,e.eps1,e.eps2),h2);
     const dd=dPlus>dMinus?difference(r(dPlus,e.eps1,e.eps2),r(dMinus,e.eps1,e.eps2),dPlus-dMinus):da.map(()=>0);
-    for(let k=0;k<da.length;k++)result.push(variables.map((x,j)=>(j===0?dd[k]:da[k]*derivatives[j][0]+db[k]*derivatives[j][1])*(x.max-x.min)));
+    for(let k=0;k<da.length;k++){const out=new Array<number>(nv);for(let j=0;j<nv;j++)out[j]=(j===0?dd[k]:da[k]*d0[j]+db[k]*d1[j])*scale[j];result.push(out);}
    }
   }
   return result;

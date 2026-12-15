@@ -50,6 +50,42 @@ export function manualEpsilon(w:number,p:Record<string,number>,basis=manualBasis
  if(![eps1,eps2].every(Number.isFinite))throw new Error('B-spline 介電函數非有限值');
  return {eps1,eps2};
 }
+const supportRanges=new WeakMap<object,{r0:number;r1:number;i0:number;i1:number}>();
+/** Half-open index ranges [r0,r1) / [i0,i1) outside which the real / imaginary basis entries are exactly zero (cached rows are never mutated). */
+function basisSupport(basis:{real:number[];imaginary:number[]}) {
+ let s=supportRanges.get(basis);if(s)return s;
+ const first=(a:number[])=>{let i=0;while(i<a.length&&a[i]===0)i++;return i;},last=(a:number[])=>{let i=a.length;while(i>0&&a[i-1]===0)i--;return i;};
+ s={r0:first(basis.real),r1:last(basis.real),i0:first(basis.imaginary),i1:last(basis.imaginary)};supportRanges.set(basis,s);return s;
+}
+/**
+ * manualEpsilon for one fixed coefficient set evaluated at many wavelengths: the coefficient checks and the string-keyed
+ * lookups happen once (on first use, same errors in the same order), and only basis entries that can be nonzero are summed
+ * (the skipped terms are products with an exact zero, which leave the running sums unchanged). Same result as manualEpsilon.
+ */
+export function manualEpsilonPlan(p:Record<string,number>) {
+ let e2:Float64Array|undefined,e1:Float64Array|undefined,fallback=false;
+ const prepare=()=>{
+  const n=p._count,transparent=transparentMask(p);e2=new Float64Array(n);e1=new Float64Array(n);
+  for(let i=0;i<n;i++) {
+   const v=p['e2_'+i]??0;
+   if(!Number.isFinite(v)||(p._forcePositive!==0&&v<0)||((i<2||i>=n-2)&&v!==0))throw new Error('ε2 係數須非負，兩端各兩個tie-off固定0');
+   if(transparent[i]&&v!==0)throw new Error('透明區重疊的 ε2 係數須固定0');
+   e2[i]=v;
+   if(!p._kk){const u=p['e1_'+i]??0;if(!Number.isFinite(u))fallback=true;e1[i]=u;}
+  }
+  if(p._kk&&!(p.eps_inf>=.01&&p.ir_A>=0&&(p._revision>=3||p.uv_A>=0&&p._uvEnergy>p['_E'+(n-1)])))throw new Error('ε／KK 的背景/帶外極點無效');
+ };
+ return {at(w:number,basis:{real:number[];imaginary:number[]}) {
+  if(!e2)prepare();
+  if(fallback)return manualEpsilon(w,p,basis);
+  const E=HC_EV_NM/w,a=e2!,b=e1!,sp=basisSupport(basis),re=basis.real,im=basis.imaginary;let eps1=p._kk?p.eps_inf:0,eps2=0;
+  for(let i=sp.i0;i<sp.i1;i++)eps2+=a[i]*im[i];
+  if(p._kk){for(let i=sp.r0;i<sp.r1;i++)eps1+=a[i]*re[i];}else{for(let i=sp.r0;i<sp.r1;i++)eps1+=b[i]*re[i];}
+  if(p._kk)eps1+=(p._revision>=3?0:p.uv_A/(p._uvEnergy**2-E**2))-p.ir_A/E**2;
+  if(![eps1,eps2].every(Number.isFinite))throw new Error('B-spline 介電函數非有限值');
+  return {eps1,eps2};
+ }};
+}
 export const ManualBsplineModel:ModelDefinition={id:MANUAL_BSPLINE_ID,name:'B-spline（手冊方法，ε／KK）',type:'custom',description:'Automatic internal cubic dielectric spline; resolution controls energy-uniform nodes; no smoothing penalty.',reference:'CompleteEASE v3.65 §7.5 pp161–165',equation:'ε2=Σ c B; ε1=ε∞+KK(ε2)−IR/E², or independent ε1 spline',parameters:[],version:'manual-3c',fitSupported:false,isVerified:false,validRange:{minWavelengthNm:1,maxWavelengthNm:1e7},calculateEpsilon:manualEpsilon,calculate:(w,p)=>{const e=manualEpsilon(w,p);const nk=dielectricToRefractiveIndex(e.eps1,e.eps2);return {...nk,k:e.eps2<0?-nk.k:nk.k};},calculateN:(w,p)=>ManualBsplineModel.calculate(w,p).n,calculateK:(w,p)=>ManualBsplineModel.calculate(w,p).k};
 
 /** Projection is initialization only. No reference n/k enters any measured-data residual. */
