@@ -8,8 +8,9 @@
  */
 import { lstsq } from './linalg';
 
-export interface KkCheck { maxDevN: number; rmsDevN: number }
-const EDGE_LO_EV = 0.1, EDGE_HI_EV = 0.3;
+/** checked = false: the fitted range is too narrow for the check (fewer than MIN_INNER grid points away from the edges). */
+export interface KkCheck { maxDevN: number; rmsDevN: number; checked: boolean }
+const EDGE_LO_EV = 0.1, EDGE_HI_EV = 0.3, MIN_INNER = 10;
 
 /** n, k given on an energy grid (any order). */
 export function kkDeviation(E: ArrayLike<number>, n: ArrayLike<number>, k: ArrayLike<number>): KkCheck {
@@ -38,6 +39,7 @@ export function kkDeviation(E: ArrayLike<number>, n: ArrayLike<number>, k: Array
   });
   // the truncated integral has a logarithmic edge artefact: compare only inside the range
   const inner = G.map((x, i) => i).filter(i => G[i] >= lo + EDGE_LO_EV && G[i] <= hi - EDGE_HI_EV);
+  if (inner.length < MIN_INNER) return { maxDevN: 0, rmsDevN: 0, checked: false };
   const diff = inner.map(i => e1[i] - kk1[i]), X = inner.map(i => G[i]);
   let best: KkCheck | null = null;
   for (const dh of [0.3, 0.6, 1, 2, 4, 8]) {
@@ -47,9 +49,9 @@ export function kkDeviation(E: ArrayLike<number>, n: ArrayLike<number>, k: Array
     if (!c) continue;
     const dev = X.map((x, q) => (diff[q] - (c[0] + c[1] / (x * x) + c[2] / (Eh * Eh - x * x))) / (2 * Math.max(0.5, N[inner[q]][0])));
     const maxDevN = Math.max(...dev.map(Math.abs)), rmsDevN = Math.sqrt(dev.reduce((a, b) => a + b * b, 0) / dev.length);
-    if (!best || rmsDevN < best.rmsDevN) best = { maxDevN, rmsDevN };
+    if (!best || rmsDevN < best.rmsDevN) best = { maxDevN, rmsDevN, checked: true };
   }
-  return best ?? { maxDevN: Infinity, rmsDevN: Infinity };
+  return best ?? { maxDevN: Infinity, rmsDevN: Infinity, checked: true };
 }
 
 /** Largest |Δn| between neighbouring data wavelengths, per 0.01 eV. */

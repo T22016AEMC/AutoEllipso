@@ -1,12 +1,12 @@
 /**
- * Path-based routing for the three top-level pages. No router library: the site only has three routes and every
- * route is served by the same index.html (Cloudflare Workers assets: not_found_handling = single-page-application).
+ * Path-based routing. No router library: every route is served by the same index.html (Cloudflare Workers assets:
+ * not_found_handling = single-page-application). Root.tsx turns the route into a tab of the single entry page:
  *
- *   /              → home (two entries, each opens in a new tab)
- *   /completeease  → the existing CompleteEASE application (App.tsx), unchanged
- *   /semilab       → the independent Semilab (SEA) page
- *   anything else  → the CompleteEASE application. Legacy deep links such as /validation/direct-link used to open the
- *                    app directly, so they keep doing so (no redirect, the URL is preserved).
+ *   /              → 自動擬合 (or the tab named in the hash: #manual, #before-after, #advanced)
+ *   /completeease  → 手動擬合 (the existing CompleteEASE application, manual mode)
+ *   /semilab       → 前 → 後 (the existing Semilab before/after page and material manager)
+ *   anything else  → 進階工具 (the full CompleteEASE application). Legacy deep links such as /validation/direct-link
+ *                    used to open that application directly, so they keep doing so (the URL is preserved).
  */
 export type Route = 'home' | 'completeease' | 'semilab';
 

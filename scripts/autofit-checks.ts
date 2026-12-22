@@ -237,6 +237,23 @@ if (!only) {
   // ── C: AOI offset ──
   const c = cfg.aoiCase;
   evaluate(`C-weak1-aoi`, 'C', synth(weakNk, c.thicknessNm, inWeak, seed(c.thicknessNm, 5), c.offsetDeg), weakNk, c.thicknessNm, { dTolPct: 0.5, nkTol: 0, nkFrom: 215, aoiShift: true, heightOnly: true });
+  // ── warnings on purpose-made narrow fits (synthetic transparent film) ──
+  {
+    const dT = Math.max(...cfg.transparent75), pts = synth(tr, dT, grid1, seed(dT, 4));
+    // 40 nm of a thick film: thickness orders cannot be told apart → the thickness warning must name an answer within 1 % of the truth
+    const a = autofit(pts, { fitMinNm: 600, fitMaxNm: 640, transparentMinNm: 600 });
+    const tw = a.warnings.find(w => w.code === 'thickness');
+    const near = (d: number) => Math.abs(d - dT) <= 0.01 * dT;
+    const named = !!tw && (tw.message.match(/\d+(\.\d+)? nm/g) ?? []).some(s => near(parseFloat(s)));
+    const okA = !!tw && (near(a.thicknessNm) || named);
+    console.log(`${okA ? 'pass  ' : 'FAIL  '} warn-thickness          d ${a.thicknessNm.toFixed(2)} (true ${dT}) MSE ${a.mse.toFixed(3)} 警示：${a.warnings.map(w => w.message).join(' / ') || '無'}`);
+    if (!okA) process.exitCode = 1;
+    // a range too narrow for the KK check: no KK verdict either way, a note instead
+    const b = autofit(pts, { fitMinNm: 700, fitMaxNm: 760, transparentMinNm: 700 });
+    const okB = !b.kk.checked && !b.warnings.some(w => w.code === 'kk') && b.notes.some(n => n.includes('Kramers–Kronig'));
+    console.log(`${okB ? 'pass  ' : 'FAIL  '} kk-not-checked          d ${b.thicknessNm.toFixed(2)} MSE ${b.mse.toFixed(3)} 警示 ${b.warnings.map(w => w.code).join(',') || '無'}；${b.notes.join(' / ')}`);
+    if (!okB) process.exitCode = 1;
+  }
   // truth KK deviation (to show the check passes on the true n/k)
   const H = 1239.841984;
   for (const [name, t] of [['reference', refNk], ['weak', weakNk], ['transparent', tr]] as const) {

@@ -22,6 +22,8 @@ import {
 } from '../data/csvParser';
 import { ExperimentDataset } from '../types/ellipsometry';
 
+import { looksLikeSe, readSeFile, seToCsv, type SeFile } from '../autofit/seFile';
+
 interface CsvImportModalProps {
   isOpen: boolean;
   onClose: () => void;
@@ -51,6 +53,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
   });
   const [useFixedAngle, setUseFixedAngle] = useState<boolean>(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [seInfo, setSeInfo] = useState<SeFile | null>(null);
 
   // Sample default CSVs for demonstration
   const loadSampleCsv = () => {
@@ -150,15 +153,21 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     if (!file) return;
 
     setFilename(file.name);
+    setSeInfo(null);
     const sequence=++readSequence.current;
-    const reader = new FileReader();
-    reader.onerror=()=>setErrorMsg('無法讀取 CSV 檔案');
-    reader.onload = (event) => {
+    // Bytes first: a CompleteEASE binary .SE file must never be decoded as text.
+    file.arrayBuffer().then(buf => {
       if(sequence!==readSequence.current)return;
-      const content = event.target?.result as string;
-      setCsvRawText(content);
-    };
-    reader.readAsText(file);
+      if (looksLikeSe(buf) || /\.se$/i.test(file.name)) {
+        try {
+          const se = readSeFile(buf);
+          setSeInfo(se);
+          setCsvRawText(seToCsv(se));
+        } catch (err) { setCsvRawText(''); setErrorMsg(err instanceof Error ? err.message : String(err)); }
+        return;
+      }
+      setCsvRawText(new TextDecoder('utf-8').decode(buf));
+    }, () => setErrorMsg('無法讀取 CSV 檔案'));
   };
 
   const handleExecuteImport = () => {
@@ -227,6 +236,11 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-4 overflow-y-auto space-y-4 flex-1">
+          {seInfo && (() => { const a = [...new Set(seInfo.points.map(p => p.aoiDeg))]; return (
+            <div data-testid="ce-se-info" className="rounded border border-cyan-800 bg-cyan-950/40 p-2 text-cyan-100">
+              CompleteEASE .SE：角度 {a.map(x => `${x}°`).join('、')}；波長 {seInfo.wavelengthNm[0].toFixed(1)}–{seInfo.wavelengthNm[seInfo.wavelengthNm.length - 1].toFixed(1)} nm；{seInfo.points.length} 筆；量測時間 {seInfo.measuredAt ?? '（檔內沒有）'}。檔內先前的擬合參數不匯入。
+              <button type="button" data-testid="ce-se-csv" className="ml-2 underline" onClick={() => { const b = new Blob(['\uFEFF' + seToCsv(seInfo)], { type: 'text/csv;charset=utf-8' }); const u = URL.createObjectURL(b); const el = document.createElement('a'); el.href = u; el.download = filename.replace(/\.[^.]+$/, '') + '_Psi_Delta.csv'; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(u), 1000); }}>Ψ/Δ 另存 CSV</button>
+            </div>); })()}
           {/* File Picker or Paste */}
           <div className="flex flex-col sm:flex-row items-center gap-3">
             <label className="flex-1 w-full border-2 border-dashed border-slate-700 hover:border-cyan-500 rounded-lg p-4 flex items-center justify-center space-x-3 cursor-pointer bg-slate-800/40 hover:bg-slate-800/80 transition-all">
@@ -240,8 +254,9 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                 </span>
               </div>
               <input
+                data-testid="ce-csv-file"
                 type="file"
-                accept=".csv,.txt,.dat"
+                accept=".csv,.txt,.dat,.se,.SE"
                 onChange={handleFileUpload}
                 className="hidden"
               />

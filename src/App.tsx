@@ -56,7 +56,9 @@ import { useBrowserCompute } from './hooks/useBrowserCompute';
 import { downloadValidationReport } from './data/validationReport';
 import type { Progress } from './workers/protocol';
 
-export default function App() {
+/** variant 'manualOnly': the 「手動擬合」 tab — starts in manual mode and hides the old automatic mode (it lives under 進階工具). */
+export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOnly' } = {}) {
+  const manualOnly = variant === 'manualOnly';
   // Initialize with standard 100 nm SiO2 on Si benchmark sample
   const compute = useBrowserCompute(() => location.hash==='#empty'?createUserProject():createSiO2OnSiProject());
   const [oxideNotice,setOxideNotice]=useState('');
@@ -76,8 +78,8 @@ export default function App() {
   const [testsModalOpen, setTestsModalOpen] = useState(false);
   const [strategyModalOpen, setStrategyModalOpen] = useState(false);
   const [resultModalOpen, setResultModalOpen] = useState(false);
-  const [mode, setMode] = useState<'automatic' | 'manual'>('automatic');
-  const [manualVisited, setManualVisited] = useState(false);
+  const [mode, setMode] = useState<'automatic' | 'manual'>(manualOnly ? 'manual' : 'automatic');
+  const [manualVisited, setManualVisited] = useState(manualOnly);
   const [manualStage, setManualStage] = useState<number | null>(null);
   const [manualProgress, setManualProgress] = useState<WorkflowProgress | null>(null);
   const changeMode = (next: 'automatic' | 'manual') => {
@@ -541,6 +543,7 @@ export default function App() {
         isFitting={isFitting || compute.busy}
         mode={mode}
         onModeChange={changeMode}
+        manualOnly={manualOnly}
         onNewProject={handleNewProject}
         onOpenProject={handleOpenProjectClick}
         onSaveProject={handleSaveProject}

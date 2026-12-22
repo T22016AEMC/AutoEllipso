@@ -13,7 +13,7 @@
 import { CAUCHY_A_BOUNDS, CauchyResult, fitCauchy } from './cauchy';
 import { psiDeltaFromNcs } from './kernel';
 import { HC, Problem } from './problem';
-import { kkDeviation, maxJump } from './reliability';
+import { KkCheck, kkDeviation, maxJump } from './reliability';
 import { runSpline, splineAt, SplineRun, Stopped } from './spline';
 import { fminbound } from './fminbound';
 import { findPeaks } from './peaks';
@@ -37,7 +37,7 @@ const cauchyBad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || atBound(c
 
 export interface Hooks { onProgress?: (p: AutofitProgress) => void; shouldStop?: () => boolean }
 
-interface Candidate { run: SplineRun; source: string; kk: { maxDevN: number; rmsDevN: number } }
+interface Candidate { run: SplineRun; source: string; kk: KkCheck }
 
 export function autofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooks: Hooks = {}): AutofitResult {
   const t0 = Date.now();
@@ -129,7 +129,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   const cands: Candidate[] = runs.map(r => ({ run: r, source: `視窗 ${r.window} nm／節點 ${r.dE} eV`, kk: kkOf(r) }));
   const pick = (): Candidate => cands.reduce((a, b) => (b.run.mse < a.run.mse ? b : a));
   let chosen = pick();
-  const consistent = (c: Candidate) => c.kk.maxDevN <= LIMITS.kkMaxDevN;
+  const consistent = (c: Candidate) => !c.kk.checked || c.kk.maxDevN <= LIMITS.kkMaxDevN;
   const dE0 = settings[0][1];
   const addCandidate = (r: SplineRun, source: string): Candidate => { const c = { run: r, source, kk: kkOf(r) }; cands.push(c); return c; };
   const fromRun = (r: SplineRun) => ({ n: (E: number) => splineAt(r.grid, r.n, E), k: (E: number) => splineAt(r.grid, r.k, E), d: r.d });
@@ -185,6 +185,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     return { wavelengthNm: p.wavelengthNm, aoiDeg: p.aoiDeg, psiExp: p.psiDeg, deltaExp: p.deltaDeg, psiCalc: m.psi, deltaCalc: dc };
   });
   const kk = chosen.kk;
+  if (!kk.checked) notes.push('擬合波長範圍太窄（扣除兩端後不到 0.1 eV），沒有做 Kramers–Kronig 檢查，n/k 是否唯一無法由此確認。');
   progress('完成', 1);
   return {
     thicknessNm: r.d, thicknessUndetermined, thicknessFixed: !!fixedD, mse: r.mse, aoiShiftDeg: shift,
@@ -196,7 +197,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     settings: { windowNm: r.window, nodeSpacingEv: r.dE },
     nodes: r.grid.K,
     candidates: cands.map(c => ({ thicknessNm: c.run.d, mse: c.run.mse, kkDev: c.kk.maxDevN, peakK: Math.max(0, ...c.run.kOnGrid), source: c.source })),
-    kk: { maxDevN: kk.maxDevN, rmsDevN: kk.rmsDevN, consistent: consistent(chosen) },
+    kk: { maxDevN: kk.maxDevN, rmsDevN: kk.rmsDevN, consistent: consistent(chosen), checked: kk.checked },
     maxJumpN: jump,
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: opt,
   };

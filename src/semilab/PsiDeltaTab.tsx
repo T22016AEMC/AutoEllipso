@@ -49,6 +49,8 @@ function kPeakOfModel(model: SemilabModel, lo: number, hi: number): { wl: number
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const fmt = (v: number | null | undefined, digits = 6) => v === null || v === undefined || !Number.isFinite(v) ? '—' : String(Number(v.toPrecision(digits)));
 
+const HIDDEN_CAUCHY = ['D', 'E', 'F'];
+
 export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabState['sites'], shared: SemilabState['shared']) => void }) {
   const [state, setState] = useState<SemilabState>(loadState);
   const stateRef = useRef(state);
@@ -480,7 +482,8 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
                       {Array.from({ length: SELLMEIER_MAX_TERMS }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>}
                   </div>
                   <div className="sl-osc-params">
-                    {block.specs.map(spec => (
+                    {/* Cauchy D, E, F (k terms) are not shown; they stay 0. Shown only if a loaded state has a non-zero or fitted one. */}
+                    {block.specs.filter(spec => !(block.name === 'cauchy' && HIDDEN_CAUCHY.includes(spec.key) && film.cauchy.values[spec.key] === 0 && !film.cauchy.fit[spec.key])).map(spec => (
                       <div className="sl-param" key={spec.key}>
                         <span>{spec.label}{spec.unit ? ` (${spec.unit})` : ''}</span>
                         <span className="row">

@@ -1,0 +1,24 @@
+.uf-page { padding: 10px 24px 32px; }
+.uf-header { margin-bottom: 10px !important; flex-wrap: nowrap; }
+.uf-header img { height: 30px !important; }
+.uf-tabs { flex: 1; margin-bottom: 0 !important; align-items: flex-end; }
+.uf-tabs .uf-spacer { flex: 1; }
+.uf-tabs .uf-advanced-tab { background: transparent; color: var(--text-muted); font-size: 12px; }
+.uf-subtabs { margin-bottom: 10px; }
+.uf-subtabs button { padding: 5px 14px; font-size: 12px; }
+.uf-fileinfo { margin-top: 6px; font-size: 12px; line-height: 1.6; }
+.uf-advanced fieldset .sl-fields label { white-space: nowrap; }
+/* the embedded CompleteEASE application keeps its own (dark) layout */
+.uf-ce { margin: 0 -24px; }
+.uf-ce .app-toolbar { position: static; }
+/* phones / narrow windows: no horizontal scrolling */
+.uf-tabs { min-width: 0; }
+.uf-advanced select { max-width: 100%; }
+@media (max-width: 640px) {
+  .uf-page { padding: 8px 8px 24px; }
+  .uf-header { flex-wrap: wrap; gap: 8px; }
+  .uf-tabs { flex-wrap: wrap; }
+  .uf-tabs button { padding: 6px 10px; }
+  .uf-advanced fieldset .sl-fields label { white-space: normal; }
+  .uf-ce { margin: 0 -8px; }
+}

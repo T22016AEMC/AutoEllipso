@@ -60,7 +60,8 @@ export interface AutofitResult {
   nodes: number;
   /** Alternative solutions considered (thickness, MSE, KK deviation), for the summary. */
   candidates: { thicknessNm: number; mse: number; kkDev: number; peakK: number; source: string }[];
-  kk: { maxDevN: number; rmsDevN: number; consistent: boolean };
+  /** checked = false: range too narrow for the Kramers–Kronig check (it then neither passes nor fails a candidate). */
+  kk: { maxDevN: number; rmsDevN: number; consistent: boolean; checked: boolean };
   maxJumpN: number;
   warnings: AutofitWarning[];
   /** Things done automatically that are not problems (e.g. transparent region moved). */

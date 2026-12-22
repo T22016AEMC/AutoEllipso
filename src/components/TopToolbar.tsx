@@ -42,6 +42,8 @@ interface TopToolbarProps {
   onOpenModelLibrary: () => void;
   onOpenTestsModal: () => void;
   onOpenStrategyModal: () => void;
+  /** Manual-only page: the automatic/manual mode tabs are not shown. */
+  manualOnly?: boolean;
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -61,6 +63,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenModelLibrary,
   onOpenTestsModal,
   onOpenStrategyModal,
+  manualOnly = false,
 }) => {
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
@@ -264,7 +267,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Shared navigation stays available while either worker job is running. */}
       <div className="toolbar-fitting-controls flex items-center space-x-2">
-        <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
+        {!manualOnly && <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
           onKeyDown={event => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
@@ -278,7 +281,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <button type="button" id="manual-mode-tab" role="tab" aria-selected={mode === 'manual'}
             aria-controls="manual-mode-panel" tabIndex={mode === 'manual' ? 0 : -1}
             onClick={() => onModeChange('manual')}>CompleteEASE 手動擬合</button>
-        </div>
+        </div>}
 
         {/* Strategy & Options Button */}
         <button
