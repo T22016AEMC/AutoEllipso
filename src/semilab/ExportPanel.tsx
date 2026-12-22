@@ -45,20 +45,20 @@ export function ExportPanel({ state, onNote }: Props) {
 
   return (
     <section className="sl-card" style={{ marginTop: 16 }} aria-label="匯出" data-testid="sl-export">
-      <h2>匯出（SEA 格式）</h2>
+      <h2>下載（SEA 格式）</h2>
       <div className="sl-fields">
         <strong>E-FIT-NK</strong>
-        <label>site <select aria-label="匯出 NK 的 site" value={nkIndex} onChange={e => setNkSite(Number(e.target.value))}>
+        <label>site <select aria-label="下載 NK 的 site" value={nkIndex} onChange={e => setNkSite(Number(e.target.value))}>
           {state.sites.map((s, i) => <option key={i} value={i}>site {s.no}</option>)}
         </select></label>
-        <button id="sl-export-nk" onClick={exportNk}>匯出 E-FIT-NK.csv</button>
+        <button id="sl-export-nk" onClick={exportNk}>下載 E-FIT-NK.csv</button>
         <span className="sl-muted">波長由大到小；格點：{state.seaNk ? `已載入 SEA n/k（${state.seaNk.wavelengthNm.length} 點）` : '預設 947 點等距'}</span>
       </div>
       <div className="sl-fields" style={{ marginTop: 12 }}>
         <strong>E-FIT</strong>
         <label><input type="radio" name="sl-efit-source" checked={source === 'program'} onChange={() => setSource('program')} /> 程式擬合結果（{programCount} 個 site 有結果）</label>
         <label><input type="radio" name="sl-efit-source" disabled={!seaAvailable} checked={source === 'sea'} onChange={() => setSource('sea')} /> SEA 匯入原值{seaAvailable ? '' : '（需先匯入 E-FIT.csv）'}</label>
-        <button id="sl-export-efit" onClick={exportEFit}>匯出 E-FIT.csv</button>
+        <button id="sl-export-efit" onClick={exportEFit}>下載 E-FIT.csv</button>
         {custom && source === 'program' && <span className="sl-st-warn" data-testid="sl-custom-columns">{CUSTOM_COLUMNS_NOTE}</span>}
       </div>
       <div className="sl-muted" style={{ marginTop: 6, fontSize: 11, lineHeight: 1.6 }}>
