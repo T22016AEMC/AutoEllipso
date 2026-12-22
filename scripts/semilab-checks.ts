@@ -729,6 +729,7 @@ import { fitSiteCurve as uFitSiteCurve } from '../src/semilab/siteFit';
 import { fitStructureDifferences } from '../src/semilab/material';
 import { autoFit } from '../src/semilab/autoFit';
 import { defaultParams } from '../src/semilab/state';
+import { classifyFile, pairBeforeAfter, parsePsiDeltaFile, wrongFileMessage } from '../src/semilab/fileImport';
 
 const U_OUT = '.qa/semilab_ui_models_20261222/';
 fs.mkdirSync(U_OUT, { recursive: true });
@@ -1042,6 +1043,73 @@ await guard('U4', async () => {
     }
   }
   uDetails.U4 = rows;
+});
+
+// U6. Ψ/Δ import: nm, eV, µm, no AOI column, unrecognised header (must ask for the columns), several sites / files; wrong files.
+await guard('U6', () => {
+  const m = uModel('cauchy', 300);
+  const wl = wavelengthGrid(300, 900, 5), sim = simulate(m, wl);
+  const lines = (fmtX: (w: number) => string, head: string | null, aoi: boolean, site?: (i: number) => string) =>
+    [...(head ? [head] : []), ...wl.map((w, i) => [...(site ? [site(i)] : []), fmtX(w), sim.psi[i].toFixed(6), sim.delta[i].toFixed(6), ...(aoi ? ['75'] : [])].join(','))].join('\n');
+  const ok = (r: ReturnType<typeof parsePsiDeltaFile>) => { if (r.status !== 'ok') throw new Error(`預期可讀，得到 needsMapping：${r.reason}`); return r; };
+  const maxDiff = (pts: MeasuredPoint[]) => Math.max(...pts.map((p, i) => Math.max(Math.abs(p.wavelengthNm - wl[i]), Math.abs(p.psi - Number(sim.psi[i].toFixed(6))))));
+  const nm = ok(parsePsiDeltaFile(lines(w => w.toFixed(4), 'Wavelength (nm),Psi (deg),Delta (deg),AOI (deg)', true), 'a.csv'));
+  record('U6a', 'Ψ/Δ 匯入：波長 nm、有 AOI 欄', `${nm.sites.length} 個 site，${nm.sites[0].data.points.length} 點，AOI ${nm.sites[0].data.aoiOptions.join('、')}；最大差 ${maxDiff(nm.sites[0].data.points).toExponential(1)}`, '1 site、121 點、AOI 75、差 < 1e-6',
+    nm.sites.length === 1 && nm.sites[0].data.points.length === wl.length && nm.hasAoi && nm.columns.unit === 'nm' && maxDiff(nm.sites[0].data.points) < 1e-6);
+  const ev = ok(parsePsiDeltaFile(lines(w => (HC_EV_NM / w).toPrecision(15), 'Energy (eV),Psi,Delta', false), 'b.csv'));
+  const evPts = [...ev.sites[0].data.points];
+  record('U6b', 'Ψ/Δ 匯入：能量 eV、沒有 AOI 欄', `單位 ${ev.columns.unit}，hasAoi ${ev.hasAoi}，最大差 ${maxDiff(evPts).toExponential(1)}`, '換成 nm 後與原波長相同，沒有 AOI（介面用 75° 可改）',
+    ev.columns.unit === 'eV' && !ev.hasAoi && evPts.every(p => p.aoi === undefined) && maxDiff(evPts) < 1e-6);
+  const um = ok(parsePsiDeltaFile(lines(w => (w / 1000).toFixed(7), 'Wavelength (µm),Ψ,Δ', false), 'c.csv'));
+  record('U6c', 'Ψ/Δ 匯入：波長 µm', `單位 ${um.columns.unit}，最大差 ${maxDiff(um.sites[0].data.points).toExponential(1)}`, '單位 µm，差 < 1e-6', um.columns.unit === 'um' && maxDiff(um.sites[0].data.points) < 1e-6);
+  const unk = parsePsiDeltaFile(lines(w => w.toFixed(4), 'col1,col2,col3', false), 'd.csv');
+  const noHead = parsePsiDeltaFile(lines(w => w.toFixed(4), null, false), 'e.csv');
+  const mapped = unk.status === 'needsMapping' ? ok(parsePsiDeltaFile(lines(w => w.toFixed(4), 'col1,col2,col3', false), 'd.csv', { x: 0, unit: 'nm', psi: 1, delta: 2, aoi: null, site: null })) : null;
+  record('U6d', 'Ψ/Δ 匯入：欄名認不出／沒有標題列', `認不出：${unk.status}（預覽 ${unk.status === 'needsMapping' ? unk.preview.length : 0} 列）；沒有標題：${noHead.status}；指定欄位後：${mapped ? `${mapped.sites[0].data.points.length} 點` : '—'}`,
+    '兩者都要求指定欄位（不猜）；指定後可讀', unk.status === 'needsMapping' && noHead.status === 'needsMapping' && unk.preview.length > 1 && !!mapped && maxDiff(mapped.sites[0].data.points) < 1e-6);
+  const multi = ok(parsePsiDeltaFile(lines(w => w.toFixed(4), 'Site,Wavelength (nm),Psi,Delta', false, i => `P${(i % 3) + 1}`), 'f.csv'));
+  const pts = multi.sites.map(s => s.data.points.length);
+  const two = [ok(parsePsiDeltaFile(lines(w => w.toFixed(4), 'Wavelength (nm),Psi,Delta', false), 'g1.csv')), ok(parsePsiDeltaFile(lines(w => w.toFixed(4), 'Wavelength (nm),Psi,Delta', false), 'g2.csv'))];
+  record('U6e', 'Ψ/Δ 匯入：site 欄分成多點；多檔各一點；點數不固定', `site 欄：${multi.sites.length} 個 site（${pts.join('、')} 點）；兩個檔：${two.map(t => t.sites.length).join('＋')} 個 site`,
+    'site 欄 3 個 site；每檔 1 個 site', multi.sites.length === 3 && pts.reduce((a, b) => a + b, 0) === wl.length && two.every(t => t.sites.length === 1));
+  // wrong files
+  const nkText = 'Wavelength (nm),n,k\n' + wl.map(w => `${w},1.5,0`).join('\n');
+  const matJson = JSON.stringify({ format: 'autoellipso-semilab-material', version: 1, material: {} });
+  const psiText = lines(w => w.toFixed(4), 'Wavelength (nm),Psi,Delta', false);
+  const cases: [string, string, string, Parameters<typeof wrongFileMessage>[1], RegExp][] = [
+    ['E-FIT-NK → 要 E-FIT', 'x-E-FIT-NK.csv', read('E-FIT-NK.csv'), 'efit', /^這是 E-FIT-NK（n\/k）檔，請改用 E-FIT\.csv/],
+    ['E-FIT-NK → 要 Ψ/Δ', 'x.csv', read('E-FIT-NK.csv'), 'psiDelta', /^這是 E-FIT-NK（n\/k）檔，請改用 Ψ\/Δ 量測檔/],
+    ['E-FIT → 要 Ψ/Δ', 'x.csv', read('E-FIT.csv'), 'psiDelta', /^這是 SEA 擬合結果 E-FIT（「後」），請改用 Ψ\/Δ/],
+    ['prefit → 要 E-FIT', 'x.csv', read('E-prefit.csv'), 'efit', /^這是機台匯出的「前」CSV，請改用 E-FIT\.csv/],
+    ['E-FIT → 要「前」', 'x.csv', read('E-FIT.csv'), 'prefit', /^這是 SEA 擬合結果 E-FIT（「後」），請改用 機台匯出的「前」CSV/],
+    ['n/k 表 → 要 Ψ/Δ', 'x.csv', nkText, 'psiDelta', /^這是 n\/k 檔（波長、n、k），請改用 Ψ\/Δ/],
+    ['Ψ/Δ → 要 前/後', 'x.csv', psiText, 'beforeAfter', /^這是 Ψ\/Δ 量測檔，請改用 「前」（機台 CSV）與「後」/],
+    ['材料檔 → 要 Ψ/Δ', 'x.json', matJson, 'psiDelta', /^這是本頁匯出的材料檔，請改用 Ψ\/Δ/],
+    ['Ψ/Δ → 要材料檔', 'x.csv', psiText, 'materialJson', /^這是 Ψ\/Δ 量測檔，請改用 本頁「匯出材料檔」/],
+    ['圖片 → 要 Ψ/Δ', 'x.png', '\uFFFDPNG\r\n', 'psiDelta', /^這是圖片，請改用 Ψ\/Δ/],
+    ['Ψ/Δ → 要截圖', 'x.csv', psiText, 'image', /^這是 Ψ\/Δ 量測檔，請改用 SEA 畫面截圖/],
+    ['空檔 → 要 Ψ/Δ', 'x.csv', '', 'psiDelta', /^無法辨識這個檔案（檔案是空的），請改用 Ψ\/Δ/],
+  ];
+  const results = cases.map(([what, name, text, want, re]) => { const msg = wrongFileMessage(classifyFile(name, text), want) ?? '（被當成正確檔案）'; return { what, msg, ok: re.test(msg) }; });
+  let parseRefused = '';
+  try { parsePsiDeltaFile(read('E-FIT-NK.csv'), 'x.csv'); } catch (e) { parseRefused = (e as Error).message; }
+  uDetails.U6f = results;
+  record('U6f', '丟錯檔案：每一種都直接說明是什麼檔、該用哪個', results.map(r => `${r.ok ? '✓' : '✗'}${r.what}：${r.msg.slice(0, 40)}`).join('；') + `；Ψ/Δ 讀取器拒絕 E-FIT-NK：${parseRefused ? '是' : '否'}`,
+    '全部訊息正確，且讀取器不會默默讀入', results.every(r => r.ok) && /E-FIT-NK/.test(parseRefused));
+});
+
+// U7b. 建立材料：「前」「後」兩檔順序顛倒也能分辨
+await guard('U7b', () => {
+  const a = pairBeforeAfter([{ name: 'p.csv', text: read('E-prefit.csv') }, { name: 'q-E-FIT.csv', text: read('E-FIT.csv') }]);
+  const b = pairBeforeAfter([{ name: 'q-E-FIT.csv', text: read('E-FIT.csv') }, { name: 'p.csv', text: read('E-prefit.csv') }]);
+  let twoSame = '';
+  try { pairBeforeAfter([{ name: 'p.csv', text: read('E-prefit.csv') }, { name: 'p2.csv', text: read('E-prefit.csv') }]); } catch (e) { twoSame = (e as Error).message; }
+  let nk = '';
+  try { pairBeforeAfter([{ name: 'p.csv', text: read('E-prefit.csv') }, { name: 'n.csv', text: read('E-FIT-NK.csv') }]); } catch (e) { nk = (e as Error).message; }
+  const sameOut = a.pre.name === b.pre.name && a.post.name === b.post.name && a.pre.name === 'p.csv' && a.post.name === 'q-E-FIT.csv'
+    && JSON.stringify(a.pre.file) === JSON.stringify(b.pre.file) && JSON.stringify(a.post.file) === JSON.stringify(b.post.file);
+  record('U7b', '建立材料：前後兩檔順序顛倒', `兩種順序都得到 前 = ${a.pre.name}、後 = ${a.post.name}：${sameOut ? '是' : '否'}；兩個都是「前」：${twoSame.slice(0, 30)}…；E-FIT-NK 混入：${nk.slice(0, 40)}…`,
+    '順序無關；兩個同類或錯檔要說明', sameOut && /兩個檔都是/.test(twoSame) && /E-FIT-NK/.test(nk));
 });
 
 // U9. a Ψ/Δ fit result whose model type or oscillator structure differs from the material is refused (with the reason)
