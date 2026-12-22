@@ -3,7 +3,6 @@ import './semilab.css';
 import { NumInput } from './NumInput';
 import { DropZone, readTexts } from './DropZone';
 import { SemilabChart, ChartSeries } from './SemilabChart';
-import { dispersionNk } from './dispersion';
 import { computeMetrics, FitMetrics, listParams, selectFitPoints } from './fit';
 import { phaseNk, simulate, SUBSTRATE_DEFAULT_LABEL, wavelengthGrid } from './forward';
 import { classifyFile, describeColumns, FILE_KIND_LABEL, parsePsiDeltaFile, PsiColumns, PsiNeedsMapping, PsiSite, wrongFileMessage, XUnit } from './fileImport';
@@ -212,14 +211,17 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
     } catch (e) { return { wl, n: [] as number[], k: [] as number[], error: e instanceof Error ? e.message : String(e) }; }
   }, [model, simGrid]);
   const seaNkCompare = useMemo(() => {
-    if (!state.seaNk || model.phase.type !== 'dispersion') return null;
+    if (!state.seaNk) return null;
+    // every film type (phaseNk), not only the dispersion-law list
     let dn = 0, dk = 0;
-    for (let i = 0; i < state.seaNk.wavelengthNm.length; i++) {
-      const v = dispersionNk(model.phase.dispersion, state.seaNk.wavelengthNm[i]);
-      dn = Math.max(dn, Math.abs(v.n - state.seaNk.n[i])); dk = Math.max(dk, Math.abs(v.k - state.seaNk.k[i]));
-    }
+    try {
+      for (let i = 0; i < state.seaNk.wavelengthNm.length; i++) {
+        const v = phaseNk(model, state.seaNk.wavelengthNm[i]);
+        dn = Math.max(dn, Math.abs(v.n - state.seaNk.n[i])); dk = Math.max(dk, Math.abs(v.k - state.seaNk.k[i]));
+      }
+    } catch { return null; }
     return { dn, dk };
-  }, [state.seaNk, model.phase]);
+  }, [state.seaNk, model]);
   const xDomain: [number, number] = useMemo(() => {
     const lo = pts.length ? pts[0].wavelengthNm : state.sim.minNm, hi = pts.length ? pts[pts.length - 1].wavelengthNm : state.sim.maxNm;
     return hi > lo ? [lo, hi] : [200, 950];
