@@ -727,6 +727,8 @@ import { loadState, normalizeState, SemilabState, splitModel } from '../src/semi
 import { FilmParams, NkTable, PhaseType, SemilabModel as UModel } from '../src/semilab/types';
 import { fitSiteCurve as uFitSiteCurve } from '../src/semilab/siteFit';
 import { fitStructureDifferences } from '../src/semilab/material';
+import { autoFit } from '../src/semilab/autoFit';
+import { defaultParams } from '../src/semilab/state';
 
 const U_OUT = '.qa/semilab_ui_models_20261222/';
 fs.mkdirSync(U_OUT, { recursive: true });
@@ -1011,6 +1013,37 @@ await guard('U8', async () => {
   record('U8e', '壞掉的存檔', crash, '不當掉', crash.startsWith('回到預設'));
   void normalizeState; void (null as unknown as SemilabState);
 });
+// U4. only Ψ/Δ given (no thickness, no model parameters): automatic start. Truths chosen before any fit was run (synthetic):
+//     transparent Cauchy A = 1.52, B = 0.0045, C = 0.00012;  absorbing Eps_inf 2.2 + Tauc-Lorentz(25, 7.5, 2.5, 5.2) + Lorentz(0.015, 4.4 eV, 0.35)
+await guard('U4', async () => {
+  const trans = (d: number) => uModel('cauchy', d, f => { Object.assign(f.cauchy.values, { A: 1.52, B: 0.0045, C: 0.00012 }); });
+  const absorb = (d: number) => {
+    const m = uModel('dispersion', d);
+    m.phase.dispersion = { epsInf: 2.2, epsInfFit: false, oscillators: [
+      { id: 'T', type: 'Tauc-Lorentz', values: { A: 25, E0: 7.5, C: 2.5, Eg: 5.2 }, fit: {} },
+      { id: 'L', type: 'Lorentz', values: { f: 0.015, E0: 4.4, G: 0.35 }, fit: {} }] };
+    return m;
+  };
+  const st = defaultState(), rows: Record<string, unknown>[] = [];
+  for (const [kind, d] of [['transparent', 100], ['transparent', 700], ['transparent', 1500], ['absorbing', 300], ['absorbing', 700]] as const) {
+    const truth = kind === 'transparent' ? trans(d) : absorb(d);
+    const pts = uCurve(truth), t0 = Date.now();
+    const o = await autoFit(st.shared, defaultParams(), pts, U_RANGE, kind, null);
+    const secs = (Date.now() - t0) / 1000, got = o.model.phase.thicknessNm, dErr = Math.abs(got - d) / d;
+    const id = `U4-${kind === 'transparent' ? 'T' : 'A'}${d}`;
+    if (kind === 'transparent') {
+      rows.push({ id, d, got, dErrPct: 100 * dErr, seconds: secs, r2: o.metrics.r2, warnings: o.warnings });
+      record(id, `只給 Ψ/Δ，透明膜 ${d} nm（合成資料）`, `膜厚 ${got.toFixed(3)} nm（誤差 ${(100 * dErr).toFixed(3)}%）；R² ${g(o.metrics.r2, 8)}；${secs.toFixed(1)} s；警示 ${o.warnings.length}`, '膜厚誤差 ≤ 0.5%', dErr <= 0.005);
+    } else {
+      const a = uPeak(truth, 215, 420)!, b = o.model.phase.type === 'dispersion' ? uPeak(o.model, 215, 420) : null;
+      const pErr = b ? Math.abs(b.wl - a.wl) : Infinity, hErr = b ? Math.abs(b.k - a.k) / a.k : Infinity;
+      rows.push({ id, d, got, dErrPct: 100 * dErr, truthPeak: a, fitPeak: b, seconds: secs, r2: o.metrics.r2, warnings: o.warnings, params: o.params.filter(p => p.fitted).map(p => [p.label, p.value, p.atBound]) });
+      record(id, `只給 Ψ/Δ，有吸收峰的膜 ${d} nm（合成資料）`, `膜厚 ${got.toFixed(3)} nm（誤差 ${(100 * dErr).toFixed(3)}%）；峰 ${b ? `${b.wl.toFixed(2)} nm／${b.k.toFixed(4)}` : '無'}（真值 ${a.wl.toFixed(2)} nm／${a.k.toFixed(4)}；位置差 ${pErr.toFixed(2)} nm、高度差 ${(100 * hErr).toFixed(1)}%）；R² ${g(o.metrics.r2, 8)}；${secs.toFixed(1)} s；警示 ${o.warnings.length}`, '膜厚 ≤ 1%、峰位置 ≤ 2 nm、峰高 ≤ 15%', dErr <= 0.01 && pErr <= 2 && hErr <= 0.15);
+    }
+  }
+  uDetails.U4 = rows;
+});
+
 // U9. a Ψ/Δ fit result whose model type or oscillator structure differs from the material is refused (with the reason)
 await guard('U9', () => {
   const pre = parseSeaFitCsv(read('E-prefit.csv'));

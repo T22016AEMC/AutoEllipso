@@ -2,6 +2,7 @@
  * Fitting one site, and applying one site's model to every site that has a measured curve.
  * No DOM; the page passes progress / stop callbacks.
  */
+import { autoFit, AutoKind } from './autoFit';
 import { negativeKRanges, negativeKWarning } from './film';
 import { phaseNk } from './forward';
 import { pointsForAoi } from './measured';
@@ -52,6 +53,30 @@ export async function fitSiteCurve(
   };
   // Separate objects: editing the working parameters afterwards must not change the frozen fit record (fitIsCurrent, exports).
   return { record, params: structuredClone(fittedParams), outcome };
+}
+
+/** Automatic start (autoFit.ts) on one curve, packaged like fitSiteCurve. `shared` of the result carries the phase type it used. */
+export async function autoFitSiteCurve(
+  shared: SharedStructure, params: SiteParams, curve: SiteCurve, fitRange: { minNm: number; maxNm: number },
+  kind: AutoKind, approxThicknessNm: number | null, hooks: SiteFitHooks = {},
+): Promise<SiteFitResult & { shared: SharedStructure }> {
+  const t0 = Date.now();
+  const points = curvePoints(curve, shared.aoiDeg);
+  const outcome = await autoFit(shared, structuredClone(params), points, fitRange, kind, approxThicknessNm, hooks);
+  const fittedParams = paramsFromModel(structuredClone(outcome.model));
+  const at632 = nkAt(outcome.model, 632.8), at248 = nkAt(outcome.model, 248);
+  const warnings = [...outcome.warnings];
+  const negK = negativeKWarning(negativeKRanges(outcome.model.phase.type, outcome.model.phase.film, points.map(p => p.wavelengthNm)));
+  if (negK) warnings.push(negK);
+  if (curve.source === 'screenshot') warnings.push('來源：截圖。2σ 僅供參考（σ 由像素估計，且重疊處讀到的是 SEA 擬合線，不是獨立量測）。');
+  const record: SiteFitRecord = {
+    at: new Date().toISOString(), source: curve.source,
+    ok: outcome.ok, status: outcome.status, message: outcome.message, iterations: outcome.iterations, weighted: outcome.weighted,
+    params: outcome.params, metrics: outcome.metrics, warnings, scan: outcome.scan,
+    fitted: fittedParams,
+    n248: at248.n, k248: at248.k, n6328: at632.n, k6328: at632.k, seconds: (Date.now() - t0) / 1000, auto: kind,
+  };
+  return { record, params: structuredClone(fittedParams), outcome, shared: outcome.shared };
 }
 
 export type BatchStatus = 'done' | 'failed' | 'no-curve' | 'stopped' | 'skipped';
