@@ -13,8 +13,8 @@ await page.addInitScript(()=>{
  };
 });
 page.on('pageerror',e=>errors.push(String(e)));page.on('dialog',d=>d.accept());
-const auto=page.getByRole('tab',{name:'自動擬合',exact:true}),manual=page.getByRole('tab',{name:'手動擬合',exact:true});
-const manualPanel=page.getByRole('tabpanel',{name:'手動擬合',exact:true}),autoPanel=page.getByRole('tabpanel',{name:'自動擬合',exact:true});
+const auto=page.getByRole('tab',{name:'CompleteEASE 自動擬合',exact:true}),manual=page.getByRole('tab',{name:'CompleteEASE 手動擬合',exact:true});
+const manualPanel=page.getByRole('tabpanel',{name:'CompleteEASE 手動擬合',exact:true}),autoPanel=page.getByRole('tabpanel',{name:'CompleteEASE 自動擬合',exact:true});
 const wait=async()=>{await page.waitForFunction(()=>!document.body.textContent.includes('完整 TMM 重算中'),null,{timeout:60000});};
 async function check(name,fn){await fn();checks.push({name,passed:true});console.log('PASS '+name);}
 async function saved(){const[d]=await Promise.all([page.waitForEvent('download'),page.locator('#btn-save-project').click()]);return JSON.parse(fs.readFileSync(await d.path(),'utf8'));}
@@ -28,7 +28,7 @@ async function hiddenFocus(id){
 }
 async function assertJob(operation,id){const jobs=await page.evaluate(()=>window.__ui0Jobs);fs.writeFileSync(`${out}/${operation}-jobs.json`,JSON.stringify(jobs,null,2));assert.equal(jobs.filter(j=>j.direction==='out'&&j.type==='start'&&j.jobId===id).length,1);assert.ok(jobs.some(j=>j.direction==='in'&&j.type==='result'&&j.jobId===id));assert.equal(jobs.filter(j=>j.jobId===id&&['cancel','cancelled','error'].includes(j.type)).length,0);}
 try {
- await page.goto(url+'/#empty');await wait();
+ await page.goto(url+'/completeease#empty');await wait();
  await check('Default automatic mode, ARIA tabs, arrow keys and Enter/Space',async()=>{
   assert.equal(await auto.getAttribute('aria-selected'),'true');assert.ok(await autoPanel.isVisible());
   await auto.focus();await auto.press('ArrowRight');await page.getByRole('region',{name:'Expert fitting controls',exact:true}).waitFor();assert.equal(await manual.getAttribute('aria-selected'),'true');assert.ok(await manualPanel.isVisible());assert.equal(await autoPanel.isVisible(),false);

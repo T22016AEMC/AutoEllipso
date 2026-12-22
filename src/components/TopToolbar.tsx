@@ -274,10 +274,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           }}>
           <button type="button" id="automatic-mode-tab" role="tab" aria-selected={mode === 'automatic'}
             aria-controls="automatic-mode-panel" tabIndex={mode === 'automatic' ? 0 : -1}
-            onClick={() => onModeChange('automatic')}>自動擬合</button>
+            onClick={() => onModeChange('automatic')}>CompleteEASE 自動擬合</button>
           <button type="button" id="manual-mode-tab" role="tab" aria-selected={mode === 'manual'}
             aria-controls="manual-mode-panel" tabIndex={mode === 'manual' ? 0 : -1}
-            onClick={() => onModeChange('manual')}>手動擬合</button>
+            onClick={() => onModeChange('manual')}>CompleteEASE 手動擬合</button>
         </div>
 
         {/* Strategy & Options Button */}
