@@ -6,7 +6,7 @@ import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { AutofitStopped, startAutofit } from '../autofit/client';
 import { describeSite, DEFAULT_AOI, importBytes, ImportNeedsMapping, ImportOk, withAoi } from '../autofit/importData';
-import { download, efitNkCsv, nkCsv, nkCurve, psiDeltaCsv, summaryText } from '../autofit/exports';
+import { download, efitNkCsv, nkCsv, nkCurve, peaksByHeight, psiDeltaCsv, summaryText, UNDETERMINED_FILE_SUFFIX, UNDETERMINED_NO_SEA } from '../autofit/exports';
 import { seToCsv } from '../autofit/seFile';
 import { AutofitOptions, AutofitResult, DEFAULT_OPTIONS, SubstrateSpec } from '../autofit/types';
 import { parseCsv, toNumber } from '../semilab/csv';
@@ -128,7 +128,7 @@ export default function AutoFitTab() {
               <td>{i + 1}</td><td>{r.label}</td>
               <td>{r.result ? (r.result.thicknessUndetermined ? '無法決定' : fmt(r.result.thicknessNm)) : ''}</td>
               <td>{r.result ? fmt(r.result.mse) : ''}</td>
-              <td>{r.result?.peaks.map(p => `${fmt(p.wavelengthNm, 1)}/${fmt(p.k, 3)}`).join(' ')}</td>
+              <td>{r.result && peaksByHeight(r.result.peaks).map((p, j) => `${j === 0 ? '主峰 ' : ''}${fmt(p.wavelengthNm, 1)}/${fmt(p.k, 3)}`).join('　')}</td>
               <td className={r.status === 'error' || r.result?.warnings.length ? 'sl-st-warn' : ''}>{r.status === 'done' ? (r.result!.warnings.length ? `⚠ ${r.result!.warnings.length} 個警示` : '完成') : r.status === 'running' ? `擬合中：${r.stage ?? ''}` : r.status === 'waiting' ? '等待' : r.status === 'stopped' ? '已停止' : r.error}</td>
             </tr>)}</tbody></table>
         </div>
@@ -136,10 +136,11 @@ export default function AutoFitTab() {
 
       {cur && <Result r={cur} label={runs[selected].label} onDownload={(kind) => {
         const src = { fileName: data?.fileName ?? '', site: runs[selected].label, measuredAt: data?.se?.measuredAt ?? null };
-        if (kind === 'nk') download(`${name}${siteTag}_nk.csv`, nkCsv(cur));
-        if (kind === 'psi') download(`${name}${siteTag}_Psi_Delta_fit.csv`, psiDeltaCsv(cur));
-        if (kind === 'efitnk') download(`${name}${siteTag}-E-FIT-NK.csv`, efitNkCsv(cur), 'text/csv', false);
-        if (kind === 'summary') download(`${name}${siteTag}_summary.txt`, summaryText(cur, src), 'text/plain');
+        const sfx = cur.thicknessUndetermined ? UNDETERMINED_FILE_SUFFIX : '';
+        if (kind === 'nk') download(`${name}${siteTag}_nk${sfx}.csv`, nkCsv(cur));
+        if (kind === 'psi') download(`${name}${siteTag}_Psi_Delta_fit${sfx}.csv`, psiDeltaCsv(cur));
+        if (kind === 'efitnk' && !cur.thicknessUndetermined) download(`${name}${siteTag}-E-FIT-NK.csv`, efitNkCsv(cur), 'text/csv', false);
+        if (kind === 'summary') download(`${name}${siteTag}_summary${sfx}.txt`, summaryText(cur, src), 'text/plain');
       }} />}
     </div>
   );
@@ -178,7 +179,8 @@ function Advanced({ opt, setOption, angles, useAngles, setUseAngles, disabled }:
           <label><input type="checkbox" aria-label="擬合 AOI shift" checked={opt.fitAoiShift} onChange={e => setOption('fitAoiShift', e.target.checked)} /> 擬合 AOI shift</label>
           <label>膜厚掃描 <NumInput label="膜厚下限 (nm)" value={opt.thicknessMinNm} onCommit={v => v > 0 && setOption('thicknessMinNm', v)} width={50} />–<NumInput label="膜厚上限 (nm)" value={opt.thicknessMaxNm} onCommit={v => v > opt.thicknessMinNm && setOption('thicknessMaxNm', v)} width={60} /> nm</label>
           <label>固定膜厚 <NumInput label="固定膜厚 (nm)" value={opt.fixedThicknessNm ?? NaN} onCommit={v => setOption('fixedThicknessNm', v > 0 ? v : null)} width={60} /> nm（0＝擬合膜厚；輸入已知膜厚則只求 n/k）</label>
-          <label>氧化層 SiO2 <NumInput label="氧化層 (nm)" value={opt.oxideNm} onCommit={v => v >= 0 && setOption('oxideNm', v)} width={50} /> nm（0＝不加，固定不擬合）</label>
+          <label>氧化層 SiO2 <NumInput label="氧化層 (nm)" value={opt.oxideNm} onCommit={v => v >= 0 && setOption('oxideNm', v)} width={50} /> nm（0＝不加，固定不擬合）
+            <span className="sl-muted" data-testid="af-oxide-note" style={{ display: 'block', fontSize: 11, marginTop: 2 }}>預設 0。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度，且 MSE 不一定看得出來。</span></label>
         </div>
         {angles.length > 1 && <div className="sl-fields" style={{ marginTop: 6 }}>使用的角度：
           {angles.map(a => <label key={a}><input type="checkbox" aria-label={`使用 ${a}°`} checked={on.includes(a)} onChange={e => { const n = e.target.checked ? [...on, a].sort((x, y) => x - y) : on.filter(x => x !== a); if (n.length) setUseAngles(n.length === angles.length ? null : n); }} /> {a}°</label>)}</div>}
@@ -227,13 +229,15 @@ function Result({ r, label, onDownload }: { r: AutofitResult; label: string; onD
   });
   const nk = nkCurve(r);
   const undetermined = r.thicknessUndetermined;
+  const peaks = peaksByHeight(r.peaks);
   return (
     <section className="sl-card" style={{ marginTop: 12 }} aria-label="結果" data-testid="af-result">
       <div className="sl-result-head"><h2>③ 結果{label ? `：${label}` : ''}</h2>
         <div className="sl-buttons">
           <button data-testid="af-dl-nk" onClick={() => onDownload('nk')}>下載 n/k</button>
           <button data-testid="af-dl-psi" onClick={() => onDownload('psi')}>下載 Ψ/Δ 對照</button>
-          <button data-testid="af-dl-efitnk" onClick={() => onDownload('efitnk')}>下載 E-FIT-NK（SEA）</button>
+          <button data-testid="af-dl-efitnk" disabled={undetermined} aria-describedby={undetermined ? 'af-dl-efitnk-why' : undefined} onClick={() => onDownload('efitnk')}>下載 E-FIT-NK（SEA）</button>
+          {undetermined && <span id="af-dl-efitnk-why" className="sl-muted" style={{ color: 'var(--warn)' }} data-testid="af-dl-efitnk-why">{UNDETERMINED_NO_SEA}</span>}
           <button data-testid="af-dl-summary" onClick={() => onDownload('summary')}>下載摘要</button>
         </div>
       </div>
@@ -244,7 +248,10 @@ function Result({ r, label, onDownload }: { r: AutofitResult; label: string; onD
             : <><div className="value">{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : `柯西起點 ${fmt(r.cauchy.thicknessNm, 1)} nm`}</div></>}</div>
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）</div>
-          {r.peaks.length ? r.peaks.map((p, i) => <div key={i} className={i === 0 ? 'value' : 'sub'} style={i === 0 ? { fontSize: 15 } : undefined}>{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>) : <div className="value">無</div>}</div>
+          {peaks.length ? <>
+            <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
+            {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
+          </> : <div className="value">無</div>}</div>
         {r.options.fitAoiShift && <div className="sl-stat"><div className="label">AOI shift</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
         <div className="sl-stat"><div className="label">設定</div><div className="sub">節點 {r.settings.nodeSpacingEv} eV／視窗 {r.settings.windowNm} nm</div><div className="sub">透明區 ≥ {r.cauchy.transparentMinNm} nm</div><div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>

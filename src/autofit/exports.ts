@@ -2,20 +2,32 @@
 import { g15 } from '../semilab/exportSea';
 import { HC } from './problem';
 import { splineAt } from './spline';
-import type { AutofitResult } from './types';
+import type { AutofitResult, Peak } from './types';
+
+/** Thickness undetermined: downloads stay available but are marked so they cannot be mistaken for a result; no SEA file. */
+export const UNDETERMINED_FILE_SUFFIX = '_不可當結果';
+export const UNDETERMINED_CSV_NOTE = '# 膜厚無法決定，此檔數值不可當成結果';
+export const UNDETERMINED_NO_SEA = '膜厚無法決定，不提供 SEA 檔';
+
+/** Peaks from highest k to lowest; the first one is the main peak (ties: shorter wavelength first). */
+export function peaksByHeight(peaks: readonly Peak[]): Peak[] {
+  return [...peaks].sort((a, b) => b.k - a.k || a.wavelengthNm - b.wavelengthNm);
+}
+
+const withNote = (r: AutofitResult, csv: string) => (r.thicknessUndetermined ? `${UNDETERMINED_CSV_NOTE}\r\n${csv}` : csv);
 
 const csvCell = (v: string) => (/[",\r\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
 const row = (cells: (string | number)[]) => cells.map(c => csvCell(typeof c === 'number' ? String(c) : c)).join(',');
 
 export function nkCsv(r: AutofitResult): string {
-  return ['Wavelength (nm),n,k', ...r.wavelengthNm.map((w, i) => row([w, r.n[i], r.k[i]]))].join('\r\n') + '\r\n';
+  return withNote(r, ['Wavelength (nm),n,k', ...r.wavelengthNm.map((w, i) => row([w, r.n[i], r.k[i]]))].join('\r\n') + '\r\n');
 }
 
 export function psiDeltaCsv(r: AutofitResult): string {
   const lines = ['Wavelength (nm),AOI (deg),Psi measured (deg),Psi model (deg),Delta measured (deg),Delta model (deg)'];
   const pts = [...r.points].sort((a, b) => a.aoiDeg - b.aoiDeg || a.wavelengthNm - b.wavelengthNm);
   for (const p of pts) lines.push(row([p.wavelengthNm, p.aoiDeg, p.psiExp, p.psiCalc, p.deltaExp, p.deltaCalc]));
-  return lines.join('\r\n') + '\r\n';
+  return withNote(r, lines.join('\r\n') + '\r\n');
 }
 
 /** SEA E-FIT-NK layout (NKChart, X of n / n / X of k / k / nodes), wavelengths from long to short on the fitted grid. */
@@ -36,7 +48,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   L.push(r.thicknessUndetermined ? `膜厚：無法決定（數值 ${r.thicknessNm.toFixed(2)} nm 不可當成結果）` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}`);
   L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
   if (o.fitAoiShift) L.push(`AOI shift：${r.aoiShiftDeg.toFixed(3)}°`);
-  L.push(`k 峰：${r.peaks.length ? r.peaks.map(p => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}）`).join('、') : '無'}`);
+  L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
   L.push(`設定：透明區 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；AOI shift ${o.fitAoiShift ? '擬合' : '不擬合'}`);
   L.push(`柯西（透明區）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);

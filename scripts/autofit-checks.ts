@@ -23,6 +23,7 @@ import { Problem } from '../src/autofit/problem';
 import { looksLikeSe, readSeFile, SE_UNSUPPORTED } from '../src/autofit/seFile';
 import { NO_TRANSPARENT_MESSAGE } from '../src/autofit/engine';
 import { kkDeviation } from '../src/autofit/reliability';
+import { nkCsv, peaksByHeight, psiDeltaCsv, summaryText, UNDETERMINED_CSV_NOTE } from '../src/autofit/exports';
 import type { AutofitResult, PsiDeltaPoint } from '../src/autofit/types';
 import { getSiliconOpticalConstants } from '../src/optics/materials';
 import { Complex } from '../src/optics/complex';
@@ -197,6 +198,16 @@ if (!only || only === 'FG') {
   const hasMsg = g.warnings.some(w => w.message === NO_TRANSPARENT_MESSAGE);
   fg.push({ id: 'G-autofit', ok: hasMsg && g.thicknessUndetermined,
     detail: `警示：${g.warnings.map(w => w.message).join(' / ')}；thicknessUndetermined=${g.thicknessUndetermined}；（不得當成結果的數值：${g.thicknessNm.toFixed(2)} nm、MSE ${g.mse.toFixed(1)}）；${g.seconds.toFixed(1)} s` });
+  // G downloads: marked, never an SEA file; fixed thickness (the value the fit printed) gives a normal result again
+  {
+    const nk = nkCsv(g), pd = psiDeltaCsv(g), sm = summaryText(g, { fileName: 'x' });
+    fg.push({ id: 'G-downloads-marked', ok: nk.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && pd.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && nk.split('\r\n')[1] === 'Wavelength (nm),n,k' && sm.includes('膜厚：無法決定'),
+      detail: `n/k 第一行「${nk.split('\r\n')[0]}」、Ψ/Δ 第一行「${pd.split('\r\n')[0]}」` });
+    const gf = autofit(se.points, { fixedThicknessNm: Math.round(g.thicknessNm) });
+    const nkF = nkCsv(gf), pdF = psiDeltaCsv(gf);
+    fg.push({ id: 'G-fixed-thickness-normal', ok: !gf.thicknessUndetermined && gf.thicknessFixed && nkF.startsWith('Wavelength (nm),n,k\r\n') && pdF.startsWith('Wavelength (nm),AOI (deg)') && !gf.warnings.some(w => w.message === NO_TRANSPARENT_MESSAGE),
+      detail: `thicknessUndetermined=${gf.thicknessUndetermined}、thicknessFixed=${gf.thicknessFixed}、警示 ${gf.warnings.map(w => w.code).join(',') || '無'}` });
+  }
   writeFileSync(`${outDir}/cases/G-se.json`, JSON.stringify({ id: 'G-se', points: se.points, options: {} }));
   for (const x of fg) console.log(`${x.ok ? 'pass  ' : 'FAIL  '} ${x.id.padEnd(26)} ${x.detail}`);
   writeFileSync(`${outDir}/phase1-FG${only ? '-' + only : ''}.json`, JSON.stringify(fg, null, 1));
@@ -209,6 +220,13 @@ const aResults: Record<string, { d: number; n: number[]; k: number[]; mse: numbe
 if (only !== 'FG') for (const [id, pts] of [['A-3aoi', measured], ['A-single', single]] as const) {
   const r = evaluate(id, 'A', pts, refNk, cfg.referenceThicknessNm, { dTolPct: 1, nkTol: 0.02, nkFrom: 0, maxMse: 5, noWarning: true });
   aResults[id] = { d: r.thicknessNm, n: r.n, k: r.k, mse: r.mse };
+  // main peak = highest k, listed first in the summary; a normal result's CSVs carry no note
+  const byH = peaksByHeight(r.peaks), sm = summaryText(r, { fileName: 'x' }).split('\r\n').find(l => l.startsWith('k 峰：')) ?? '';
+  const okP = byH.length > 0 && byH.every((p, i) => i === 0 || p.k <= byH[i - 1].k) && byH[0].k === Math.max(...r.peaks.map(p => p.k))
+    && sm.startsWith(`k 峰：${byH[0].wavelengthNm.toFixed(1)} nm（k = ${byH[0].k.toFixed(4)}，主峰）`) && (sm.match(/主峰/g) ?? []).length === 1
+    && nkCsv(r).startsWith('Wavelength (nm),n,k\r\n') && psiDeltaCsv(r).startsWith('Wavelength (nm),AOI (deg)');
+  console.log(`${okP ? 'pass  ' : 'FAIL  '} ${(id + '-main-peak').padEnd(24)}${sm}`);
+  if (!okP) process.exitCode = 1;
 }
 if (only !== 'FG') writeFileSync(`${outDir}/A-results${refNk ? '' : '-without-reference'}.json`, JSON.stringify(aResults));
 
