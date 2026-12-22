@@ -13,7 +13,7 @@ import { dispersionNk } from './dispersion';
 import { fitRegression, predictRegression, Regression } from './regression';
 import { SeaFitFile, SeaSite } from './seaImport';
 import { SiteParams, SiteState } from './state';
-import { Oscillator, OscillatorType } from './types';
+import { Oscillator, OscillatorType, PhaseType } from './types';
 
 export const XY_TOLERANCE_MM = 0.01;
 export const MIN_POINTS_FOR_THICKNESS = 15;
@@ -402,6 +402,23 @@ export function compactRanges(nums: readonly number[]): string {
     out.push(j > i ? `${s[i]}～${s[j]}` : `${s[i]}`); i = j + 1;
   }
   return out.join('、');
+}
+
+/**
+ * Before a Ψ/Δ fit result is used as an "after": the model type must be SEA's dispersion-law list and every fitted site must have the
+ * oscillator structure (types in order) of the reference (the material, or the "before" file when a material is being created).
+ * Returns one line per problem; empty = consistent.
+ */
+export function fitStructureDifferences(phaseType: PhaseType, sites: readonly SiteState[], ref: { oscillators: MaterialOsc[] }, typeLabel: (t: PhaseType) => string = t => t): string[] {
+  const want = ref.oscillators.map(o => oscName(o)).join('＋');
+  if (phaseType !== 'dispersion') return [`模型類型不同：Ψ/Δ 擬合用的是「${typeLabel(phaseType)}」，材料是 SEA 的色散公式（${want}），不能混在同一個材料。`];
+  const out: string[] = [];
+  for (const s of sites) {
+    if (!s.fit?.ok) continue;
+    const got = s.fit.fitted.oscillators.map((o, i) => `${o.type}[${i + 1}]`).join('＋');
+    if (got !== want) out.push(`site ${s.no} 的振子結構「${got || '無'}」與材料「${want}」不同`);
+  }
+  return out;
 }
 
 /**

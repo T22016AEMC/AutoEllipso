@@ -52,8 +52,19 @@ export function taucLorentzEpsilon(Ein: number, A: number, E0: number, Cin: numb
   return { e1: t1 + t2 + t3 + t4 + t5, e2 };
 }
 
+/**
+ * Drude (general formula, NOT checked against SEA): ε = −Ep² / (E² + iΓE), Ep and Γ in eV.
+ * = −Ep²/(E² + Γ²) + i·Ep²·Γ / (E·(E² + Γ²)).
+ */
+export function drudeEpsilon(E: number, Ep: number, gamma: number): Epsilon {
+  const d = E * E + gamma * gamma;
+  if (!(d > 0) || !(E > 0)) return { e1: 0, e2: 0 };
+  return { e1: -Ep * Ep / d, e2: Ep * Ep * gamma / (E * d) };
+}
+
 export function oscillatorEpsilon(osc: Oscillator, E: number): Epsilon {
   const v = osc.values;
+  if (osc.type === 'Drude') return drudeEpsilon(E, v.Ep, v.G);
   return osc.type === 'Tauc-Lorentz'
     ? taucLorentzEpsilon(E, v.A, v.E0, v.C, v.Eg)
     : lorentzEpsilon(E, v.f, v.E0, v.G);

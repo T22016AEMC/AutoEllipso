@@ -6,8 +6,9 @@ import { Complex } from '../optics/complex';
 import { solveEllipsometryTMM } from '../solver/transferMatrix';
 import { getSiliconOpticalConstants } from '../optics/materials';
 import { dispersionNk } from './dispersion';
+import { defaultFilm, filmNk } from './film';
 import { nkTableAt } from './nkTable';
-import { SemilabModel } from './types';
+import { isFilmType, SemilabModel } from './types';
 
 /** SEA plots Δ on −90…270°. */
 export function wrapDeltaSea(deltaDeg: number): number {
@@ -31,6 +32,7 @@ export function phaseNk(model: SemilabModel, wavelengthNm: number): { n: number;
     if (!model.phase.nk) throw new Error('Phase 類型為 nkfile，但尚未匯入 nk 檔。');
     return nkTableAt(model.phase.nk, wavelengthNm);
   }
+  if (isFilmType(model.phase.type)) return filmNk(model.phase.type, model.phase.film ?? defaultFilm(), wavelengthNm, model.phase.ema);
   return dispersionNk(model.phase.dispersion, wavelengthNm);
 }
 

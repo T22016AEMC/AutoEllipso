@@ -145,7 +145,7 @@ export async function fitWithScan(
   const startNm = model.phase.thicknessNm;
   const points = selectFitPoints(allPoints, fitRange);
   const empty = (): ScanReport => ({ used: false, startNm, minNm: startNm, maxNm: startNm, stepNm: 0, gridPoints: 0, wavelengthsUsed: 0, candidates: [], bestNm: null, ambiguous: null, seconds: 0 });
-  const canScan = settings.enabled && model.phase.fitThickness && model.phase.type === 'dispersion' && points.length >= 3 && startNm > 0
+  const canScan = settings.enabled && model.phase.fitThickness && model.phase.type !== 'nkfile' && points.length >= 3 && startNm > 0
     && settings.minFrac > 0 && settings.maxFrac > settings.minFrac;
   if (!canScan) {
     const outcome = await runSemilabFitStaged(model, allPoints, fitRange, { onIteration: hooks.onIteration, shouldStop: hooks.shouldStop }, options);

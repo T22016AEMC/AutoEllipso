@@ -16,7 +16,7 @@ import { scanStep } from './scan';
 import {
   activeSite, clearSavedState, composeModel, defaultState, fitIsCurrent, loadState, newSite, saveState, SemilabState, siteModel, SiteCurve, splitModel,
 } from './state';
-import { OSCILLATOR_DEFAULTS, OSCILLATOR_PARAMS, oscillatorLabel, OscillatorType, SemilabModel } from './types';
+import { OSCILLATOR_DEFAULTS, OSCILLATOR_PARAMS, oscillatorLabel, OscillatorType, PhaseType, SemilabModel } from './types';
 
 type Note = { kind: 'info' | 'warn' | 'error'; text: string };
 type Pick = 'sea' | 'seaNk' | 'measured' | 'nkAmbient' | 'nkPhase' | 'nkSubstrate';
@@ -262,8 +262,9 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
                   <td><NumInput label="Phase 1 厚度 (nm)" value={model.phase.thicknessNm} onCommit={v => edit(m => { m.phase.thicknessNm = v; })} /></td>
                   <td><input type="checkbox" aria-label="擬合 Phase 1 厚度" checked={model.phase.fitThickness} onChange={e => edit(m => { m.phase.fitThickness = e.target.checked; })} /></td>
                   <td>
-                    <select aria-label="Phase 1 類型" value={model.phase.type} onChange={e => edit(m => { m.phase.type = e.target.value as 'dispersion' | 'nkfile'; })}>
+                    <select aria-label="Phase 1 類型" value={model.phase.type} onChange={e => edit(m => { m.phase.type = e.target.value as PhaseType; })}>
                       <option value="dispersion">Dispersion laws</option><option value="nkfile">nkfile</option>
+                      <option value="cauchy">Cauchy</option><option value="cauchyPeak">Cauchy＋吸收峰</option><option value="sellmeier">Sellmeier</option><option value="ema">EMA</option>
                     </select>
                   </td>
                   <td>{model.phase.type === 'nkfile' ? <>{model.phase.nk ? model.phase.nk.name : '未匯入'} <button onClick={() => openPicker('nkPhase')}>匯入</button></> : <span className="sl-muted">色散公式（下表）</span>}</td>
@@ -300,7 +301,7 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
                   <div className="sl-osc-head">
                     <span>{label}</span>
                     <select aria-label={`${label} 類型`} value={osc.type} onChange={e => setOsc(osc.id, o => { const t = e.target.value as OscillatorType; o.type = t; o.values = { ...OSCILLATOR_DEFAULTS[t] }; o.fit = Object.fromEntries(Object.keys(OSCILLATOR_DEFAULTS[t]).map(k => [k, false])); })}>
-                      <option value="Tauc-Lorentz">Tauc-Lorentz</option><option value="Lorentz">Lorentz</option>
+                      <option value="Tauc-Lorentz">Tauc-Lorentz</option><option value="Lorentz">Lorentz</option><option value="Drude">Drude</option>
                     </select>
                     <span className="spacer" />
                     <button className="danger" aria-label={`刪除 ${label}`} onClick={() => edit(m => { m.phase.dispersion.oscillators = m.phase.dispersion.oscillators.filter(o => o.id !== osc.id); })}>刪除</button>

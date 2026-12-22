@@ -2,6 +2,7 @@
  * Fitting one site, and applying one site's model to every site that has a measured curve.
  * No DOM; the page passes progress / stop callbacks.
  */
+import { negativeKRanges, negativeKWarning } from './film';
 import { phaseNk } from './forward';
 import { pointsForAoi } from './measured';
 import { fitWithScan, ScanSettings, ScannedOutcome, SiteFitHooks } from './scan';
@@ -17,6 +18,7 @@ function paramsFromModel(m: SemilabModel): SiteParams {
     thicknessNm: m.phase.thicknessNm, fitThickness: m.phase.fitThickness,
     epsInf: m.phase.dispersion.epsInf, epsInfFit: m.phase.dispersion.epsInfFit, oscillators: m.phase.dispersion.oscillators,
     aoiShiftDeg: m.aoiShiftDeg, fitAoiShift: m.fitAoiShift,
+    ...(m.phase.film ? { film: m.phase.film } : {}),
   };
 }
 
@@ -38,6 +40,8 @@ export async function fitSiteCurve(
   const fittedParams = paramsFromModel(structuredClone(outcome.model));
   const at632 = nkAt(outcome.model, 632.8), at248 = nkAt(outcome.model, 248);
   const warnings = [...outcome.warnings];
+  const negK = negativeKWarning(negativeKRanges(outcome.model.phase.type, outcome.model.phase.film, points.map(p => p.wavelengthNm)));
+  if (negK) warnings.push(negK);
   if (curve.source === 'screenshot') warnings.push('來源：截圖。2σ 僅供參考（σ 由像素估計，且重疊處讀到的是 SEA 擬合線，不是獨立量測）。');
   const record: SiteFitRecord = {
     at: new Date().toISOString(), source: curve.source,

@@ -12,7 +12,8 @@ import { newOscillatorId, SeaSite } from './seaImport';
 import { FitMetrics, ParamResult } from './fit';
 import { DEFAULT_SCAN, ScanReport, ScanSettings } from './scan';
 import { ExtractionStats } from './screenshot';
-import { MeasuredData, NkTable, Oscillator, PhaseType, SemilabModel } from './types';
+import { defaultEma, defaultFilm, normalizeEma, normalizeFilm } from './film';
+import { EmaMaterials, FilmParams, MeasuredData, NkTable, Oscillator, OSCILLATOR_DEFAULTS, OSCILLATOR_PARAMS, PhaseType, SemilabModel } from './types';
 
 export const STORAGE_KEY_V1 = 'autoellipso.semilab.v1';
 export const STORAGE_KEY = 'autoellipso.semilab.v2';
@@ -21,11 +22,13 @@ export interface SiteParams {
   thicknessNm: number; fitThickness: boolean;
   epsInf: number; epsInfFit: boolean; oscillators: Oscillator[];
   aoiShiftDeg: number; fitAoiShift: boolean;
+  /** Cauchy / peak / Sellmeier / EMA parameters (all kept; the shared phase type says which one is used). Absent = defaults. */
+  film?: FilmParams;
 }
 
 export interface SharedStructure {
   ambient: SemilabModel['ambient'];
-  phase: { description: string; type: PhaseType; nk: NkTable | null };
+  phase: { description: string; type: PhaseType; nk: NkTable | null; ema?: EmaMaterials };
   substrate: SemilabModel['substrate'];
   aoiDeg: number;
 }
@@ -37,6 +40,7 @@ export function composeModel(sh: SharedStructure, p: SiteParams): SemilabModel {
       description: sh.phase.description, type: sh.phase.type, nk: sh.phase.nk,
       thicknessNm: p.thicknessNm, fitThickness: p.fitThickness,
       dispersion: { epsInf: p.epsInf, epsInfFit: p.epsInfFit, oscillators: p.oscillators },
+      ...(p.film ? { film: p.film } : {}), ...(sh.phase.ema ? { ema: sh.phase.ema } : {}),
     },
     substrate: sh.substrate, aoiDeg: sh.aoiDeg, aoiShiftDeg: p.aoiShiftDeg, fitAoiShift: p.fitAoiShift,
   };
@@ -44,11 +48,12 @@ export function composeModel(sh: SharedStructure, p: SiteParams): SemilabModel {
 
 export function splitModel(m: SemilabModel): { shared: SharedStructure; params: SiteParams } {
   return {
-    shared: { ambient: m.ambient, phase: { description: m.phase.description, type: m.phase.type, nk: m.phase.nk }, substrate: m.substrate, aoiDeg: m.aoiDeg },
+    shared: { ambient: m.ambient, phase: { description: m.phase.description, type: m.phase.type, nk: m.phase.nk, ...(m.phase.ema ? { ema: m.phase.ema } : {}) }, substrate: m.substrate, aoiDeg: m.aoiDeg },
     params: {
       thicknessNm: m.phase.thicknessNm, fitThickness: m.phase.fitThickness,
       epsInf: m.phase.dispersion.epsInf, epsInfFit: m.phase.dispersion.epsInfFit, oscillators: m.phase.dispersion.oscillators,
       aoiShiftDeg: m.aoiShiftDeg, fitAoiShift: m.fitAoiShift,
+      ...(m.phase.film ? { film: m.phase.film } : {}),
     },
   };
 }
@@ -71,6 +76,8 @@ export interface SiteFitRecord {
   fitted: SiteParams;
   n248: number | null; k248: number | null; n6328: number | null; k6328: number | null;
   seconds: number;
+  /** Set when the result came from the automatic start (no E-FIT): which starting model. */
+  auto?: 'transparent' | 'absorbing';
 }
 
 export interface SiteState {
@@ -110,7 +117,17 @@ export interface SeaFileState {
   measureBase: string | null;
 }
 
+/**
+ * Starting model of the Ψ/Δ fit:
+ *  transparent  automatic start, Cauchy (k = 0)            absorbing  automatic start, Tauc-Lorentz + Lorentz
+ *  efit         the parameters of an imported E-FIT        custom     whatever the user set in 「調整模型」 (fit with the pre-scan)
+ */
+export type StartModel = 'transparent' | 'absorbing' | 'efit' | 'custom';
+
 export interface SemilabState {
+  start: StartModel;
+  /** Optional approximate thickness (nm): the automatic start scans 0.5–1.5× of it instead of 20–2000 nm. */
+  approxThicknessNm: number | null;
   shared: SharedStructure;
   sites: SiteState[];
   active: number;
@@ -128,7 +145,7 @@ export function defaultParams(): SiteParams {
   return {
     thicknessNm: 500, fitThickness: true, epsInf: 1, epsInfFit: false,
     oscillators: [{ id: newOscillatorId(), type: 'Tauc-Lorentz', values: { A: 40, E0: 6, C: 2, Eg: 3 }, fit: { A: false, E0: false, C: false, Eg: false } }],
-    aoiShiftDeg: 0, fitAoiShift: false,
+    aoiShiftDeg: 0, fitAoiShift: false, film: defaultFilm(),
   };
 }
 
@@ -140,9 +157,13 @@ export function newSite(no: number, params: SiteParams = defaultParams()): SiteS
   return { no, x: null, y: null, z: null, params, curve: null, fit: null, sea: null, seaFormat: null };
 }
 
+/** A fresh page: automatic start with the transparent (Cauchy) model. */
 export function defaultState(): SemilabState {
+  const shared = defaultShared();
+  shared.phase.type = 'cauchy'; shared.phase.ema = defaultEma();
   return {
-    shared: defaultShared(), sites: [newSite(1)], active: 0,
+    start: 'transparent', approxThicknessNm: null,
+    shared, sites: [newSite(1)], active: 0,
     fitRange: { minNm: 206.64, maxNm: 950 }, sim: { minNm: 206.64, maxNm: 950, stepNm: 0.5 },
     seaNk: null, seaFile: null, efitFlags: null, scan: { ...DEFAULT_SCAN }, notes: [],
   };
@@ -207,7 +228,39 @@ export function migrateV1(old: V1State): SemilabState {
     site.curve = curve;
     state.sites = [site];
   }
-  return state;
+  state.start = state.seaFile ? 'efit' : 'custom';
+  return normalizeState(state);
+}
+
+const PHASE_TYPES: readonly PhaseType[] = ['dispersion', 'nkfile', 'cauchy', 'cauchyPeak', 'sellmeier', 'ema'];
+
+/**
+ * Fills what an older save lacks (film parameters, EMA materials, start model, oscillator keys) with defaults. Nothing the user set is
+ * dropped or changed: an old save keeps its model and is opened as 「自訂」 (or 「從 E-FIT 帶入」 when it came from an SEA file).
+ */
+export function normalizeState(st: SemilabState): SemilabState {
+  const fixParams = (p: SiteParams): SiteParams => ({
+    ...p,
+    // only missing keys are added (existing values, flags and key order untouched)
+    oscillators: (p.oscillators ?? []).map(o => {
+      const specs = OSCILLATOR_PARAMS[o.type];
+      if (!specs || specs.every(s => Number.isFinite(o.values?.[s.key]) && typeof o.fit?.[s.key] === 'boolean')) return o;
+      const values = { ...o.values }, fit = { ...o.fit };
+      for (const s of specs) { if (!Number.isFinite(values[s.key])) values[s.key] = OSCILLATOR_DEFAULTS[o.type][s.key]; if (typeof fit[s.key] !== 'boolean') fit[s.key] = false; }
+      return { ...o, values, fit };
+    }),
+    film: normalizeFilm(p.film),
+  });
+  const sites = st.sites.map(s => {
+    const params = fixParams(s.params);
+    // a fit record written before the film parameters existed was equal to its parameters: keep it current
+    const fit = s.fit ? { ...s.fit, fitted: s.fit.fitted.film ? fixParams(s.fit.fitted) : { ...fixParams(s.fit.fitted), film: params.film } } : null;
+    return { ...s, params, fit };
+  });
+  const type = PHASE_TYPES.includes(st.shared?.phase?.type) ? st.shared.phase.type : 'dispersion';
+  const start: StartModel = (['transparent', 'absorbing', 'efit', 'custom'] as const).includes(st.start) ? st.start : st.seaFile ? 'efit' : 'custom';
+  const approx = Number.isFinite(st.approxThicknessNm) && st.approxThicknessNm! > 0 ? st.approxThicknessNm : null;
+  return { ...st, start, approxThicknessNm: approx, sites, shared: { ...st.shared, phase: { ...st.shared.phase, type, ema: normalizeEma(st.shared.phase.ema) } } };
 }
 
 function validState(x: unknown): x is SemilabState {
@@ -222,7 +275,8 @@ export function loadState(): SemilabState {
       const parsed = JSON.parse(raw);
       if (parsed?.version === 2 && validState(parsed.state)) {
         const st = parsed.state as SemilabState;
-        return { ...defaultState(), ...st, active: Math.min(Math.max(0, st.active ?? 0), st.sites.length - 1), scan: { ...DEFAULT_SCAN, ...st.scan } };
+        // an old save has no `start`: it opens as 「自訂」/「從 E-FIT 帶入」 (normalizeState), never as the automatic default
+        return normalizeState({ ...defaultState(), ...st, start: st.start, active: Math.min(Math.max(0, st.active ?? 0), st.sites.length - 1), scan: { ...DEFAULT_SCAN, ...st.scan } });
       }
     }
     const old = window.localStorage.getItem(STORAGE_KEY_V1);

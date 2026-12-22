@@ -12,9 +12,10 @@
  * Two sources, never mixed in one file: "program" (the values this page fitted) and "sea" (the values exactly as imported).
  */
 import { dispersionNk } from './dispersion';
-import { substrateNk } from './forward';
+import { defaultFilm, filmBlocks } from './film';
+import { phaseNk, substrateNk } from './forward';
 import { composeModel, fitIsCurrent, paramsFromSea, SharedStructure, SiteParams, SiteState } from './state';
-import { NkTable, OSCILLATOR_PARAMS } from './types';
+import { isFilmType, NkTable, OSCILLATOR_PARAMS } from './types';
 
 export type ExportSource = 'program' | 'sea';
 
@@ -147,6 +148,7 @@ export function buildProgramEFit(shared: SharedStructure, sites: readonly SiteSt
     return true;
   });
   if (usable.length === 0) throw new Error('沒有任何 site 有成功的程式擬合結果，無法匯出「程式擬合結果」。');
+  if (isFilmType(shared.phase.type)) return buildFilmProgramEFit(shared, usable, skipped, measureBase);
   const ref = usable[0].fit!.fitted;
   const sig = (p: SiteParams) => p.oscillators.map(o => o.type).join('|');
   const bad = usable.find(s => sig(s.fit!.fitted) !== sig(ref));
@@ -180,6 +182,43 @@ export function buildProgramEFit(shared: SharedStructure, sites: readonly SiteSt
   return { text: assembleEFit(header, AOI_HEADER, out), written: usable.map(s => s.no), skipped };
 }
 const q3 = (v: number | null | undefined) => fmtOrBlank(v, 3);
+
+/**
+ * Program E-FIT of a film type (Cauchy, peak, Sellmeier, EMA): same three tables and statistics; the parameter columns are this program's
+ * own "Ph1 - <type>[1] - <parameter>" names (CUSTOM_COLUMNS_NOTE), there is no Eps_inf column. A site whose fit used another film
+ * structure is skipped, never written with blanks.
+ */
+function buildFilmProgramEFit(shared: SharedStructure, sites: SiteState[], skipped: { no: number; reason: string }[], measureBase: string | null): ProgramExportResult {
+  const cols0 = filmEfitColumns(shared.phase.type, sites[0].fit!.fitted);
+  const usable = sites.filter(s => {
+    const ids = new Set(s.fit!.params.map(p => p.id)), mine = filmEfitColumns(shared.phase.type, s.fit!.fitted);
+    if (mine.length === cols0.length && mine.every((c, i) => c.header === cols0[i].header && ids.has(c.id))) return true;
+    skipped.push({ no: s.no, reason: '擬合時的膜類型或參數結構與目前不同' });
+    return false;
+  });
+  if (usable.length === 0) throw new Error('沒有任何 site 的擬合結果屬於目前的膜類型，無法匯出。');
+  const header = ['Phase No.', 'Phase Desc', 'SubLay No.', 'Site No.', 'X', 'Y', 'Z', 'd(nm)', 'd 2Sigma(nm)', ...cols0.flatMap(c => [c.header, `${c.header}2Sigma`]), 'n@248nm', 'k@248nm', 'n@632.8nm', 'k@632.8nm', 'R2', 'Date&Time', 'Measure'];
+  const si = substrateRow(shared);
+  const out: EFitSite[] = usable.map(s => {
+    const f = s.fit!, p = f.fitted;
+    const q = (id: string) => f.params.find(x => x.id === id);
+    const when = seaDateTime(new Date(f.at)), measure = `${measureBase ?? 'AutoEllipso'} ${s.no}`;
+    const xyz = [s.x, s.y, s.z].map(v => fmtOrBlank(v, 3));
+    const r2 = fmtOrBlank(f.metrics.r2, 5);
+    const th = q('thickness');
+    const cols: string[] = ['1', shared.phase.description, '0', '', ...xyz, fixed(th ? th.value : NaN, 3), q3(th?.fitted ? th.sigma2 : 0)];
+    for (const c of cols0) { const r = q(c.id); cols.push(r && Number.isFinite(r.value) ? g15(r.value) : '', r?.fitted ? (r.sigma2 !== null && Number.isFinite(r.sigma2) ? g15(r.sigma2) : '') : '0'); }
+    cols.push(fmtOrBlank(f.n248, 4), fmtOrBlank(f.k248, 4), fmtOrBlank(f.n6328, 4), fmtOrBlank(f.k6328, 4), r2, when, measure);
+    const siCells = new Array<string>(header.length).fill('');
+    siCells.splice(0, 9, '0', 'si', '0', '', ...xyz, '   infinity', '   infinity');
+    const nk0 = header.indexOf('n@248nm');
+    siCells.splice(nk0, 4, fixed(si.n248, 4), fixed(si.k248, 4), fixed(si.n632, 4), fixed(si.k632, 4));
+    siCells.splice(nk0 + 4, 3, r2, when, measure);
+    const aoi = ['', 'Model', '', '', ...xyz, fixed(p.thicknessNm, 3), fixed(p.aoiShiftDeg, 6), r2, when, measure];
+    return { no: s.no, x: s.x, y: s.y, z: s.z, efit: cols, si: siCells, aoi };
+  });
+  return { text: assembleEFit(header, AOI_HEADER, out), written: usable.map(s => s.no), skipped };
+}
 
 /** "SEA original" source: the verbatim cells of the imported E-FIT.csv, statistics recomputed. */
 export function buildSeaEFit(header: string[] | undefined, aoiHeader: string[] | undefined, sites: readonly SiteState[]): ProgramExportResult {
@@ -220,15 +259,15 @@ function sameValues(a: SiteParams, b: SiteParams): boolean {
  *  SEA擬合原值  the parameters are the ones imported from an E-FIT.csv, unchanged;
  *  未擬合      anything else.
  */
-export function nkExportLabel(site: SiteState): NkExportLabel {
+export function nkExportLabel(site: SiteState, phaseType: SharedStructure['phase']['type'] = 'dispersion'): NkExportLabel {
   if (site.fit?.ok && site.curve && fitIsCurrent(site)) return '擬合';
-  if (site.sea && site.seaFormat === 'E-FIT' && sameValues(site.params, paramsFromSea(site.sea, 'E-FIT'))) return 'SEA擬合原值';
+  if (phaseType === 'dispersion' && site.sea && site.seaFormat === 'E-FIT' && sameValues(site.params, paramsFromSea(site.sea, 'E-FIT'))) return 'SEA擬合原值';
   return '未擬合';
 }
 
-export function nkFileName(base: string, site: SiteState): string {
+export function nkFileName(base: string, site: SiteState, phaseType: SharedStructure['phase']['type'] = 'dispersion'): string {
   const safe = base.replace(/[\\/:*?"<>|]+/g, '_') || 'AutoEllipso';
-  return `${safe}-site${site.no}-E-FIT-NK_${nkExportLabel(site)}.csv`;
+  return `${safe}-site${site.no}-E-FIT-NK_${nkExportLabel(site, phaseType)}.csv`;
 }
 export const NK_DEFAULT_GRID = { from: 949.452248414477, to: 206.770410361913, points: 947 };
 
@@ -247,4 +286,35 @@ export function buildNkCsv(law: SiteParams, grid: readonly number[]): string {
     out += line([g15(w), g15(v.n), g15(w), g15(v.k), '', '']);
   }
   return out;
+}
+
+/**
+ * E-FIT-NK of any film type, same format. The dispersion-law list goes through buildNkCsv unchanged; every other type (Cauchy, peak,
+ * Sellmeier, EMA, n/k file) is evaluated with the page's phase n/k. Errors (pole, missing EMA material, table out of range) are thrown.
+ */
+export function buildPhaseNkCsv(shared: SharedStructure, params: SiteParams, grid: readonly number[]): string {
+  if (shared.phase.type === 'dispersion') return buildNkCsv(params, grid);
+  const model = composeModel(shared, params);
+  let out = 'NKChart\r\n' + line(['X of n [Wavelength (nm)]', 'n - n', 'X of k [Wavelength (nm)]', 'k - k', 'X of nodes [Wavelength (nm)]', 'nodes - k']);
+  for (const w of grid) {
+    const v = phaseNk(model, w);
+    out += line([g15(w), g15(v.n), g15(w), g15(v.k), '', '']);
+  }
+  return out;
+}
+
+// ───────────── E-FIT columns of the film types (this program's own names) ─────────────
+const FILM_HEADER_TYPE: Record<string, string> = { cauchy: 'Cauchy', peak: 'Cauchy peak', sellmeier: 'Sellmeier', ema: 'EMA' };
+/** Note shown with every E-FIT that contains such columns. */
+export const CUSTOM_COLUMNS_NOTE = '欄名為本程式自訂，SEA 不一定能讀。';
+
+/** "Ph1 - <type>[1] - <parameter> (<unit>)" for each parameter of the film type, with its ParamRef id. */
+export function filmEfitColumns(type: SharedStructure['phase']['type'], params: SiteParams): { id: string; header: string }[] {
+  const film = params.film ?? defaultFilm();
+  return filmBlocks(type, film).flatMap(b => b.specs.map(s => ({ id: `${b.name}:${s.key}`, header: `Ph1 - ${FILM_HEADER_TYPE[b.name]}[1] - ${s.label}${s.unit ? ` (${s.unit})` : ''}` })));
+}
+
+/** true when an E-FIT of this model has columns SEA does not write (film types, Drude). */
+export function hasCustomColumns(type: SharedStructure['phase']['type'], params: SiteParams): boolean {
+  return isFilmType(type) || (type === 'dispersion' && params.oscillators.some(o => o.type === 'Drude'));
 }

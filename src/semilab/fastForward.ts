@@ -8,8 +8,9 @@
 import { Complex } from '../optics/complex';
 import { solveEllipsometryTMM } from '../solver/transferMatrix';
 import { epsilonToNk, HC_EV_NM, oscillatorEpsilon } from './dispersion';
+import { defaultEma, defaultFilm, emaMaterialNk, filmNk } from './film';
 import { ambientNk, effectiveAoiDeg, phaseNk, substrateNk, wrapDeltaSea } from './forward';
-import { SemilabModel } from './types';
+import { isFilmType, PhaseType, SemilabModel } from './types';
 
 export class FastForward {
   private readonly wl: number[];
@@ -22,6 +23,8 @@ export class FastForward {
   private readonly dynamic: number[];
   private readonly epsInfFit: boolean;
   private readonly layer: { thicknessNm: number; N: Complex; name: string }[];
+  private readonly filmType: PhaseType | null;
+  private readonly emaNk: { a: { n: number; k: number }; b: { n: number; k: number } }[] | null;
 
   constructor(model: SemilabModel, wavelengthsNm: readonly number[]) {
     this.wl = [...wavelengthsNm];
@@ -33,7 +36,16 @@ export class FastForward {
     this.dynamic = [];
     this.epsInfFit = model.phase.dispersion.epsInfFit;
     this.fixedPhase = null;
-    if (model.phase.type !== 'dispersion') {
+    this.filmType = isFilmType(model.phase.type) ? model.phase.type : null;
+    this.emaNk = null;
+    if (this.filmType === 'ema') {
+      // constituents do not change during a fit: look them up once (errors — missing table, out of range — surface here)
+      const m = model.phase.ema;
+      this.emaNk = this.wl.map(w => ({ a: emaMaterialNk((m ?? defaultEma()).m1, 1, w), b: emaMaterialNk((m ?? defaultEma()).m2, 2, w) }));
+    }
+    if (this.filmType) {
+      // film types: n/k recomputed from the work model on every evaluation (cheap next to the TMM)
+    } else if (model.phase.type !== 'dispersion') {
       this.fixedPhase = this.wl.map(w => { const v = phaseNk(model, w); return new Complex(v.n, v.k); });
     } else {
       const law = model.phase.dispersion;
@@ -52,8 +64,10 @@ export class FastForward {
     const aoi = effectiveAoiDeg(work), layer = this.layer;
     layer[0].thicknessNm = work.phase.thicknessNm;
     const law = work.phase.dispersion;
+    const film = this.filmType ? work.phase.film ?? defaultFilm() : null;
     for (let i = 0; i < this.wl.length; i++) {
-      if (this.fixedPhase) layer[0].N = this.fixedPhase[i];
+      if (film) { const nk = filmNk(this.filmType!, film, this.wl[i], work.phase.ema, this.emaNk?.[i]); layer[0].N = new Complex(nk.n, nk.k); }
+      else if (this.fixedPhase) layer[0].N = this.fixedPhase[i];
       else {
         let e1 = this.staticE1[i] + (this.epsInfFit ? law.epsInf : 0), e2 = this.staticE2[i];
         for (const idx of this.dynamic) { const e = oscillatorEpsilon(law.oscillators[idx], this.energy[i]); e1 += e.e1; e2 += e.e2; }

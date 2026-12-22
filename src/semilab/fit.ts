@@ -18,17 +18,33 @@
  */
 import { centralDifferenceJacobian, optimizeBoundedLM, OptimizationVariable } from '../fitting/optimizer';
 import { FastForward } from './fastForward';
+import { defaultFilm, filmBlocks } from './film';
 import { simulatePoint, wrapDeltaSea } from './forward';
-import { MeasuredPoint, OSCILLATOR_PARAMS, oscillatorLabel, SemilabModel } from './types';
+import { isFilmType, MeasuredPoint, Oscillator, OSCILLATOR_PARAMS, oscillatorLabel, SemilabModel } from './types';
+
+/** Every new parameter has its own kind (own bounds); the Tauc-Lorentz / Lorentz kinds are the parameter keys, as before. */
+export type ParamKind = 'thickness' | 'aoiShift' | 'epsInf' | 'A' | 'E0' | 'C' | 'Eg' | 'f' | 'G'
+  | 'drudeEp' | 'drudeG'
+  | 'cauchyA' | 'cauchyBE' | 'cauchyCF' | 'cauchyD'
+  | 'peakAp' | 'peakL0' | 'peakG'
+  | 'sellA' | 'sellB' | 'sellL'
+  | 'emaV';
 
 export interface ParamRef {
   id: string;
   label: string;
   unit: string;
-  kind: 'thickness' | 'aoiShift' | 'epsInf' | 'A' | 'E0' | 'C' | 'Eg' | 'f' | 'G';
+  kind: ParamKind;
   fitted: boolean;
   value: number;
 }
+
+const FILM_KIND: Record<string, ParamKind> = {
+  'cauchy:A': 'cauchyA', 'cauchy:B': 'cauchyBE', 'cauchy:E': 'cauchyBE', 'cauchy:C': 'cauchyCF', 'cauchy:F': 'cauchyCF', 'cauchy:D': 'cauchyD',
+  'peak:Ap': 'peakAp', 'peak:L0': 'peakL0', 'peak:G': 'peakG', 'ema:V': 'emaV', 'sellmeier:A': 'sellA',
+};
+const filmKind = (blockName: string, key: string): ParamKind => FILM_KIND[`${blockName}:${key}`] ?? (/^B\d$/.test(key) ? 'sellB' : 'sellL');
+const oscKind = (type: Oscillator['type'], key: string): ParamKind => (type === 'Drude' ? (key === 'Ep' ? 'drudeEp' : 'drudeG') : key as ParamKind);
 
 export function listParams(model: SemilabModel): ParamRef[] {
   const out: ParamRef[] = [];
@@ -36,10 +52,17 @@ export function listParams(model: SemilabModel): ParamRef[] {
     out.push({ id: 'thickness', label: `${model.phase.description || 'Phase 1'} 厚度`, unit: 'nm', kind: 'thickness', fitted: model.phase.fitThickness, value: model.phase.thicknessNm });
     model.phase.dispersion.oscillators.forEach((osc, idx) => {
       for (const spec of OSCILLATOR_PARAMS[osc.type]) {
-        out.push({ id: `${osc.id}:${spec.key}`, label: `${oscillatorLabel(osc, idx)} ${spec.label}`, unit: spec.unit, kind: spec.key as ParamRef['kind'], fitted: !!osc.fit[spec.key], value: osc.values[spec.key] });
+        out.push({ id: `${osc.id}:${spec.key}`, label: `${oscillatorLabel(osc, idx)} ${spec.label}`, unit: spec.unit, kind: oscKind(osc.type, spec.key), fitted: !!osc.fit[spec.key], value: osc.values[spec.key] });
       }
     });
     out.push({ id: 'epsInf', label: 'Eps_inf', unit: '', kind: 'epsInf', fitted: model.phase.dispersion.epsInfFit, value: model.phase.dispersion.epsInf });
+  } else if (isFilmType(model.phase.type)) {
+    const film = model.phase.film ?? defaultFilm();
+    out.push({ id: 'thickness', label: `${model.phase.description || 'Phase 1'} 厚度`, unit: 'nm', kind: 'thickness', fitted: model.phase.fitThickness, value: model.phase.thicknessNm });
+    for (const b of filmBlocks(model.phase.type, film)) {
+      const blk = film[b.name];
+      for (const spec of b.specs) out.push({ id: `${b.name}:${spec.key}`, label: `${b.title} ${spec.label}`, unit: spec.unit, kind: filmKind(b.name, spec.key), fitted: !!blk.fit[spec.key], value: blk.values[spec.key] });
+    }
   } else {
     out.push({ id: 'thickness', label: `${model.phase.description || 'Phase 1'} 厚度`, unit: 'nm', kind: 'thickness', fitted: model.phase.fitThickness, value: model.phase.thicknessNm });
   }
@@ -51,7 +74,11 @@ export function setParam(model: SemilabModel, id: string, value: number): void {
   if (id === 'thickness') model.phase.thicknessNm = value;
   else if (id === 'aoiShift') model.aoiShiftDeg = value;
   else if (id === 'epsInf') model.phase.dispersion.epsInf = value;
-  else {
+  else if (/^(cauchy|peak|sellmeier|ema):/.test(id)) {
+    const [blockName, key] = id.split(':') as ['cauchy' | 'peak' | 'sellmeier' | 'ema', string];
+    model.phase.film ??= defaultFilm();
+    model.phase.film[blockName].values[key] = value;
+  } else {
     const [oscId, key] = id.split(':');
     const osc = model.phase.dispersion.oscillators.find(o => o.id === oscId);
     if (osc) osc.values[key] = value;
@@ -68,7 +95,29 @@ export function boundsFor(kind: ParamRef['kind'], v: number): [number, number] {
     case 'E0': case 'Eg': return rel(0.5, 2);
     case 'C': return rel(0.2, 5);
     case 'A': case 'f': case 'G': return rel(0.1, 10);
+    // new parameters (task card bounds, v = start value)
+    case 'cauchyA': return [Math.max(1, v - 0.5), v + 0.5];
+    case 'cauchyBE': { const h = Math.max(0.05, 2 * Math.abs(v)); return [v - h, v + h]; }
+    case 'cauchyCF': { const h = Math.max(0.005, 2 * Math.abs(v)); return [v - h, v + h]; }
+    case 'cauchyD': return [0, Math.max(0.5, 2 * v)];
+    case 'peakAp': return v > 0 ? [0, 10 * v] : [0, 1];
+    case 'peakL0': return [0.8 * v, 1.2 * v];
+    case 'peakG': case 'drudeEp': case 'drudeG': return v > 0 ? [0.1 * v, 10 * v] : [0, 1];
+    case 'sellA': return [0.5, Math.max(5, 2 * v)];
+    case 'sellB': return [0, Math.max(5, 3 * v)];
+    case 'sellL': return [0.5 * v, 1.5 * v];
+    case 'emaV': return [0, 1];
   }
+}
+
+/**
+ * Sellmeier λi must stay out of the fitted wavelength range (a pole inside it makes n² diverge): the bound on the side of the data is
+ * moved to just outside the range. Returns an error text when λi starts inside the range.
+ */
+export function sellmeierBounds(v: number, bounds: [number, number], dataMinNm: number, dataMaxNm: number): [number, number] | string {
+  if (v < dataMinNm) return [bounds[0], Math.min(bounds[1], dataMinNm * (1 - 1e-3))];
+  if (v > dataMaxNm) return [Math.max(bounds[0], dataMaxNm * (1 + 1e-3)), bounds[1]];
+  return `Sellmeier 的 λi = ${Number(v.toPrecision(6))} nm 在擬合波長範圍 ${dataMinNm.toFixed(1)}–${dataMaxNm.toFixed(1)} nm 內（公式在 λ = λi 發散），請先把 λi 移到範圍外。`;
 }
 
 /** Soft-L1 robust transform: sign(r)·sqrt(2(sqrt(1+r²) − 1)). */
@@ -204,7 +253,31 @@ export async function runSemilabFit(
   if (nParams === 0) return base('no-params', '沒有勾選任何要擬合的參數。', false);
   if (2 * points.length <= nParams) return base('underdetermined', `資料量 2n = ${2 * points.length} 不大於參數數 ${nParams}。`, false);
 
-  const variables: OptimizationVariable[] = fitted.map(r => { const [min, max] = options.bounds?.[r.id] ?? boundsFor(r.kind, r.value); return { id: r.id, name: r.label, value: r.value, min, max }; });
+  const dataMin = Math.min(...points.map(q => q.wavelengthNm)), dataMax = Math.max(...points.map(q => q.wavelengthNm));
+  if (isFilmType(model.phase.type)) {
+    // a film model that cannot be evaluated (Sellmeier pole / n² ≤ 0, missing EMA material) is reported as such, not as a failed fit
+    if (model.phase.type === 'sellmeier') {
+      const sm = (model.phase.film ?? defaultFilm()).sellmeier;
+      for (let i = 1; i <= sm.terms; i++) {
+        const s = sellmeierBounds(sm.values[`L${i}`], [0, Infinity], dataMin, dataMax);
+        if (typeof s === 'string') return base('model-error', s.replace('λi', `λ${i}`), false);
+      }
+    }
+    try {
+      const ff = new FastForward(model, points.map(q => q.wavelengthNm));
+      ff.evaluate(model, new Float64Array(points.length), new Float64Array(points.length));
+    } catch (e) { return base('model-error', e instanceof Error ? e.message : String(e), false); }
+  }
+  const variables: OptimizationVariable[] = [];
+  for (const r of fitted) {
+    let b: [number, number] = options.bounds?.[r.id] ?? boundsFor(r.kind, r.value);
+    if (r.kind === 'sellL') {
+      const s = sellmeierBounds(r.value, b, dataMin, dataMax);
+      if (typeof s === 'string') return base('model-error', s, false);
+      b = s;
+    }
+    variables.push({ id: r.id, name: r.label, value: r.value, min: b[0], max: b[1] });
+  }
   const work = structuredClone(model);
   let fast: FastForward | null = null;
   const psiBuf = new Float64Array(points.length), deltaBuf = new Float64Array(points.length);
@@ -237,7 +310,8 @@ export async function runSemilabFit(
   fitted.forEach((r, i) => setParam(fittedModel, r.id, finalValues[i]));
 
   // Statistics at the solution.
-  const r0 = residuals(finalValues);
+  let r0: number[];
+  try { r0 = residuals(finalValues); } catch (e) { return base('error', `擬合中止：${e instanceof Error ? e.message : String(e)}`, false); }
   const rss = r0.reduce((s, x) => s + x * x, 0), dof = r0.length - nParams, s2 = dof > 0 ? rss / dof : NaN;
   let sigma2: (number | null)[] = fitted.map(() => null);
   try {
@@ -279,18 +353,36 @@ export async function runSemilabFitStaged(
   hooks: { onIteration?: (iter: number, mse: number) => void; shouldStop?: () => boolean } = {},
   options: FitOptions = {},
 ): Promise<FitOutcome> {
+  const ampKey = (o: Oscillator) => (o.type === 'Tauc-Lorentz' ? 'A' : o.type === 'Drude' ? 'Ep' : 'f');
   const tiny = model.phase.type === 'dispersion'
     ? model.phase.dispersion.oscillators.filter(o => {
-      const amp = o.type === 'Tauc-Lorentz' ? 'A' : 'f';
+      const amp = ampKey(o);
       return o.fit[amp] && Math.abs(o.values[amp]) < 1e-3;
     }) : [];
-  if (tiny.length === 0) return runSemilabFit(model, allPoints, fitRange, hooks, options);
+  const peak = model.phase.type === 'cauchyPeak' ? (model.phase.film ?? defaultFilm()).peak : null;
+  const tinyPeak = !!peak && !!peak.fit.Ap && Math.abs(peak.values.Ap) < 1e-3;
+  if (tiny.length === 0 && !tinyPeak) return runSemilabFit(model, allPoints, fitRange, hooks, options);
   const stage1 = structuredClone(model);
   for (const t of tiny) {
     const o = stage1.phase.dispersion.oscillators.find(x => x.id === t.id)!;
-    for (const k of Object.keys(o.fit)) if (k !== (o.type === 'Tauc-Lorentz' ? 'A' : 'f')) o.fit[k] = false;
+    for (const k of Object.keys(o.fit)) if (k !== ampKey(o)) o.fit[k] = false;
   }
-  const first = await runSemilabFit(stage1, allPoints, fitRange, hooks, options);
+  if (tinyPeak) { const p = stage1.phase.film!.peak; p.fit.L0 = false; p.fit.G = false; }
+  let first = await runSemilabFit(stage1, allPoints, fitRange, hooks, options);
+  // New amplitude kinds only (absorption peak Ap, Drude Ep): their bounds [0, 10v] cannot reach a real peak from a tiny start in one
+  // fit, so while the amplitude ends AT its upper bound the amplitude-only stage is repeated from that value (bounds recomputed from the
+  // new start). Bounds given explicitly in options are never widened. Tauc-Lorentz / Lorentz behave exactly as before.
+  const grows = (o: FitOutcome) => o.params.filter(p => p.fitted && (p.kind === 'peakAp' || p.kind === 'drudeEp') && !options.bounds?.[p.id]
+    && p.max !== undefined && p.value >= p.max * (1 - 1e-6));
+  let rounds = 0, iterations = first.iterations;
+  while (rounds < 8 && grows(first).length && !hooks.shouldStop?.()) {
+    const again = structuredClone(first.model);
+    if (tinyPeak) { again.phase.film!.peak.fit.L0 = false; again.phase.film!.peak.fit.G = false; }
+    for (const t of tiny) { const o = again.phase.dispersion.oscillators.find(x => x.id === t.id)!; for (const k of Object.keys(o.fit)) o.fit[k] = k === ampKey(o) ? o.fit[k] : false; }
+    first = await runSemilabFit(again, allPoints, fitRange, hooks, options);
+    iterations += first.iterations; rounds++;
+  }
+  first = { ...first, iterations };
   if (hooks.shouldStop?.() || first.params.every(p => !p.fitted)) return first;
   const stage2 = structuredClone(first.model);
   for (const t of tiny) {
@@ -298,6 +390,7 @@ export async function runSemilabFitStaged(
     const o = stage2.phase.dispersion.oscillators.find(x => x.id === t.id)!;
     o.fit = { ...src.fit };
   }
+  if (tinyPeak) stage2.phase.film!.peak.fit = { ...peak!.fit };
   const second = await runSemilabFit(stage2, allPoints, fitRange, hooks, options);
   const startOf = new Map(listParams(model).map(r => [r.id, r.value]));
   return { ...second, iterations: first.iterations + second.iterations, params: second.params.map(p => ({ ...p, start: startOf.get(p.id) ?? p.start })) };

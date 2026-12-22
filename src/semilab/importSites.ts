@@ -30,6 +30,7 @@ export function importSeaFile(draft: SemilabState, name: string, parsed: SeaFitF
   draft.sites = sites;
   draft.active = Math.min(Math.max(0, draft.active), sites.length - 1);
   draft.shared.phase.type = 'dispersion';
+  draft.start = 'efit';
   draft.shared.phase.description = parsed.sites[0].phaseDescription;
   const aoi = parsed.sites.find(s => s.aoiDeg !== null)?.aoiDeg;
   if (aoi !== undefined && aoi !== null) draft.shared.aoiDeg = aoi;

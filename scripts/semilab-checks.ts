@@ -711,6 +711,319 @@ await guard('S', async () => {
   fs.writeFileSync(BA_OUT + 'S2-all-thick-E-FIT_換算.csv', r2.text);
 });
 
+// ═══ U: BEGIN ════════════════════════════════════════════════════════════════════════════════════
+// U. Film models (Cauchy, Cauchy + absorption peak, Sellmeier, Drude, EMA), automatic start, Ψ/Δ import, page layout (added 2026-12-22).
+// Every fit test below uses SYNTHETIC curves (Si substrate, AOI 75°, seed 20261221, Ψ noise 0.02°, Δ noise 0.05°, 206.64–950 nm step
+// 0.5 nm) made from parameters chosen here — not real Semilab measurements and not taken from the sample files. Same rules as above:
+// every check is recorded, none is relaxed.
+// ════════════════════════════════════════════════════════════════════════════════════════════════
+import crypto from 'node:crypto';
+import { cauchyRaw, defaultFilm, emaEpsilon, filmNk, FilmError, negativeKRanges, negativeKWarning, peakEpsilon, sellmeierN2 } from '../src/semilab/film';
+import { drudeEpsilon, HC_EV_NM, lorentzEpsilon, epsilonToNk } from '../src/semilab/dispersion';
+import { phaseNk } from '../src/semilab/forward';
+import { runSemilabFitStaged, listParams } from '../src/semilab/fit';
+import { buildPhaseNkCsv, filmEfitColumns } from '../src/semilab/exportSea';
+import { loadState, normalizeState, SemilabState, splitModel } from '../src/semilab/state';
+import { FilmParams, NkTable, PhaseType, SemilabModel as UModel } from '../src/semilab/types';
+import { fitSiteCurve as uFitSiteCurve } from '../src/semilab/siteFit';
+import { fitStructureDifferences } from '../src/semilab/material';
+
+const U_OUT = '.qa/semilab_ui_models_20261222/';
+fs.mkdirSync(U_OUT, { recursive: true });
+const uDetails: Record<string, unknown> = {};
+const sha256 = (t: string) => crypto.createHash('sha256').update(t).digest('hex');
+const U_RANGE = { minNm: 206.64, maxNm: 950 };
+
+/** Synthetic measured curve of a model: existing seed and noise (Ψ 0.02°, Δ 0.05°), 206.64–950 nm step 0.5, AOI 75°. */
+function uCurve(model: UModel): MeasuredPoint[] {
+  let a = 20261221;
+  const rnd = () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = () => { const u = Math.max(rnd(), 1e-12), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const wl = wavelengthGrid(206.64, 950, 0.5), clean = simulate(model, wl);
+  const csv = ['Wavelength (nm),Psi (deg),Delta (deg),AOI (deg)', ...wl.map((w, i) =>
+    `${w.toFixed(2)},${(clean.psi[i] + 0.02 * gauss()).toFixed(5)},${((((clean.delta[i] + 0.05 * gauss()) + 90) % 360 + 360) % 360 - 90).toFixed(5)},75`)].join('\n');
+  return parseMeasuredCsv(csv, 'synthetic').data.points;
+}
+/** A model with the given film type on Si, AOI 75°. */
+function uModel(type: PhaseType, thicknessNm: number, setup: (f: FilmParams, m: UModel) => void = () => {}): UModel {
+  const m = composeModel({ ...defaultShared(), phase: { description: 'Phase 1', type, nk: null } }, { thicknessNm, fitThickness: false, epsInf: 1, epsInfFit: false, oscillators: [], aoiShiftDeg: 0, fitAoiShift: false, film: defaultFilm() });
+  setup(m.phase.film!, m);
+  return m;
+}
+/** Tallest interior maximum of k in [lo, hi] (0.02 nm grid). */
+function uPeak(model: UModel, lo: number, hi: number): { wl: number; k: number } | null {
+  let best: { wl: number; k: number } | null = null, a = phaseNk(model, lo).k, b = phaseNk(model, lo + 0.02).k;
+  for (let w = lo + 0.04; w <= hi; w += 0.02) { const c = phaseNk(model, w).k; if (b > a && b >= c && (!best || b > best.k)) best = { wl: w - 0.02, k: b }; a = b; b = c; }
+  return best;
+}
+const g = (v: number | null | undefined, d = 6) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : String(Number(v.toPrecision(d))));
+/** EMA test material (synthetic): n = 1.62 + 0.01/λ², k = 0.005 (λ in µm), 190–1100 nm. */
+const U_NK: NkTable = (() => { const w: number[] = [], n: number[] = [], k: number[] = []; for (let x = 190; x <= 1100; x += 1) { w.push(x); n.push(1.62 + 0.01 / (x / 1000) ** 2); k.push(0.005); } return { name: 'synthetic-material.csv', wavelengthNm: w, n, k }; })();
+
+// U0. the existing Tauc-Lorentz / Lorentz / nk-file computations are unchanged (bitwise, against outputs of da5d76a)
+await guard('U0', async () => {
+  const file = 'baseline-da5d76a-psi-outputs.json';
+  if (!fs.existsSync(REF + file)) { record('U0', '既有計算與 da5d76a 逐位相同', `缺少 ${file}`, '有基準檔', false); return; }
+  const base = JSON.parse(read(file)).outputs as Record<string, string>;
+  // ── computation (identical in .qa/semilab_ui_models_20261222/make-psi-baseline.ts) ──
+  const efitU = parseSeaFitCsv(read('E-FIT.csv'));
+  const nkU = parseNkFile(read('E-FIT-NK.csv'), 'E-FIT-NK.csv');
+  const sh = defaultShared();
+  const p1 = paramsFromSea(efitU.sites[0], 'E-FIT');
+  const wl = wavelengthGrid(206.64, 950, 0.5);
+  const disp = simulate(composeModel(sh, p1), wl);
+  const shNk = { ...sh, phase: { ...sh.phase, type: 'nkfile' as const, nk: nkU } };
+  const nkSim = simulate(composeModel(shNk, p1), wavelengthGrid(210, 945, 0.5));
+  const ff = new FastForward(composeModel(sh, p1), wl), fp = new Float64Array(wl.length), fd = new Float64Array(wl.length);
+  ff.evaluate(composeModel(sh, p1), fp, fd);
+  let a = 20261221;
+  const rnd = () => { a |= 0; a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const gauss = () => { const u = Math.max(rnd(), 1e-12), v = rnd(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); };
+  const csv = ['Wavelength (nm),Psi (deg),Delta (deg),AOI (deg)', ...wl.map((w, i) => `${w.toFixed(2)},${(disp.psi[i] + 0.02 * gauss()).toFixed(5)},${((((disp.delta[i] + 0.05 * gauss()) + 90) % 360 + 360) % 360 - 90).toFixed(5)},75`)].join('\n');
+  const pts = parseMeasuredCsv(csv, 'synthetic').data.points;
+  const start = structuredClone(p1); start.thicknessNm *= 0.97; start.aoiShiftDeg = 0; start.fitAoiShift = true;
+  const scanned = await fitWithScan(composeModel(sh, start), pts, { minNm: 206.64, maxNm: 950 }, DEFAULT_SCAN);
+  const site = newSite(1, structuredClone(start)); site.x = 1; site.y = 2; site.z = 0;
+  site.curve = { name: 'synthetic', points: pts, aoiOptions: [75], source: 'synthetic' };
+  const res = await uFitSiteCurve(sh, site.params, site.curve, { minNm: 206.64, maxNm: 950 }, DEFAULT_SCAN);
+  site.params = res.params; site.fit = { ...res.record, at: '2026-12-22T04:00:00.000Z', seconds: 0, scan: res.record.scan ? { ...res.record.scan, seconds: 0 } : null };
+  const now = {
+    simulateDispersion: sha256(JSON.stringify(disp)),
+    simulateNkfile: sha256(JSON.stringify(nkSim)),
+    fastForward: sha256(JSON.stringify([Array.from(fp), Array.from(fd)])),
+    fitWithScan: sha256(JSON.stringify({ params: scanned.params.map(p => [p.label, p.kind, p.fitted, p.value, p.start, p.sigma2, p.atBound, p.min, p.max]), metrics: scanned.metrics, iterations: scanned.iterations, status: scanned.status, warnings: scanned.warnings, cands: scanned.scan.candidates })),
+    nkCsv: sha256(buildNkCsv(p1, nkGrid(null))),
+    programEFit: sha256(buildProgramEFit(sh, [site], 'synthetic').text),
+  };
+  // ── end computation ──
+  const diff = Object.keys(base).filter(k => base[k] !== (now as Record<string, string>)[k]);
+  record('U0', 'Tauc-Lorentz／Lorentz 模擬、nk 檔膜、FastForward、含預掃的擬合、E-FIT／E-FIT-NK 匯出與 da5d76a 逐位比較', diff.length ? `不同：${diff.join('、')}` : `${Object.keys(base).length} 項全部相同`, '逐位相同', diff.length === 0);
+});
+
+// U1. formulas
+await guard('U1', () => {
+  const c = filmNk('cauchy', { ...defaultFilm(), cauchy: { values: { A: 1.45, B: 0.005, C: 0.0001, D: 0.001, E: 0.0005, F: 0 }, fit: {} } }, 400);
+  record('U1a', 'Cauchy A=1.45 B=0.005 C=0.0001 D=0.001 E=0.0005 F=0，400 nm', `n = ${c.n}，k = ${c.k}（差 ${Math.abs(c.n - 1.48515625).toExponential(1)}、${Math.abs(c.k - 0.004125).toExponential(1)}）`, 'n = 1.48515625、k = 0.004125，誤差 < 1e-12', Math.abs(c.n - 1.48515625) < 1e-12 && Math.abs(c.k - 0.004125) < 1e-12);
+  const pk = { Ap: 0.01, L0: 270, G: 30 };
+  let worst = 0;
+  for (let w = 200; w <= 1000; w += 0.5) {
+    const a = peakEpsilon(pk, w), b = lorentzEpsilon(HC_EV_NM / w, pk.Ap, HC_EV_NM / pk.L0, pk.G * HC_EV_NM / pk.L0 ** 2);
+    worst = Math.max(worst, Math.abs(a.e1 - b.e1), Math.abs(a.e2 - b.e2));
+  }
+  record('U1b', '吸收峰 vs 現有 Lorentz（f=Ap、E0=hc/λ0、Γ=γ·hc/λ0²），200–1000 nm', `max|Δε| = ${worst.toExponential(2)}`, '< 1e-10', worst < 1e-10);
+  const silica = { A: 1, B1: 0.6961663, L1: 68.4043, B2: 0.4079426, L2: 116.2414, B3: 0.8974794, L3: 9896.161 };
+  const ns = Math.sqrt(sellmeierN2(silica, 3, 587.6));
+  record('U1c', 'Sellmeier 熔融石英，587.6 nm', `n = ${ns.toFixed(6)}`, '1.4585 ± 1e-4', Math.abs(ns - 1.4585) < 1e-4);
+  const d = drudeEpsilon(1, 1, 0.1);
+  record('U1d', 'Drude Ep=1、Γ=0.1、E=1 eV', `ε = ${d.e1.toFixed(7)} + ${d.e2.toFixed(7)}i`, '−0.990099 + 0.0990099i，誤差 < 1e-6', Math.abs(d.e1 + 0.990099) < 1e-6 && Math.abs(d.e2 - 0.0990099) < 1e-6);
+  let e1 = 0, e0 = 0, same = 0;
+  for (const [m1, m2] of [[{ n: 1.5, k: 0.01 }, { n: 2.1, k: 0.3 }], [{ n: 1, k: 0 }, { n: 1.62, k: 0.005 }], [{ n: 3.9, k: 0.02 }, { n: 1.46, k: 0 }]] as const) {
+    const back = (V: number, a: { n: number; k: number }, b: { n: number; k: number }) => { const e = emaEpsilon(V, a, b); return epsilonToNk(e.e1, e.e2); };
+    const v1 = back(1, m1, m2), v0 = back(0, m1, m2), s1 = back(0.37, m1, m1);
+    e1 = Math.max(e1, Math.abs(v1.n - m1.n), Math.abs(v1.k - m1.k)); e0 = Math.max(e0, Math.abs(v0.n - m2.n), Math.abs(v0.k - m2.k)); same = Math.max(same, Math.abs(s1.n - m1.n), Math.abs(s1.k - m1.k));
+  }
+  record('U1e', 'EMA：V=1 得材料 1、V=0 得材料 2、兩材料相同時不變（3 組 n/k）', `最大差 ${e1.toExponential(1)}／${e0.toExponential(1)}／${same.toExponential(1)}`, '< 1e-10', e1 < 1e-10 && e0 < 1e-10 && same < 1e-10);
+});
+
+// U2. fits from a deviated start: truth within 3σ (3σ = 1.5 × the reported 2σ); U3. the peak is not eaten
+const uFit = async (id: string, what: string, truth: UModel, start: UModel, ids: string[], peakWin?: [number, number]) => {
+  const pts = uCurve(truth), t0 = Date.now();
+  const r = await fitWithScan(start, pts, U_RANGE, DEFAULT_SCAN);
+  const truthRefs = new Map(listParams(truth).map(p => [p.id, p.value]));
+  const rows = ids.map(pid => { const p = r.params.find(q => q.id === pid)!; const tv = truthRefs.get(pid)!; return { label: p.label, value: p.value, truth: tv, sigma3: p.sigma2 === null ? null : 1.5 * p.sigma2, ok: p.sigma2 !== null && Math.abs(p.value - tv) <= 1.5 * p.sigma2 }; });
+  const extra = peakWin ? (() => { const a = uPeak(truth, ...peakWin), b = uPeak(r.model, ...peakWin); return { truthPeak: a, fitPeak: b }; })() : null;
+  uDetails[id] = { rows, r2: r.metrics.r2, seconds: (Date.now() - t0) / 1000, warnings: r.warnings, ...extra };
+  record(id, `${what}（合成資料）`, rows.map(x => `${x.label} ${g(x.value)}（真值 ${g(x.truth)}，3σ ${g(x.sigma3, 3)}）`).join('；') + `；R² ${g(r.metrics.r2, 8)}；${((Date.now() - t0) / 1000).toFixed(1)} s`, '每個真值在 3σ 內', rows.every(x => x.ok));
+  return { r, extra };
+};
+await guard('U2', async () => {
+  const setC = (f: FilmParams) => { Object.assign(f.cauchy.values, { A: 1.55, B: 0.006, C: 0 }); };
+  {
+    const truth = uModel('cauchy', 500, setC), start = uModel('cauchy', 470, f => { Object.assign(f.cauchy.values, { A: 1.5, B: 0.005 }); });
+    start.phase.fitThickness = true; start.phase.film!.cauchy.fit.A = true; start.phase.film!.cauchy.fit.B = true;
+    await uFit('U2a', 'Cauchy：膜厚、A、B（起點 470 nm、A 1.5、B 0.005）', truth, start, ['thickness', 'cauchy:A', 'cauchy:B']);
+  }
+  {
+    const truth = uModel('cauchyPeak', 400, f => { setC(f); Object.assign(f.peak.values, { Ap: 0.02, L0: 300, G: 40 }); });
+    const start = uModel('cauchyPeak', 380, f => { setC(f); Object.assign(f.peak.values, { Ap: 0.012, L0: 290, G: 50 }); });
+    start.phase.fitThickness = true; Object.assign(start.phase.film!.peak.fit, { Ap: true, L0: true, G: true });
+    await uFit('U2b', 'Cauchy＋吸收峰：膜厚、Ap、λ0、γ（起點 380 nm、0.012、290、50）', truth, start, ['thickness', 'peak:Ap', 'peak:L0', 'peak:G']);
+  }
+  {
+    const truth = uModel('sellmeier', 600, f => { Object.assign(f.sellmeier.values, { A: 1, B1: 1.2, L1: 95 }); });
+    const start = uModel('sellmeier', 570, f => { Object.assign(f.sellmeier.values, { A: 1, B1: 1.1, L1: 95 }); });
+    start.phase.fitThickness = true; start.phase.film!.sellmeier.fit.B1 = true;
+    await uFit('U2c', 'Sellmeier：膜厚、B1（起點 570 nm、B1 1.1）', truth, start, ['thickness', 'sellmeier:B1']);
+  }
+  {
+    const mk = (d: number, Ep: number, G: number) => {
+      const m = uModel('dispersion', d);
+      m.phase.dispersion = { epsInf: 1.5, epsInfFit: false, oscillators: [
+        { id: 'L1', type: 'Lorentz', values: { f: 1.2, E0: 7, G: 0.5 }, fit: { f: false, E0: false, G: false } },
+        { id: 'D1', type: 'Drude', values: { Ep, G }, fit: { Ep: false, G: false } }] };
+      return m;
+    };
+    const truth = mk(200, 1.2, 0.25), start = mk(190, 1.0, 0.35);
+    start.phase.fitThickness = true; start.phase.dispersion.oscillators[1].fit = { Ep: true, G: true };
+    await uFit('U2d', 'Lorentz＋Drude：膜厚、Ep、Γ（起點 190 nm、Ep 1.0、Γ 0.35）', truth, start, ['thickness', 'D1:Ep', 'D1:G']);
+  }
+  {
+    const ema = { m1: { kind: 'air' as const }, m2: { kind: 'nk' as const, nk: U_NK } };
+    const truth = uModel('ema', 350, (f, m) => { f.ema.values.V = 0.3; m.phase.ema = ema; });
+    const start = uModel('ema', 330, (f, m) => { f.ema.values.V = 0.5; m.phase.ema = ema; });
+    start.phase.fitThickness = true; start.phase.film!.ema.fit.V = true;
+    await uFit('U2e', 'EMA（空氣＋合成 n/k）：膜厚、V（起點 330 nm、V 0.5）', truth, start, ['thickness', 'ema:V']);
+  }
+});
+await guard('U3', async () => {
+  const truth = uModel('cauchyPeak', 400, f => { Object.assign(f.cauchy.values, { A: 1.55, B: 0.006, C: 0 }); Object.assign(f.peak.values, { Ap: 0.02, L0: 300, G: 40 }); });
+  const start = uModel('cauchyPeak', 400, f => { Object.assign(f.cauchy.values, { A: 1.5, B: 0.005, C: 0 }); Object.assign(f.peak.values, { Ap: 1e-6, L0: 290, G: 40 }); });
+  start.phase.fitThickness = true; Object.assign(start.phase.film!.cauchy.fit, { A: true, B: true }); Object.assign(start.phase.film!.peak.fit, { Ap: true, L0: true, G: true });
+  const pts = uCurve(truth), t0 = Date.now();
+  const r = await fitWithScan(start, pts, U_RANGE, DEFAULT_SCAN);
+  const a = uPeak(truth, 230, 400)!, b = uPeak(r.model, 230, 400);
+  const err = b ? Math.abs(b.k - a.k) / a.k : Infinity;
+  uDetails.U3 = { truthPeak: a, fitPeak: b, params: r.params.filter(p => p.fitted).map(p => [p.label, p.value, p.sigma2, p.atBound]), seconds: (Date.now() - t0) / 1000 };
+  record('U3', '峰不被吃掉：Cauchy＋吸收峰，Ap 從 1e-6 開始（合成資料）', `峰 ${b ? `${b.wl.toFixed(2)} nm／k ${b.k.toFixed(5)}` : '沒有峰'}（真值 ${a.wl.toFixed(2)} nm／${a.k.toFixed(5)}）；峰高誤差 ${(100 * err).toFixed(2)}%；Ap = ${g(r.params.find(p => p.id === 'peak:Ap')?.value)}；${((Date.now() - t0) / 1000).toFixed(1)} s`, '峰高誤差 ≤ 10%', err <= 0.1);
+});
+
+// U5. k < 0, Sellmeier divergence, missing EMA material: clear messages, no NaN
+await guard('U5', async () => {
+  const neg = { ...defaultFilm(), cauchy: { values: { A: 1.5, B: 0.005, C: 0, D: -0.002, E: 0.0003, F: 0 }, fit: {} } };
+  const wl = wavelengthGrid(206.64, 950, 0.5);
+  const ranges = negativeKRanges('cauchy', neg, wl), msg = negativeKWarning(ranges) ?? '';
+  const ks = wl.map(w => filmNk('cauchy', neg, w).k);
+  const raw = wl.map(w => cauchyRaw(neg.cauchy.values, w).k);
+  record('U5a', 'k < 0（D=−0.002、E=0.0003）：以 0 計算並警示波長範圍', `${msg}；k 最小 ${Math.min(...ks)}；原始 k 為負的點 ${raw.filter(v => v < 0).length}`, '警示含範圍、k ≥ 0、無 NaN', /小於 0/.test(msg) && ranges.length === 1 && ks.every(v => v >= 0 && Number.isFinite(v)) && raw.filter(v => v < 0).length > 0);
+  const errOf = (f: () => unknown) => { try { const v = f(); return `（沒有報錯，得到 ${JSON.stringify(v)}）`; } catch (e) { return e instanceof FilmError ? e.message : `非 FilmError：${String(e)}`; } };
+  const pole = errOf(() => filmNk('sellmeier', { ...defaultFilm(), sellmeier: { values: { A: 1, B1: 1.1, L1: 500 }, fit: {}, terms: 1 } }, 500));
+  const n2neg = errOf(() => filmNk('sellmeier', { ...defaultFilm(), sellmeier: { values: { A: 1, B1: 3, L1: 400 }, fit: {}, terms: 1 } }, 380));
+  record('U5b', 'Sellmeier：λ = λi', pole, '明確錯誤（發散），不是 NaN', /發散/.test(pole));
+  record('U5c', 'Sellmeier：n² ≤ 0（A=1、B1=3、λ1=400 nm，λ=380 nm）', n2neg, '明確錯誤（n² ≤ 0），不是 NaN', /n² = .*≤ 0/.test(n2neg));
+  const sm = uModel('sellmeier', 300, f => { Object.assign(f.sellmeier.values, { A: 1, B1: 1.1, L1: 500 }); });
+  sm.phase.film!.sellmeier.fit.B1 = true; sm.phase.fitThickness = true;
+  const fitR = await runSemilabFitStaged(sm, uCurve(uModel('cauchy', 300)), U_RANGE);
+  record('U5d', 'Sellmeier λ1 在擬合範圍內時擬合', `${fitR.status}：${fitR.message}`, '拒絕並說明 λi 在範圍內', fitR.status === 'model-error' && /λ1 = 500 nm 在擬合波長範圍/.test(fitR.message));
+  const em = uModel('ema', 300, (f, m) => { m.phase.ema = { m1: { kind: 'air' }, m2: { kind: 'nk', nk: null } }; });
+  const emaMsg = errOf(() => phaseNk(em, 500));
+  let simMsg = ''; try { simulate(em, [500]); } catch (e) { simMsg = e instanceof Error ? e.message : String(e); }
+  const em2 = structuredClone(em); em2.phase.fitThickness = true; em2.phase.film!.ema.fit.V = true;
+  const emaFit = await runSemilabFitStaged(em2, uCurve(uModel('cauchy', 300)), U_RANGE);
+  record('U5e', 'EMA 材料 2 未匯入', `${emaMsg}｜模擬：${simMsg}｜擬合：${emaFit.status}`, '報錯（不用預設值）', /材料 2 尚未匯入/.test(emaMsg) && /材料 2 尚未匯入/.test(simMsg) && emaFit.status === 'model-error' && /材料 2/.test(emaFit.message));
+  const short: NkTable = { name: 'short.csv', wavelengthNm: [400, 800], n: [1.5, 1.5], k: [0, 0] };
+  const em3 = uModel('ema', 300, (f, m) => { m.phase.ema = { m1: { kind: 'air' }, m2: { kind: 'nk', nk: short } }; });
+  const outMsg = errOf(() => phaseNk(em3, 300));
+  record('U5f', 'EMA 材料的 n/k 檔不涵蓋該波長', outMsg, '報錯（不外插）', /不外插/.test(outMsg));
+});
+
+// U7. 前 → 後: 1, 9, 25, 81 points bitwise equal to da5d76a
+await guard('U7', () => {
+  const file = 'baseline-da5d76a-ba-outputs.json';
+  if (!fs.existsSync(REF + file)) { record('U7', '前 → 後 與 da5d76a 逐位相同', `缺少 ${file}`, '有基準檔', false); return; }
+  const base = JSON.parse(read(file)).outputs as Record<string, unknown>;
+  // ── computation (identical in .qa/semilab_ui_models_20261222/make-ba-baseline.ts) ──
+  const sha = sha256;
+  const pre = parseSeaFitCsv(read('E-prefit.csv')), post = parseSeaFitCsv(read('E-FIT.csv'));
+  const mat = newMaterial('sample', buildSet(pre, post, 'sample', 'E-prefit.csv', 'E-FIT.csv'));
+  let sd = 20261222; const rnd = () => { sd |= 0; sd = (sd + 0x6D2B79F5) | 0; let t = Math.imul(sd ^ (sd >>> 15), 1 | sd); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  const synth = (n: number): SeaSite[] => Array.from({ length: n }, (_, i) => {
+    const s = structuredClone(pre.sites[0]), w = [rnd(), rnd(), rnd()], t = w[0] + w[1] + w[2], pick = [pre.sites[Math.floor(rnd() * 25)], pre.sites[Math.floor(rnd() * 25)], pre.sites[Math.floor(rnd() * 25)]];
+    const mix = (f: (q: SeaSite) => number) => pick.reduce((a, q, j) => a + f(q) * w[j] / t, 0);
+    s.index = 100 + i * 3; s.thicknessNm = mix(q => q.thicknessNm); s.epsInf = mix(q => q.epsInf); s.aoiShiftRaw = mix(q => q.aoiShiftRaw!);
+    s.x = -60 + (i % 9) * 15 + i * 0.001; s.y = -60 + Math.floor(i / 9) * 15; return s;
+  });
+  const when = new Date(2026, 11, 22, 12, 0, 0);
+  const outputs: Record<string, unknown> = {};
+  for (const n of [1, 9, 25, 81]) {
+    const sites = n === 25 ? pre.sites : n === 1 ? pre.sites.slice(0, 1) : synth(n);
+    const rows = estimateSites(mat, sites, {}).rows;
+    const tryText = (f: () => string) => { try { return sha(f()); } catch (e) { return 'error:' + (e instanceof Error ? e.message : String(e)); } };
+    outputs[String(n)] = {
+      rows: rows.length,
+      rowsSha: sha(JSON.stringify(rows)),
+      efitEstimate: tryText(() => buildEstimateEFit(rows, 'estimate', mat, when).text),
+      efitMachine: tryText(() => buildEstimateEFit(rows, 'machine', mat, when).text),
+      nk: rows.map(r => sha(buildNkCsv(r.params, nkGrid(null)))),
+    };
+  }
+  // ── end computation ──
+  const res = ['1', '9', '25', '81'].map(k => `${k} 點：${JSON.stringify(outputs[k]) === JSON.stringify(base[k]) ? '相同' : '不同'}`);
+  record('U7a', '前 → 後：1、9、25、81 點的換算列、E-FIT（換算／機台）、每點 E-FIT-NK 與 da5d76a 逐位比較', res.join('；'), '全部相同', res.every(s => s.endsWith('相同') && !s.endsWith('不同')));
+});
+
+// U8. E-FIT-NK of every film type reads back; E-FIT of a film type uses this program's own column names; old saves load
+await guard('U8', async () => {
+  const grid = nkGrid(null), out: string[] = [];
+  let ok = true;
+  const ema = { m1: { kind: 'air' as const }, m2: { kind: 'nk' as const, nk: U_NK } };
+  const cases: [string, UModel][] = [
+    ['Cauchy', uModel('cauchy', 100, f => { Object.assign(f.cauchy.values, { A: 1.55, B: 0.006, C: 0.0001, D: 0.001, E: 0.0002 }); })],
+    ['Cauchy＋吸收峰', uModel('cauchyPeak', 100, f => { Object.assign(f.peak.values, { Ap: 0.02, L0: 300, G: 40 }); })],
+    ['Sellmeier', uModel('sellmeier', 100, f => { Object.assign(f.sellmeier.values, { A: 1, B1: 1.2, L1: 95, B2: 0.4, L2: 150 }); f.sellmeier.terms = 2; })],
+    ['EMA', uModel('ema', 100, (f, m) => { f.ema.values.V = 0.3; m.phase.ema = ema; })],
+    ['Lorentz＋Drude', (() => { const m = uModel('dispersion', 100); m.phase.dispersion = { epsInf: 1.5, epsInfFit: false, oscillators: [{ id: 'L', type: 'Lorentz', values: { f: 1.2, E0: 7, G: 0.5 }, fit: {} }, { id: 'D', type: 'Drude', values: { Ep: 1.2, G: 0.25 }, fit: {} }] }; return m; })()],
+  ];
+  for (const [name, m] of cases) {
+    const { shared: sh, params } = splitModel(m);
+    const text = buildPhaseNkCsv(sh, params, grid), back = parseNkFile(text, name);
+    let worst = 0; back.wavelengthNm.forEach((w, i) => { const v = phaseNk(m, w); worst = Math.max(worst, Math.abs(v.n - back.n[i]), Math.abs(v.k - back.k[i])); });
+    const good = back.wavelengthNm.length === 947 && worst <= 1e-12 && text.startsWith('NKChart\r\n');
+    ok &&= good; out.push(`${name} ${back.wavelengthNm.length} 點、最大差 ${worst.toExponential(1)}`);
+    fs.writeFileSync(U_OUT + `U8-${name}-E-FIT-NK.csv`, text);
+  }
+  record('U8a', '各類型 E-FIT-NK 匯出→讀回（947 點）', out.join('；'), '947 點、n／k 差 ≤ 1e-12', ok);
+  // E-FIT of a film type: own column names; importing it stops and names the formula (no guessing)
+  const m = uModel('cauchy', 300); m.phase.fitThickness = true; m.phase.film!.cauchy.fit.A = true;
+  const { shared: sh, params } = splitModel(m);
+  const site = newSite(1, params); site.x = 0; site.y = 0; site.curve = { name: 'c', points: uCurve(uModel('cauchy', 310)), aoiOptions: [75], source: 'synthetic' };
+  const fr = await uFitSiteCurve(sh, site.params, site.curve, U_RANGE, { ...DEFAULT_SCAN, enabled: false });
+  site.params = fr.params; site.fit = fr.record;
+  const ef = buildProgramEFit(sh, [site], 'synthetic');
+  fs.writeFileSync(U_OUT + 'U8-cauchy-E-FIT_程式擬合結果.csv', ef.text);
+  const hdr = ef.text.split('\r\n')[0];
+  let imp = ''; try { parseSeaFitCsv(ef.text); imp = '（被讀入了）'; } catch (e) { imp = e instanceof Error ? e.message : String(e); }
+  const cols = filmEfitColumns('cauchy', site.params).map(c => c.header);
+  record('U8b', 'Cauchy 的 E-FIT：自訂欄名；讀回時停止並列出公式名稱', `欄名 ${cols.slice(0, 3).join('、')}…；讀回：${imp.slice(0, 80)}`, '「Ph1 - Cauchy[1] - A」等欄；讀回時停止並列出 Cauchy', hdr.includes('Ph1 - Cauchy[1] - A') && hdr.includes('Ph1 - Cauchy[1] - B (µm²)') && !hdr.includes('Eps_inf') && /Cauchy/.test(imp) && /停止匯入/.test(imp));
+  // old saves: v2 written by da5d76a (no film, no start, no EMA) and v1
+  const mem = new Map<string, string>();
+  (globalThis as unknown as { window: unknown }).window = { localStorage: { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => { mem.set(k, v); }, removeItem: (k: string) => { mem.delete(k); } } };
+  const st0 = defaultState(); importSeaFile(st0, 'E-FIT.csv', efit);
+  const oldSites = st0.sites.slice(0, 3).map(s => { const { film: _f, ...p } = s.params; void _f; return { ...s, params: p }; });
+  oldSites[1].params.thicknessNm = 612.5; oldSites[1].params.oscillators[0].fit.A = true;
+  oldSites[2].curve = { name: 'old.csv', points: [{ wavelengthNm: 400, psi: 1, delta: 2 }, { wavelengthNm: 401, psi: 1, delta: 2 }, { wavelengthNm: 402, psi: 1, delta: 2 }], aoiOptions: [], source: 'csv' };
+  oldSites[2].fit = { ...(fr.record), fitted: structuredClone(oldSites[2].params) as SiteParams };
+  delete (oldSites[2].fit.fitted as Partial<SiteParams>).film;
+  const oldShared = { ...st0.shared, phase: { description: 'Phase 1', type: 'dispersion', nk: null } };
+  const { start: _s, approxThicknessNm: _a, ...rest } = st0; void _s; void _a;
+  mem.set('autoellipso.semilab.v2', JSON.stringify({ version: 2, state: { ...rest, shared: oldShared, sites: oldSites, scan: { enabled: false, minFrac: 0.7, maxFrac: 1.3 }, fitRange: { minNm: 300, maxNm: 800 } } }));
+  const loaded = loadState();
+  const fitStill = JSON.stringify(loaded.sites[2].fit?.fitted) === JSON.stringify(loaded.sites[2].params);
+  const okOld = loaded.sites.length === 3 && loaded.sites[1].params.thicknessNm === 612.5 && loaded.sites[1].params.oscillators[0].fit.A === true && loaded.shared.phase.type === 'dispersion'
+    && loaded.start === 'efit' && loaded.sites.every(s => !!s.params.film) && loaded.scan.enabled === false && loaded.scan.minFrac === 0.7 && loaded.fitRange.minNm === 300 && loaded.sites[2].curve?.points.length === 3 && fitStill
+    && loaded.shared.phase.ema?.m1.kind === 'air' && loaded.seaFile?.name === 'E-FIT.csv';
+  record('U8c', 'da5d76a 的 v2 存檔（沒有膜參數、起始模型、EMA）載入', `site ${loaded.sites.length}，修改的膜厚 ${loaded.sites[1].params.thicknessNm}，勾選保留=${loaded.sites[1].params.oscillators[0].fit.A}，類型 ${loaded.shared.phase.type}，起始模型 ${loaded.start}，掃描設定保留=${loaded.scan.minFrac === 0.7}，擬合結果仍為最新=${fitStill}，補上膜參數=${loaded.sites.every(s => !!s.params.film)}`, '不當掉、不清掉設定、補預設值', okOld);
+  mem.clear();
+  mem.set('autoellipso.semilab.v1', JSON.stringify({ version: 1, state: { model: siteModel(st0, st0.sites[0]), data: null } }));
+  const v1 = loadState();
+  record('U8d', 'v1 存檔載入', `site ${v1.sites.length}，類型 ${v1.shared.phase.type}，起始模型 ${v1.start}，膜厚 ${v1.sites[0].params.thicknessNm === st0.sites[0].params.thicknessNm ? '保留' : '不同'}`, '保留模型、起始模型為自訂', v1.shared.phase.type === 'dispersion' && v1.start === 'custom' && v1.sites[0].params.thicknessNm === st0.sites[0].params.thicknessNm && !!v1.sites[0].params.film);
+  mem.clear(); mem.set('autoellipso.semilab.v2', '{"version":2,"state":{"sites":[{"params":{}}]}}');
+  let crash = ''; try { const s = loadState(); crash = `回到預設（${s.start}）`; } catch (e) { crash = `當掉：${e}`; }
+  record('U8e', '壞掉的存檔', crash, '不當掉', crash.startsWith('回到預設'));
+  void normalizeState; void (null as unknown as SemilabState);
+});
+// U9. a Ψ/Δ fit result whose model type or oscillator structure differs from the material is refused (with the reason)
+await guard('U9', () => {
+  const pre = parseSeaFitCsv(read('E-prefit.csv'));
+  const mat = newMaterial('m', buildSet(pre, efit, 'm', 'p', 'e'));
+  const fitted = efit.sites.slice(0, 3).map((s, i) => { const site = newSite(i + 1, paramsFromSea(s, 'E-FIT')); site.fit = { at: '', source: 'synthetic', ok: true, status: 'ok', message: '', iterations: 1, weighted: false, params: [], metrics: { nPoints: 1, nParams: 1, r2: 1, r2Psi: null, r2Delta: null, manualMse: null, rmsePsi: 0, rmseDelta: 0 }, warnings: [], scan: null, fitted: site.params, n248: null, k248: null, n6328: null, k6328: null, seconds: 0 }; return site; });
+  const same = fitStructureDifferences('dispersion', fitted, mat);
+  const film = fitStructureDifferences('cauchy', fitted, mat, () => 'Cauchy');
+  const changed = structuredClone(fitted); changed[1].fit!.fitted.oscillators[1].type = 'Drude';
+  const osc = fitStructureDifferences('dispersion', changed, mat);
+  record('U9', 'Ψ/Δ 擬合結果加入材料：類型或振子結構不同就拒絕', `相同結構 ${same.length} 項；Cauchy：${film[0] ?? '（沒拒絕）'}；改一個振子：${osc[0] ?? '（沒拒絕）'}`, '相同時 0 項；不同時拒絕並說明', same.length === 0 && /模型類型不同/.test(film[0] ?? '') && /site 2 的振子結構/.test(osc[0] ?? '') && osc.length === 1);
+});
+// ═══ U: END ══════════════════════════════════════════════════════════════════════════════════════
+
 fs.writeFileSync(BA_OUT + 'before-after-checks.json', JSON.stringify({ when: new Date().toISOString(), note: '合成資料與單片樣品資料；換片準確度未驗證', table: table.filter(r => /^B/.test(r.id)), details: baDetails }, null, 1));
 
 fs.writeFileSync(OUT + 'semilab-checks-results.json', JSON.stringify({ when: new Date().toISOString(), table, details: results }, null, 1));
