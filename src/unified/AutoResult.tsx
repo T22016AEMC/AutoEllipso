@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { ImportNeedsMapping } from '../autofit/importData';
-import { efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
+import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
 import { MODEL_LABEL } from '../autofit/layerModels';
 import { AutofitResult } from '../autofit/types';
 import { onBound } from './autoBridge';
@@ -37,9 +37,11 @@ export function ColumnMapper({ m, cols, setCols, onUse }: { m: ImportNeedsMappin
   );
 }
 
-export function Result({ r: full, label, onDownload, stale }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean }) {
+export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void }) {
   const st = full.stack;
-  const [sol, setSol] = useState(0);
+  const [solLocal, setSolLocal] = useState(0);
+  const sol = solProp ?? solLocal;   // AutoPage keeps the candidate so the right-hand charts follow it
+  const setSol = (i: number) => { setSolLocal(i); onSol?.(i); };
   const [layerShown, setLayerShown] = useState(st?.mainLayer ?? 0);
   const r = solutionView(full, sol);
   const angles = [...new Set(r.points.map(p => p.aoiDeg))].sort((a, b) => a - b);
@@ -71,12 +73,13 @@ export function Result({ r: full, label, onDownload, stale }: { r: AutofitResult
           <button data-testid="af-dl-summary" onClick={() => onDownload('summary', sol)}>下載摘要</button>
         </div>
       </div>
+      {st?.thicknessCompensation && <div className="sl-infobox" role="note" data-testid="af-absorber-note" style={{ border: '1px solid var(--warn, #f59e0b)', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#fffbeb', fontSize: 13 }}>ⓘ {ABSORBER_NOTE}</div>}
       {r.warnings.length > 0 && <div data-testid="af-warnings">{r.warnings.map((w, i) => <div key={i} className="sl-warnbox" role="alert" data-code={w.code}>⚠ {w.message}{w.detail && <div style={{ fontWeight: 400, fontSize: 12 }}>{w.detail}</div>}</div>)}</div>}
       <div className="sl-cards">
         {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${MODEL_LABEL[l.model]}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
             <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined}>{fmt(l.thicknessNm, 2)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
             <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}</div>
-            {l.cauchy && <div className="sub">A {fmt(l.cauchy.A, 4)}、B {fmt(l.cauchy.B, 5)}{l.cauchy.fitted ? '（擬合）' : '（固定）'}</div>}</div>)
+            {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>)
           : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
           {undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
             : <><div className="value" style={bad ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}

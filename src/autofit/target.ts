@@ -287,9 +287,13 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     const p = it.plans[i], mls = it.L.layers, nk = it.L.nkOf(it.x, i), off = mls[i].pOff;
     const isLegacyCauchy = !p.key && p.spec.kind === 'cauchy', isNewCauchy = p.key === 'cauchy' && p.A0 !== undefined;
     const fitted = (isLegacyCauchy || isNewCauchy) && p.model.nParams === 2;
-    const fixedAB = isNewCauchy ? undefined : p.key === 'cauchy' ? { A: p.spec.params?.find(q => q.id === 'A')?.value ?? NaN, B: p.spec.params?.find(q => q.id === 'B')?.value ?? NaN } : undefined;
+    // the user's own Cauchy table: A and B are whatever the fit gives when their switch is on, otherwise the user's value
+    const ids = p.ids ?? [], aj = ids.indexOf('A'), bj = ids.indexOf('B');
+    const aFit = aj >= 0 && p.pub[aj] > p.plb[aj], bFit = bj >= 0 && p.pub[bj] > p.plb[bj];   // a parameter whose switch is off stays in the vector with equal bounds
+    const specV = (id: string) => p.spec.params?.find(q => q.id === id)?.value ?? NaN;
+    const userAB = isNewCauchy || p.key !== 'cauchy' ? undefined : { A: aj >= 0 ? it.x[off + aj] : specV('A'), B: bj >= 0 ? it.x[off + bj] : specV('B'), fitted: aFit || bFit, aFitted: aFit, bFitted: bFit };
     const cauchy = isLegacyCauchy ? (fitted ? { A: it.x[off], B: it.x[off + 1], fitted: true } : { A: p.spec.cauchy!.A, B: p.spec.cauchy!.B, fitted: false })
-      : p.key === 'cauchy' ? (isNewCauchy && fitted ? { A: it.x[off], B: it.x[off + 1], fitted: true } : fixedAB ? { ...fixedAB, fitted: false } : undefined) : undefined;
+      : p.key === 'cauchy' ? (isNewCauchy && fitted ? { A: it.x[off], B: it.x[off + 1], fitted: true, aFitted: true, bFitted: true } : userAB) : undefined;
     return {
       kind: planKind(p), name: planName(p),
       thicknessNm: it.x[mls[i].dIdx], range: { lo: p.lo, hi: p.hi, user: p.userRange }, fixed: p.fixed, n: nk.n, k: nk.k,
@@ -328,6 +332,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   layers.forEach((l, i) => { if (l.expectedNm === null && !l.rangeNm && l.start !== 'user') notes.push(`${label(i)}沒有填預計膜厚，從 20 nm 起算、範圍 0.2–2000 nm；填入預計膜厚會更可靠。`); });
   if (fit.layered.m !== fit.full.m) notes.push(`多組起點擬合用每 ${Math.round(P.wl.length / (fit.layered.m / 3 / P.aois.length))} 個波長取 1 個（${fit.layered.m / 3} 筆）；MSE 與 Ψ/Δ 圖用全部 ${P.nObs} 筆計算。`);
   const main = b.layers[mainLayer];
+  const compensating = layers.length > 1 && layers.some((l, i) => !plansB[i].fixed && (freeAbsorbing(l) || (!!l.model && l.start === 'user' && (l.params ?? []).some(q => q.id === 'k0' && q.fit))));
   const layerFits = attach ? b.layers.map(l => l.fit).filter((f): f is LayerFit => !!f) : undefined;
   return {
     model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
@@ -335,7 +340,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: { ...opt, ...options },
     thicknessRange: userBound ? { lo: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.lo, hi: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.hi, atBound: true } : null,
-    stack: { solutions, nonUnique, endPoints: ends, mainLayer, ...(osc ? { oscLayer: osc } : {}) },
+    stack: { solutions, nonUnique, ...(compensating ? { thicknessCompensation: true } : {}), endPoints: ends, mainLayer, ...(osc ? { oscLayer: osc } : {}) },
     ...(layerFits && layerFits.length === layers.length ? { layerFits } : {}),
   };
 }

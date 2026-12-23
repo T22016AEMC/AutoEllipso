@@ -44,7 +44,7 @@ for(const engine of engines) {
   const errors=[],network=[];page.on('pageerror',e=>errors.push(String(e)));page.on('request',r=>network.push({url:r.url(),method:r.method(),type:r.resourceType()}));
   const failedRequests=[];page.on('requestfailed',r=>failedRequests.push({url:r.url(),failure:r.failure(),type:r.resourceType()}));
   await check(engine,'Production HTTPS, version and deep-link refresh',async()=>{
-    const response=await page.goto(url+'/validation/direct-link');assert.equal(response.status(),200);assert.ok(response.headers()['content-security-policy'].includes("connect-src 'none'"));
+    const response=await page.goto(url+'/completeease');assert.equal(response.status(),200);assert.ok(response.headers()['content-security-policy'].includes("connect-src 'none'"));
     await page.getByRole('tab',{name:'CompleteEASE 手動擬合',exact:true}).waitFor();await waitForward(page);assert.ok((await page.locator('h1').innerText()).includes('2.1.0'));
     await page.reload();await page.getByRole('tab',{name:'CompleteEASE 手動擬合',exact:true}).waitFor();await waitForward(page);assert.equal(new URL(page.url()).protocol,tls?'https:':'http:');
   });

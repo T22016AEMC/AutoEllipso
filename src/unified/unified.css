@@ -93,3 +93,17 @@
 .uf-autopage .model-parameters table th:last-child { width: 9%; }
 .uf-autopage .model-parameters .parameter-disclosure { min-height: 32px; padding: 2px 8px; }
 .uf-autopage .auto-param-panel td:first-child { overflow-wrap: anywhere; }
+
+/* chart notes: nothing to compare yet / curves of an earlier setting */
+.visualizer-panel .plot-canvas .plot-note { position: absolute; pointer-events: none; font-size: 12px; }
+.visualizer-panel .plot-canvas .plot-note-empty { inset: 0; display: flex; align-items: center; justify-content: center; color: var(--text-muted, #64748b); font-size: 13px; }
+.visualizer-panel .plot-canvas .plot-note-stale { top: 6px; right: 10px; padding: 1px 8px; border-radius: 999px; background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-weight: 600; }
+
+/* wavelength range boxes on the auto page: label, value and unit side by side, never on top of each other */
+.uf-autopage .visualizer-panel .plot-zoom .range-input { gap: 4px; }
+.uf-autopage .visualizer-panel .plot-zoom .range-input > span { position: static !important; white-space: nowrap; }
+.uf-autopage .visualizer-panel .plot-zoom .range-input input { width: 88px !important; text-align: right; }
+.uf-autopage .visualizer-panel .plot-zoom button { padding: 4px 12px; }
+
+.uf-summary .uf-resline { font-weight: 600; text-align: left; text-decoration: none; padding: 2px 8px; border-radius: 6px; background: #ecfeff; border: 1px solid #a5f3fc; color: #155e75; }
+.uf-summary .uf-resline:hover { background: #cffafe; }

@@ -31,6 +31,8 @@ interface VisualizerPanelProps {
   onToggleFitAoi?: (aoi: number) => void;
   onSelectAllFitAois?: (all: boolean) => void;
   perAoiMetrics?: Record<number, { mse: number; rmse: number }>;
+  /** Auto-fit page: 'none' = no fit result (residual plots say 尚未擬合), 'stale' = the curves belong to an earlier setting. Unset = unchanged behaviour. */
+  calcState?: 'none' | 'fresh' | 'stale';
 }
 
 export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
@@ -45,6 +47,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   onToggleFitAoi,
   onSelectAllFitAois,
   perAoiMetrics,
+  calcState,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
   const [opticalTab, setOpticalTab] = useState(false);
@@ -108,7 +111,12 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   const [selection,setSelection]=useState<{key:string;range:AxisRange}|null>(null);
   const xRange=useMemo<AxisRange>(()=>clampDisplayRange(selection?.key===dataKey?selection.range:[baseMin,baseMax],[baseMin,baseMax]),[selection,dataKey,baseMin,baseMax]);
   const [wlMin,wlMax]=xRange;
-  const [start,setStart]=useState(String(baseMin)),[end,setEnd]=useState(String(baseMax)),[rangeError,setRangeError]=useState('');
+  // the boxes show one decimal; the real range keeps every digit unless the box is edited
+  const f1=(v:number)=>(Number.isFinite(v)?v.toFixed(1):String(v));
+  const [start,setStartRaw]=useState(f1(baseMin)),[end,setEndRaw]=useState(f1(baseMax)),[rangeError,setRangeError]=useState('');
+  const startEdited=useRef(false),endEdited=useRef(false);
+  const setStart=(v:string,edited=false)=>{startEdited.current=edited;setStartRaw(v);};
+  const setEnd=(v:string,edited=false)=>{endEdited.current=edited;setEndRaw(v);};
   const [manualY,setManualY]=useState<Partial<Record<PlotId,AxisRange>>>({});
   const [activePlot,setActivePlot]=useState<PlotId>('psi');
   const [kLog,setKLog]=useState(false);
@@ -119,7 +127,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
     const bounded=clampDisplayRange(old.range,[baseMin,baseMax]);
     return bounded[0]===old.range[0]&&bounded[1]===old.range[1]?old:{...old,range:bounded};
   });},[baseMin,baseMax,dataKey]);
-  useEffect(()=>{setStart(String(wlMin));setEnd(String(wlMax));setHoverData(null);},[wlMin,wlMax,dataKey]);
+  useEffect(()=>{setStart(f1(wlMin));setEnd(f1(wlMax));setHoverData(null);},[wlMin,wlMax,dataKey]);
   const displayPoints=useMemo(()=>filteredPoints.filter(p=>p.wavelength>=wlMin&&p.wavelength<=wlMax),[filteredPoints,wlMin,wlMax]);
   const spectrumAxes=useMemo(()=>{
     const axes:Partial<Record<PlotId,AutoAxis>>={};
@@ -135,11 +143,11 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   const activeAxis=({...spectrumAxes,...opticalAxes})[currentPlot];
   const view:PlotDisplay={xRange,activePlot:currentPlot,manualY,onActivate:setActivePlot,onAutoRange,kLog,onKLogChange:setKLog};
   function applyRange(){
-    const a=Number(start),b=Number(end);
-    if(!start.trim()||!end.trim()||!Number.isFinite(a)||!Number.isFinite(b)){setRangeError('起始與結束波長必須為數字。');return;}
+    const a=startEdited.current?Number(start):wlMin,b=endEdited.current?Number(end):wlMax;
+    if((startEdited.current&&!start.trim())||(endEdited.current&&!end.trim())||!Number.isFinite(a)||!Number.isFinite(b)){setRangeError('起始與結束波長必須為數字。');return;}
     if(a>=b){setRangeError('起始 λ 必須小於結束 λ。');return;}
     const bounded:AxisRange=[Math.max(baseMin,Math.min(baseMax,a)),Math.max(baseMin,Math.min(baseMax,b))];
-    setStart(String(bounded[0]));setEnd(String(bounded[1]));
+    setStart(f1(bounded[0]));setEnd(f1(bounded[1]));
     const count=points.filter(p=>p.wavelength>=bounded[0]&&p.wavelength<=bounded[1]).length;
     if(bounded[0]>=bounded[1]||count<5){setRangeError('範圍內至少需要 5 個資料點；已保留上一個有效範圍。');return;}
     setSelection({key:dataKey,range:bounded});setRangeError('');setHoverData(null);
@@ -189,6 +197,9 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
     dataKind: 'psi' | 'delta' | 'residual_psi' | 'residual_delta'
   ) => {
     const [yMin,yMax]=manualY[dataKind]??spectrumAxes[dataKind]!.range;
+    const isRes=dataKind==='residual_psi'||dataKind==='residual_delta';
+    const hasCalc=displayPoints.some(p=>(dataKind==='residual_psi'?p.psiResidual:dataKind==='residual_delta'?p.deltaResidual:dataKind==='psi'?p.psiCalc:p.deltaCalc)!==undefined);
+    const noResidual=calcState!==undefined&&isRes&&!hasCalc;
     const clipId=`${clipPrefix}-${dataKind}`;
     // Generate horizontal gridlines
     const yTicksCount = 5;
@@ -290,8 +301,8 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
               stroke="var(--card-border)"
             />
 
-            {/* Zero line for residuals */}
-            {(dataKind === 'residual_psi' || dataKind === 'residual_delta') && yMin < 0 && yMax > 0 && (
+            {/* Zero line for residuals (not drawn when there is nothing to compare) */}
+            {(dataKind === 'residual_psi' || dataKind === 'residual_delta') && !noResidual && yMin < 0 && yMax > 0 && (
               <line
                 x1={padding.left}
                 y1={scaleY(0, yMin, yMax)}
@@ -564,6 +575,8 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
             )}
             </g>
           </svg>
+          {noResidual&&<div className="plot-note plot-note-empty" role="status" data-testid="plot-not-fitted">尚未擬合</div>}
+          {calcState==='stale'&&hasCalc&&<div className="plot-note plot-note-stale" data-testid="plot-stale">舊結果</div>}
         </div>
       </div>
     );
@@ -759,15 +772,15 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
 
       <div className="plot-zoom flex flex-wrap items-center gap-2 text-xs mb-2">
         <span>波長範圍 (nm)</span>
-        <label className="range-input"><span className="range-field-label">起始 λ</span><input type="number" step="any" aria-label="起始 λ" value={start} onChange={e=>setStart(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
-        <label className="range-input"><span className="range-field-label">結束 λ</span><input type="number" step="any" aria-label="結束 λ" value={end} onChange={e=>setEnd(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
+        <label className="range-input"><span className="range-field-label">起始 λ</span><input type="number" step="any" aria-label="起始 λ" value={start} onChange={e=>setStart(e.target.value,true)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
+        <label className="range-input"><span className="range-field-label">結束 λ</span><input type="number" step="any" aria-label="結束 λ" value={end} onChange={e=>setEnd(e.target.value,true)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
         <button onClick={applyRange}>套用</button>
-        <button onClick={()=>{setSelection(null);setStart(String(baseMin));setEnd(String(baseMax));setRangeError('');setHoverData(null);}}>全範圍</button>
+        <button onClick={()=>{setSelection(null);setStart(f1(baseMin));setEnd(f1(baseMax));setRangeError('');setHoverData(null);}}>全範圍</button>
         <span className="y-controls-label">Y 軸</span>
         <button disabled={!activeAxis} onClick={()=>zoomY(1/1.5)}>放大 Y</button>
         <button disabled={!activeAxis} onClick={()=>zoomY(1.5)}>縮小 Y</button>
         <button onClick={()=>setManualY(old=>{const next={...old};delete next[currentPlot];return next;})}>Y 自動</button>
-        <span className="plot-range-status">顯示 {wlMin}–{wlMax} nm・僅影響顯示</span>
+        <span className="plot-range-status">顯示 {f1(wlMin)}–{f1(wlMax)} nm・僅影響顯示</span>
       </div>
       {rangeError&&<p id="plot-range-error" role="alert" className="plot-range-error">{rangeError}</p>}
 

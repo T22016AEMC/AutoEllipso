@@ -94,6 +94,8 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
     if (hasTable(key) && !isOscModel(key)) {
       const ps = modelRegistry.createParameterSet(mat.defaultModelId);
       for (const [k, v] of Object.entries(mat.defaultParameters)) if (ps[k]) { ps[k].current = v; ps[k].initial = v; }
+      // a library material of a known dispersion formula: its optical parameters stay at the material's values until the user turns the switches on
+      if (mat.defaultModelId === 'cauchy' || mat.defaultModelId === 'sellmeier') for (const q of Object.values(ps)) q.fit = false;
       next = setAuto({ start: 'user' }, { ...next, parameters: ps });
     }
     onUpdateLayer(next);

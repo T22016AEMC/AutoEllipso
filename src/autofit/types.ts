@@ -158,7 +158,8 @@ export interface StackLayerResult {
   range: { lo: number; hi: number; user: boolean };
   fixed: boolean;
   n: number[]; k: number[];
-  cauchy?: { A: number; B: number; fitted: boolean };
+  /** aFitted / bFitted: set for layers with a model; each says whether that value was fitted or stayed at the user's value. */
+  cauchy?: { A: number; B: number; fitted: boolean; aFitted?: boolean; bFitted?: boolean };
   params?: number[];
   /** Main page: the model of the layer and its fitted values (for the parameter table). */
   model?: ModelKey;
@@ -174,6 +175,8 @@ export interface StackInfo {
   /** Best solution first, then the other distinct solutions within 1.3 × the best MSE whose thickness differs > 10 %. */
   solutions: StackSolution[];
   nonUnique: boolean;
+  /** True when a layer's absorption and thickness are both fitted in a stack: they compensate each other (the result page and summary carry a fixed reminder). */
+  thicknessCompensation?: boolean;
   /** Every end point of the multi-start fit (MSE and thicknesses), best first. */
   endPoints: { mse: number; thicknessNm: number[] }[];
   /** Index of the layer whose n, k is shown by default (the absorbing layer, else the top one). */

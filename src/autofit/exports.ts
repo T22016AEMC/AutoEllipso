@@ -49,6 +49,12 @@ export function solutionView(r: AutofitResult, i: number): AutofitResult {
 
 const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: '柯西（透明區，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
 const OSC_TEXT = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
+/** 「A …、B …」with a fitted/fixed tag; layers with a model tag each value, older layers one tag for both. */
+export const cauchyText = (c: { A: number; B: number; fitted: boolean; aFitted?: boolean; bFitted?: boolean }) => {
+  const t = (f: boolean) => (f ? '（擬合）' : '（固定）');
+  return c.aFitted === undefined ? `A ${c.A.toFixed(4)}、B ${c.B.toFixed(5)}${t(c.fitted)}` : `A ${c.A.toFixed(4)}${t(c.aFitted)}、B ${c.B.toFixed(5)}${t(!!c.bFitted)}`;
+};
+export const ABSORBER_NOTE = '吸收層的膜厚與 n/k 會互相補償，不同模型可能得到差很多的膜厚。請用 TEM、XRR 或已知膜厚確認。';
 const KIND_TEXT = { film: '膜', cauchy: '透明', absorbing: '有吸收（Drude + 3 Lorentz）', nk: '已知 n/k' } as const;
 /** Multi-layer: SEA E-FIT-NK holds one layer, the main one (the absorbing layer, else the top one). File-name tag and label. */
 export function efitLayerTag(r: AutofitResult): { file: string; label: string } | null {
@@ -102,8 +108,9 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   if (why) L.push(`※ ${UNUSABLE_CSV_NOTE[why].replace(/^# /, '')}`);
   if (r.stack) {
     const s = r.stack.solutions[sol] ?? r.stack.solutions[0], cand = r.stack.nonUnique ? '（候選）' : '';
+    if (r.stack.thicknessCompensation) L.push(`※ 提醒：${ABSORBER_NOTE}`);
     L.push(`顯示的解：${r.stack.nonUnique ? `候選 ${sol + 1}／${r.stack.solutions.length}` : '唯一'}`);
-    s.layers.forEach((l, i) => L.push(`第 ${i + 1} 層 ${l.name}：膜厚 ${l.thicknessNm.toFixed(2)} nm${cand}${l.fixed ? '（固定）' : ''}${l.cauchy ? `，A ${l.cauchy.A.toFixed(4)}、B ${l.cauchy.B.toFixed(5)}${l.cauchy.fitted ? '（擬合）' : '（固定）'}` : ''}；搜尋範圍 ${l.range.lo.toFixed(2)}–${l.range.hi.toFixed(2)} nm${l.range.user ? '（使用者設定）' : ''}`));
+    s.layers.forEach((l, i) => L.push(`第 ${i + 1} 層 ${l.name}：膜厚 ${l.thicknessNm.toFixed(2)} nm${cand}${l.fixed ? '（固定）' : ''}${l.cauchy ? `，${cauchyText(l.cauchy)}` : ''}；搜尋範圍 ${l.range.lo.toFixed(2)}–${l.range.hi.toFixed(2)} nm${l.range.user ? '（使用者設定）' : ''}`));
     L.push(`MSE：${s.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
     if (r.stack.solutions.length > 1) {
       L.push('候選解（MSE 在最佳值 1.3 倍以內、膜厚相差超過 10%）：');

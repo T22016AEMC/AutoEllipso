@@ -34,6 +34,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [runs, setRuns] = useState<SiteRun[]>([]);
   const [shownRun, setShownRun] = useState(0);
+  const [solIdx, setSolIdx] = useState(0);   // the candidate shown in the result (the charts on the right follow it)
   const [busy, setBusy] = useState(false);
   const [resultSig, setResultSig] = useState<string | null>(null);
   const stopRef = useRef<{ stop: () => void; stopped: boolean } | null>(null);
@@ -77,6 +78,8 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
     return next.length ? { ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: next } } : p;
   });
 
+  const goResult = () => { const box = scrollRef.current, el = resultRef.current; if (box && el) box.scrollTo({ top: el.offsetTop - box.offsetTop, behavior: 'smooth' }); };
+
   // ── fit ──
   const fit = async () => {
     if (busy || problemOf(project)) return;
@@ -104,11 +107,12 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
       setRuns(next.map(x => ({ ...x })));
     }
     setBusy(false); stopRef.current = null;
-    setTimeout(() => { const box = scrollRef.current, el = resultRef.current; if (box && el) box.scrollTo({ top: el.offsetTop - box.offsetTop, behavior: 'smooth' }); }, 50);
+    setTimeout(goResult, 50);
   };
   const stop = () => { const c = stopRef.current; if (c) { c.stopped = true; c.stop(); } };
 
   const cur = runs[shownRun]?.result ?? null;
+  useEffect(() => setSolIdx(0), [cur]);
   const multi = sites.length > 1;
   const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
   const siteTag = multi ? `-${shownRun + 1}` : '';
@@ -138,11 +142,29 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
   };
 
   // the right-hand charts show the measured data; the model curve only where the table describes the layer (自動 / known n/k have no table)
-  const noModelCurve = project.layers.some(l => ['auto', 'nk'].includes(autoOf(l).model));
+  // Ψ/Δ model curves and residuals always come from the selected fit result (any model, any number of layers, the chosen candidate, the chosen site);
+  // before a fit there are none (the residual plots say 尚未擬合 rather than drawing zeros).
+  const solShown = cur ? Math.min(solIdx, (cur.stack?.solutions.length ?? 1) - 1) : 0;
   const points: EllipsometryDataPoint[] = useMemo(() => {
     const pts = project.experimentData?.points ?? [];
-    return noModelCurve ? pts.map(({ psiCalc, deltaCalc, psiResidual, deltaResidual, ...rest }) => rest as EllipsometryDataPoint) : pts;
-  }, [project.experimentData, noModelCurve]);
+    const strip = (p: EllipsometryDataPoint) => { const { psiCalc, deltaCalc, psiResidual, deltaResidual, ...rest } = p; return rest as EllipsometryDataPoint; };
+    if (!cur) return pts.map(strip);
+    const by = new Map(solutionView(cur, solShown).points.map(q => [`${q.wavelengthNm}|${q.aoiDeg}`, q]));
+    const wrap = (d: number) => ((((d + 180) % 360) + 360) % 360) - 180;
+    return pts.map(p => {
+      const q = by.get(`${p.wavelength}|${p.aoi}`), s = strip(p);
+      if (!q) return s;
+      return { ...s, ...(shownRun > 0 ? { psiExp: q.psiExp, deltaExp: q.deltaExp } : {}), psiCalc: q.psiCalc, deltaCalc: q.deltaCalc, psiResidual: q.psiCalc - q.psiExp, deltaResidual: wrap(q.deltaCalc - q.deltaExp) };
+    });
+  }, [project.experimentData, cur, solShown, shownRun]);
+
+  // one line under the toolbar: the result in short (undetermined / non-unique / unusable are said, not only the numbers)
+  const resultLine = cur && !busy ? (() => {
+    const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
+    const th = v.thicknessUndetermined ? '膜厚 無法決定' : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm`;
+    const tags = [v.thicknessUndetermined ? '不可當成結果' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
+    return `${th}；MSE ${fmt(v.mse, 3)}；${pk ? `主峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主峰 無'}；警示 ${cur.warnings.length} 個${tags.length ? `；${tags.join('；')}` : ''}${stale ? '（舊結果）' : ''}`;
+  })() : null;
 
   const downloads = cur ? [
     { id: 'nk', label: 'n/k CSV', sub: '波長、n、k（多層：每層一組）', onClick: () => doDownload('nk', 0) },
@@ -173,6 +195,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
         {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明區起始波長低於資料最短波長：{transparentWarning(project)}</span>}
         {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
         {busy && <span className="text-cyan-300" data-testid="af-progress">{progressText(runs)}</span>}
+        {resultLine && <button type="button" className="uf-linkbtn uf-resline" data-testid="af-result-line" title="跳到結果區" onClick={goResult}>結果：{resultLine}</button>}
         {stale && <span className="text-amber-300 font-semibold" data-testid="af-stale-bar">設定已改變，請重新擬合</span>}
         <span className="uf-privacy">資料只在本分頁記憶體；未儲存、不上傳。</span>
       </div>
@@ -186,7 +209,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
           <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} />
           <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={busy || compute.busy} points={points} angles={project.experimentData?.angles || [70]}
             settings={project.visualizationSettings} onUpdateSettings={updateViz} activeFitAois={project.fittingConfig.activeFitAois}
-            onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
+            calcState={cur ? (stale ? 'stale' : 'fresh') : 'none'} onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
         </div>
         <div ref={resultRef} className="uf-results" data-testid="af-results">
           {(multi || runs.some(r => r.status === 'error')) && runs.length > 0 && <section className="sl-card" aria-label="各點">
@@ -202,7 +225,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
                 </tr>)}</tbody></table>
             </div>
           </section>}
-          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} onDownload={doDownload} />
+          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} />
             : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
         </div>
       </div>
