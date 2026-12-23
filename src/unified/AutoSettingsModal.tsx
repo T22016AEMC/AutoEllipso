@@ -64,7 +64,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
             <N value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
             {tw && <span role="alert" data-testid="transparent-warning" className="text-amber-300">⚠ {tw}</span>}
           </Row>
-          <Row title="膜厚搜尋範圍 (nm)" hint="只對選「自動掃描」的層有用；層的膜厚有自己的範圍時，以那一層的為準。">
+          <Row title="膜厚搜尋範圍 (nm)" hint="只決定「自動掃描」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「自動掃描」的層有用。">
             <N value={s.thicknessMinNm} label="膜厚搜尋下限 (nm)" onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
             <span>–</span>
             <N value={s.thicknessMaxNm} label="膜厚搜尋上限 (nm)" onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
