@@ -8,6 +8,24 @@
 .uf-subtabs button { padding: 5px 14px; font-size: 12px; }
 .uf-fileinfo { margin-top: 6px; font-size: 12px; line-height: 1.6; }
 .uf-advanced fieldset .sl-fields label { white-space: nowrap; }
+/* step ②: target model and layer table, compact so that two or three layers fit beside the import area */
+.uf-setup { border: 0; padding: 0; margin: 0; min-width: 0; }
+.uf-target { margin-bottom: 6px; }
+.uf-target select { max-width: 100%; }
+.uf-layers { width: 100%; font-size: 12px; }
+.uf-layers th, .uf-layers td { padding: 3px 6px; vertical-align: middle; text-align: left; white-space: nowrap; }
+.uf-layers td:nth-child(2) { white-space: normal; width: 100%; }
+.uf-layers select { max-width: 210px; }
+.uf-layers input[type=text] { padding: 2px 4px; }
+.uf-layers button { padding: 2px 8px; font-size: 12px; }
+.uf-layers .uf-order { white-space: nowrap; }
+.uf-layers .uf-order button { padding: 2px 6px; }
+.uf-layer-sub { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: 6px; font-size: 11px; }
+.uf-layer-sub label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
+.uf-hint { margin-left: 4px; font-size: 11px; }
+.uf-fixed-row td { color: var(--text-muted); background: #f6f8f8; }
+.uf-layer-actions { margin-top: 4px; font-size: 11px; }
+.uf-layer-actions button { padding: 3px 10px; font-size: 12px; }
 /* the embedded CompleteEASE application keeps its own (dark) layout */
 .uf-ce { margin: 0 -24px; }
 .uf-ce .app-toolbar { position: static; }

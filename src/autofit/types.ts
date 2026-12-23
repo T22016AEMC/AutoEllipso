@@ -149,3 +149,9 @@ export interface StackInfo {
 }
 
 export interface AutofitProgress { stage: string; fraction: number }
+
+/** Why a result must not be used as a result: thickness undetermined, not unique, or on the user's range boundary; null = usable. */
+export type UnusableReason = 'undetermined' | 'nonunique' | 'bound';
+export function unusableReason(r: AutofitResult): UnusableReason | null {
+  return r.thicknessUndetermined ? 'undetermined' : r.stack?.nonUnique ? 'nonunique' : r.thicknessRange?.atBound ? 'bound' : null;
+}

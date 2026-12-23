@@ -17,7 +17,7 @@ import { findPeaksFn } from './peaks';
 import { HC, Problem } from './problem';
 import { checkLayers, fitStack, NONUNIQUE_MSE_RATIO, StackLayerPlan } from './stack';
 import {
-  AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution,
+  AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
 } from './types';
 
 export const BOUND_MESSAGE = '膜厚停在你設定的範圍邊界，實際值可能在範圍外。';
@@ -228,5 +228,5 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
 
 /** Results that must not be used as a result: thickness undetermined, not unique, or on the user's range boundary. */
 export function notUsable(r: AutofitResult): boolean {
-  return r.thicknessUndetermined || !!r.stack?.nonUnique || !!r.thicknessRange?.atBound;
+  return unusableReason(r) !== null;
 }
