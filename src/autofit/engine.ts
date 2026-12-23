@@ -56,7 +56,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   const dBounds = opt.thicknessBoundsNm ?? undefined;
   const cauchyFit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, dBounds);
   let cauchy0 = cauchyFit(tr);
-  if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在進階設定調整透明區或擬合波長。`);
+  if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
   let thicknessUndetermined = false;
   if (cauchyBad(cauchy0)) {
     const first = cauchy0;

@@ -88,7 +88,7 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const warnings: AutofitWarning[] = [], notes: string[] = [];
   const bad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || c.A <= CAUCHY_A_BOUNDS[0] + 1e-3 || c.A >= CAUCHY_A_BOUNDS[1] - 1e-3;
   let tr = opt.transparentMinNm, c = fit(tr);
-  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在進階設定調整透明區或擬合波長。`);
+  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
   let undetermined = false;
   if (bad(c)) {
     const first = c;

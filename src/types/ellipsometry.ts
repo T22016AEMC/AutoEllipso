@@ -102,6 +102,36 @@ export interface Layer {
   modelId: string;
   parameters: Record<string, ParameterValue>;
   roughness?: number; // optional surface roughness in nm
+  /** Auto-fit page: what the engine does with this layer. Absent in older projects (read as model 自動). The manual tab ignores it. */
+  auto?: AutoLayerSettings;
+}
+
+/** Per-layer settings of the auto-fit page. */
+export interface AutoLayerSettings {
+  /** The target model of the layer (the model menu). The layer's own modelId/parameters stay valid registry data for the manual tab. */
+  model: import('../autofit/types').ModelKey;
+  /** 自動: the engine finds the start values (the table shows the result). 使用我的設定: table value / min / max / fit switch are used. */
+  start: 'auto' | 'user';
+  /** Gaussian / Lorentz / Tauc-Lorentz: oscillator count (null = automatic, 1–10). */
+  oscCount: number | null;
+  /** Start 自動: scan the thickness (true) or search only between thicknessMin and thicknessMax. */
+  scan: boolean;
+  /** Known n/k: the imported table. */
+  nk?: { name: string; wavelengthNm: number[]; n: number[]; k: number[] };
+}
+
+/** Settings of the auto-fit page that are not part of the layers (the 擬合設定 window). Wavelength range and angles are fittingConfig's. */
+export interface AutoFitSettings {
+  /** Shortest wavelength treated as transparent (nm). */
+  transparentMinNm: number;
+  /** B-spline node spacing in eV; null = automatic. */
+  nodeSpacingEv: number | null;
+  /** B-spline with the Kramers–Kronig relation. */
+  kk: boolean;
+  fitAoiShift: boolean;
+  /** Thickness scan range of a layer left on 自動 (nm). */
+  thicknessMinNm: number;
+  thicknessMaxNm: number;
 }
 
 export interface Substrate {
@@ -369,6 +399,8 @@ export interface EllipsometryProject {
   substrate: Substrate;
   experimentData: ExperimentDataset | null;
   fittingConfig: FittingConfig;
+  /** Auto-fit page settings; absent = defaults. */
+  autoFit?: Partial<AutoFitSettings>;
   fittingResult: FittingResult | null;
   visualizationSettings: VisualizationSettings;
 }

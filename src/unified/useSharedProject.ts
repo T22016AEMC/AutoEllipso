@@ -1,0 +1,55 @@
+/**
+ * One project for the auto-fit page and the manual-fit page: the same layers, substrate and measured data, so a file imported on
+ * one page is there on the other. Also the list of measured sites of the imported file (a multi-site file fits site by site;
+ * the project's own data, and therefore the manual page, is site 1).
+ */
+import { useCallback, useState } from 'react';
+import type { ImportedSite } from '../autofit/importData';
+import { createBlankProject, createMultiAoiSiO2OnSiProject, createSiO2OnSiProject, createTiO2OnSiProject } from '../data/defaultProjects';
+import { importProjectJson } from '../data/export';
+import { projectWithImportedCsv } from '../data/userProjects';
+import { useBrowserCompute } from '../hooks/useBrowserCompute';
+import type { EllipsometryProject } from '../types/ellipsometry';
+import { adoptProject, DEFAULT_AUTO_LAYER, datasetFromPoints } from './autoBridge';
+import type { ImportedData } from './ImportModal';
+
+/** The empty project of the auto-fit page: one layer on 自動, Si substrate, no oxide, no data. */
+export function createAutoProject(): EllipsometryProject {
+  const p = createBlankProject();
+  return { ...p, layers: p.layers.map(l => ({ ...l, auto: { ...DEFAULT_AUTO_LAYER } })), fittingConfig: { ...p.fittingConfig, fitWavelengthMin: undefined, fitWavelengthMax: undefined } };
+}
+
+export type Template = 'sio2_multi' | 'sio2' | 'tio2' | 'blank';
+export interface SiteData { fileName: string; sites: ImportedSite[] }
+
+export function useSharedProject() {
+  const compute = useBrowserCompute(createAutoProject);
+  const [siteData, setSiteData] = useState<SiteData | null>(null);
+  const [notices, setNotices] = useState<string[]>([]);
+  const { setProject } = compute;
+
+  const importData = useCallback((d: ImportedData) => {
+    setSiteData({ fileName: d.fileName, sites: d.sites });
+    setNotices(d.sites.length > 1 ? [`「${d.fileName}」有 ${d.sites.length} 個量測點：自動擬合逐點擬合，手動擬合用第 1 點。`] : []);
+    setProject(prev => projectWithImportedCsv(prev, datasetFromPoints(d.fileName, d.sites[0].points), false));
+  }, [setProject]);
+
+  const newProject = useCallback((t: Template) => {
+    const base = t === 'sio2_multi' ? createMultiAoiSiO2OnSiProject() : t === 'sio2' ? createSiO2OnSiProject() : t === 'tio2' ? createTiO2OnSiProject() : createAutoProject();
+    const adopted = t === 'blank' ? { project: base, notes: [] } : adoptProject(base, createBlankProject().fittingConfig);
+    setSiteData(null); setNotices(adopted.notes);
+    setProject(adopted.project);
+  }, [setProject]);
+
+  /** Old and new project files. Settings that only applied to the old calculation are skipped and listed. */
+  const openProject = useCallback((text: string, onLegacy?: () => void) => {
+    const loaded = importProjectJson(text, onLegacy);
+    const adopted = adoptProject(loaded, createBlankProject().fittingConfig);
+    setSiteData(null); setNotices(adopted.notes);
+    setProject(adopted.project);
+    return adopted.project;
+  }, [setProject]);
+
+  return { compute, siteData, setSiteData, notices, setNotices, importData, newProject, openProject };
+}
+export type SharedProject = ReturnType<typeof useSharedProject>;

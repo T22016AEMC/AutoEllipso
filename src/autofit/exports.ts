@@ -1,5 +1,6 @@
 /** Downloads of an auto-fit result: n/k, Ψ/Δ measured vs model, SEA E-FIT-NK, summary. */
 import { g15 } from '../semilab/exportSea';
+import { MODEL_LABEL } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
 import { AutofitResult, LayerSpec, Peak, StackSolution, unusableReason, UnusableReason } from './types';
@@ -55,7 +56,15 @@ export function efitLayerTag(r: AutofitResult): { file: string; label: string } 
   const i = r.stack.mainLayer, name = r.stack.solutions[0].layers[i]?.name ?? '';
   return { file: `_第${i + 1}層${name.replace(/[\\/:*?"<>|\s]+/g, '')}`, label: `第 ${i + 1} 層 ${name}` };
 }
-const layerSetText = (l: LayerSpec) => l.expectedNm === null ? '預計膜厚：自動' : l.tolPct === null ? `預計膜厚 ${l.expectedNm} nm（不限範圍）` : l.tolPct === 0 ? `膜厚固定 ${l.expectedNm} nm` : `預計膜厚 ${l.expectedNm} nm ± ${l.tolPct}%`;
+const fnum = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(6))) : '—');
+/** Layers of the main page (a model per layer): the setting in words. Old-style layers keep their old text. */
+const modelSetText = (l: LayerSpec) => {
+  const osc = l.oscCount === undefined ? '' : l.oscCount === null ? '，振子數自動' : `，${l.oscCount} 個振子`;
+  if (l.start === 'user' && l.thickness) return `使用我的設定：膜厚 ${fnum(l.thickness.value)} nm（${fnum(l.thickness.min)}–${fnum(l.thickness.max)} nm，${l.thickness.fit ? '擬合' : '固定'}），${(l.params ?? []).filter(q => q.fit).length}／${(l.params ?? []).length} 個參數擬合`;
+  const r = l.rangeNm;
+  return `起始值自動${osc}；膜厚：${!r ? '自動掃描' : r[0] === r[1] ? `固定 ${fnum(r[0])} nm` : `只在 ${fnum(r[0])}–${fnum(r[1])} nm 內搜尋`}`;
+};
+const layerSetText = (l: LayerSpec) => l.model ? modelSetText(l) : l.expectedNm === null ? '預計膜厚：自動' : l.tolPct === null ? `預計膜厚 ${l.expectedNm} nm（不限範圍）` : l.tolPct === 0 ? `膜厚固定 ${l.expectedNm} nm` : `預計膜厚 ${l.expectedNm} nm ± ${l.tolPct}%`;
 
 export function psiDeltaCsv(r: AutofitResult): string {
   const lines = ['Wavelength (nm),AOI (deg),Psi measured (deg),Psi model (deg),Delta measured (deg),Delta model (deg)'];
@@ -81,11 +90,15 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   L.push('AutoEllipso 自動擬合摘要');
   L.push(`檔案：${source.fileName}${source.site && source.site !== source.fileName ? `（${source.site}）` : ''}`);
   if (source.measuredAt) L.push(`量測時間：${source.measuredAt}`);
-  const lname = (l: LayerSpec) => (l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
+  const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${MODEL_LABEL[l.model]}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
   L.push(`結構：空氣 / ${layers.map(lname).join(' / ')} / ${o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : ''}${o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
   const model = r.model ?? 'bspline';
   L.push(`目標模型：${TARGET_TEXT[model]}${r.genosc ? `（${OSC_TEXT[r.genosc.kind]}，${r.genosc.count} 個振子，${r.genosc.auto ? '自動個數' : '使用者指定個數'}）` : ''}${r.cauchyRangeNm ? `；擬合波長 ${r.cauchyRangeNm[0].toFixed(1)}–${r.cauchyRangeNm[1].toFixed(1)} nm（透明區）` : ''}`);
   L.push(`層設定（由上到下）：${layers.map((l, i) => `第 ${i + 1} 層 ${lname(l)}：${layerSetText(l)}${l.kind === 'cauchy' && l.cauchy ? `，A ${l.cauchy.A}、B ${l.cauchy.B}${l.cauchy.fitIndex ? '（擬合，A 限 ± 0.2）' : '（固定）'}` : ''}`).join('；')}`);
+  if (r.layerFits?.some(f => f.params.length)) {
+    L.push('各層擬合後的參數（值 [下限, 上限]，擬合：開／關）：');
+    r.layerFits.forEach((f, i) => { if (f.params.length) L.push(`  第 ${i + 1} 層 ${MODEL_LABEL[f.model]}：膜厚 ${fnum(f.thicknessNm)} nm；${f.params.map(q => `${q.id} ${fnum(q.value)} [${fnum(q.min)}, ${fnum(q.max)}]${q.fit ? '' : '（固定）'}`).join('；')}`); });
+  }
   if (why) L.push(`※ ${UNUSABLE_CSV_NOTE[why].replace(/^# /, '')}`);
   if (r.stack) {
     const s = r.stack.solutions[sol] ?? r.stack.solutions[0], cand = r.stack.nonUnique ? '（候選）' : '';

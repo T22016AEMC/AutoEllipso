@@ -55,12 +55,21 @@ const ExpertFittingPanel = React.lazy(() => import('./components/ExpertFittingPa
 import { useBrowserCompute } from './hooks/useBrowserCompute';
 import { downloadValidationReport } from './data/validationReport';
 import type { Progress } from './workers/protocol';
+import { ImportModal } from './unified/ImportModal';
+import type { SharedProject } from './unified/useSharedProject';
 
-/** variant 'manualOnly': the 「手動擬合」 tab — starts in manual mode and hides the old automatic mode (it lives under 進階工具). */
-export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOnly' } = {}) {
-  const manualOnly = variant === 'manualOnly';
+/** variant 'manualOnly': the 「手動擬合」 tab — starts in manual mode and hides the old automatic mode (the 自動擬合 tab now has its own page). */
+interface AppProps { variant?: 'full' | 'manualOnly'; /** The project shared with the auto-fit page (one dataset for both pages). */ shared?: SharedProject }
+export default function App(props: AppProps = {}) {
+  return props.shared ? <AppBody {...props} compute={props.shared.compute} /> : <AppStandalone {...props} />;
+}
+function AppStandalone(props: AppProps) {
   // Initialize with standard 100 nm SiO2 on Si benchmark sample
   const compute = useBrowserCompute(() => location.hash==='#empty'?createUserProject():createSiO2OnSiProject());
+  return <AppBody {...props} compute={compute} />;
+}
+function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: ReturnType<typeof useBrowserCompute> }) {
+  const manualOnly = variant === 'manualOnly';
   const [oxideNotice,setOxideNotice]=useState('');
   const { project, setProject } = compute;
   const importSequence = useRef(0);
@@ -290,6 +299,7 @@ export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOn
 
   // Project Templates
   const handleNewProject = (template: 'sio2_multi' | 'sio2' | 'tio2' | 'blank') => {
+    if (shared) { shared.newProject(template); importSequence.current++; setResultViewRevision(v=>v+1); return; }
     setOxideNotice('');
     importSequence.current++;
     setResultViewRevision(v=>v+1);
@@ -334,7 +344,7 @@ export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOn
       try {
         const content = event.target?.result as string;
         let legacyProject = false;
-        const loadedProj = importProjectJson(content, () => { legacyProject = true; });
+        const loadedProj = shared ? shared.openProject(content, () => { legacyProject = true; }) : importProjectJson(content, () => { legacyProject = true; });
         setOxideNotice('');
         // Forward evaluation is performed in the dedicated browser worker.
         setProject(loadedProj);
@@ -660,7 +670,7 @@ export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOn
       <div className="ui1-surface privacy-bar flex flex-wrap gap-3 items-center px-4 py-1 bg-slate-900 text-slate-200 text-sm">
         <span className="text-xs">資料只在本分頁記憶體；未儲存、不上傳。</span>
         <button aria-label="Download Validation Report" data-testid="download-validation-report" className="px-2 py-1 border border-slate-600 rounded" disabled={compute.busy} onClick={handleValidationReport}>下載驗證報告</button>
-        <button className="px-2 py-1 border border-slate-600 rounded" onClick={()=>{compute.cancel();importSequence.current++;setMode('automatic');setProject(createUserProject());setSelectedTarget('ambient');location.hash='empty';location.reload();}}>清除本分頁資料</button>
+        <button className="px-2 py-1 border border-slate-600 rounded" onClick={()=>{compute.cancel();importSequence.current++;if(shared){shared.newProject('blank');return;}setMode('automatic');setProject(createUserProject());setSelectedTarget('ambient');location.hash='empty';location.reload();}}>清除本分頁資料</button>
         {compute.forwardPending && <span role="status" className="text-amber-300">完整 TMM 重算中；目前 Ψ/Δ 曲線為上一輪。</span>}
         {manualForwardError && <span role="alert" className="text-red-400">{manualForwardError}</span>}
       </div>
@@ -789,11 +799,11 @@ export default function App({ variant = 'full' }: { variant?: 'full' | 'manualOn
         />
       )}
 
-      <CsvImportModal
+      {shared ? <ImportModal open={csvModalOpen} onClose={() => setCsvModalOpen(false)} onImported={d => { importSequence.current++; setResultViewRevision(v=>v+1); shared.importData(d); }} /> : <CsvImportModal
         isOpen={csvModalOpen}
         onClose={() => setCsvModalOpen(false)}
         onImportSuccess={handleImportCsvSuccess}
-      />
+      />}
 
       <ModelLibraryModal
         isOpen={modelLibraryOpen}

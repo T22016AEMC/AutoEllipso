@@ -22,6 +22,8 @@ import {
 } from 'lucide-react';
 import { Layer, Ambient, Substrate } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
+import { MODEL_LABEL } from '../autofit/layerModels';
+import { autoOf, MAX_LAYERS } from '../unified/autoBridge';
 
 interface SampleStackPanelProps {
   sampleStructure?: 'single_layer' | 'multi_layer';
@@ -38,6 +40,8 @@ interface SampleStackPanelProps {
   onDuplicateLayer: (id: string) => void;
   onMoveLayerUp: (index: number) => void;
   onMoveLayerDown: (index: number) => void;
+  /** Auto-fit page: always the full layer list (at most MAX_LAYERS), model labels of the auto fit, no oxide controls (they live in 擬合設定). */
+  autoPage?: boolean;
 }
 
 export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
@@ -55,8 +59,9 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
   onDuplicateLayer,
   onMoveLayerUp,
   onMoveLayerDown,
+  autoPage,
 }) => {
-  const isSingleLayer = sampleStructure === 'single_layer';
+  const isSingleLayer = !autoPage && sampleStructure === 'single_layer';
   const primaryLayer = layers[0] || {
     id: 'layer_primary',
     name: 'Film',
@@ -85,6 +90,7 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
           {!isSingleLayer && (
             <button
               id="btn-add-layer"
+              disabled={!!autoPage && layers.length >= MAX_LAYERS}
               onClick={onAddLayer}
               className="px-2 py-0.5 bg-cyan-600/20 text-cyan-400 hover:bg-cyan-600/30 hover:text-cyan-300 border border-cyan-500/30 rounded text-xs flex items-center space-x-1 transition-colors"
               title="新增一層薄膜"
@@ -96,7 +102,7 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
         </div>
 
         {/* Structure Mode Switcher (Single Layer vs Multi-Layer) */}
-        <div className="bg-slate-950 p-1 rounded-lg border border-slate-800 flex items-center text-xs">
+        {!autoPage && <div className="bg-slate-950 p-1 rounded-lg border border-slate-800 flex items-center text-xs">
           <button
             aria-pressed={isSingleLayer}
             onClick={() => onToggleSampleStructure?.('single_layer')}
@@ -126,7 +132,8 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
             <Layers3 className="w-3.5 h-3.5" />
             <span>Multi-Layer</span>
           </button>
-        </div>
+        </div>}
+        {autoPage && <div className="text-[11px] text-slate-400">最多 {MAX_LAYERS} 層，由上到下。最多一層「有吸收」。</div>}
       </div>
 
       {/* 2. Layer Stack Diagram / List */}
@@ -243,15 +250,16 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
                       />
                     )}
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-950/80 text-indigo-300 border border-indigo-800/60 font-mono">
-                      {modelDef?.name || layer.modelId}
+                      {autoPage ? MODEL_LABEL[autoOf(layer).model] : modelDef?.name || layer.modelId}
                     </span>
                   </div>
                 </div>
 
+                {autoPage && autoOf(layer).start === 'user' && <div className="mt-1 text-[10px] text-amber-600" data-testid="layer-user-tag">起始值：使用我的設定</div>}
                 <div className="mt-2 flex items-center justify-between text-slate-300">
                   <span className="text-slate-400">{layer.materialName}</span>
                   <span className="font-mono text-cyan-300 font-medium">
-                    {layer.thickness.toFixed(2)} nm
+                    {autoPage && autoOf(layer).start === 'auto' && autoOf(layer).scan ? '厚度：自動' : `${layer.thickness.toFixed(2)} nm`}
                   </span>
                 </div>
 
@@ -325,7 +333,8 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
             </span>
           </div>
           <div className="mt-3">
-            <SubstrateOxideControls substrate={substrate} onChange={value=>onUpdateSubstrate?.(value)} prefix="樣品結構：" testId="stack-substrate-oxide-settings"/>
+            {!autoPage&&<SubstrateOxideControls substrate={substrate} onChange={value=>onUpdateSubstrate?.(value)} prefix="樣品結構：" testId="stack-substrate-oxide-settings"/>}
+            {autoPage&&<div className="text-[11px] text-slate-400">氧化層 SiO₂：{substrate.oxide?.enabled?`${substrate.oxide.thicknessNm} nm（固定）`:'無（0 nm）'}</div>}
             {oxideNotice&&<p role="status" data-testid="oxide-default-notice" className="mt-2 text-[11px] text-cyan-600">{oxideNotice}</p>}
           </div>
         </div>
@@ -333,9 +342,9 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
 
       {/* Footer info */}
       <div className="stack-summary p-3 border-t border-slate-800 text-[11px] text-slate-400 flex items-center justify-between bg-slate-950/40">
-        <span>模式: {isSingleLayer ? 'Single Layer' : `Multi-Layer (${layers.length} 層)`}</span>
+        <span>{autoPage ? `${layers.length} 層` : `模式: ${isSingleLayer ? 'Single Layer' : `Multi-Layer (${layers.length} 層)`}`}</span>
         <span className="font-mono text-cyan-300">
-          d = {isSingleLayer ? primaryLayer.thickness.toFixed(1) : layers.reduce((s, l) => s + l.thickness, 0).toFixed(1)} nm
+          {autoPage && layers.some(l => autoOf(l).start === 'auto' && autoOf(l).scan) ? '' : `d = ${isSingleLayer ? primaryLayer.thickness.toFixed(1) : layers.reduce((s, l) => s + l.thickness, 0).toFixed(1)} nm`}
         </span>
       </div>
     </aside>

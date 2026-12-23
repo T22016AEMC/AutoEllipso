@@ -32,13 +32,13 @@ export type ImportResult = ImportOk | ImportNeedsMapping;
 
 /** Where a wrongly dropped file belongs. */
 const WHERE: Partial<Record<Classified['kind'], string>> = {
-  efit: '請到「前 → 後」分頁使用（或進階工具的振子模型擬合）',
-  prefit: '請到「前 → 後」分頁的「匯入『前』」',
-  efitNk: '這是 n/k，不是 Ψ/Δ；可在進階設定當基板 n/k 使用',
-  nkTable: '這是 n/k，不是 Ψ/Δ；可在進階設定當基板 n/k 使用',
-  materialJson: '請到「前 → 後」分頁的材料管理匯入',
+  efit: '請到「Semilab 換算」分頁使用',
+  prefit: '請到「Semilab 換算」分頁的「匯入『前』」',
+  efitNk: '這是 n/k，不是 Ψ/Δ；可在「擬合設定」的實測基板當基板 n/k 使用',
+  nkTable: '這是 n/k，不是 Ψ/Δ；可在「擬合設定」的實測基板當基板 n/k 使用',
+  materialJson: '請到「Semilab 換算」分頁的材料管理匯入',
   stateJson: '這裡只接受 Ψ/Δ 量測檔',
-  image: 'SEA 畫面截圖請到進階工具的振子模型擬合',
+  image: '這是畫面截圖，不是量測檔；請匯入 Ψ/Δ 數值檔',
 };
 
 export function wrongFile(name: string, c: Classified): string {

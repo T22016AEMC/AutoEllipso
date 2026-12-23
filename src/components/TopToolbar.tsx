@@ -44,6 +44,8 @@ interface TopToolbarProps {
   onOpenStrategyModal: () => void;
   /** Manual-only page: the automatic/manual mode tabs are not shown. */
   manualOnly?: boolean;
+  /** Auto-fit page: the new engine's page. Same toolbar, with the auto-fit wording; no old-flow badge or unit-test menu. */
+  autoPage?: { changed: number; problem: string | null; downloads: { id: string; label: string; sub: string; disabled?: boolean; onClick: () => void }[] };
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -64,6 +66,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenTestsModal,
   onOpenStrategyModal,
   manualOnly = false,
+  autoPage,
 }) => {
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
@@ -76,17 +79,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       <div className="toolbar-heading-row flex items-center space-x-3">
         <div className="flex items-center space-x-2">
           <div className="brand">
-            <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>
+            {!manualOnly && !autoPage && <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>}
             <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>
             <div className="brand-transfer-actions flex items-center space-x-1">
           <button
             id="btn-import-csv"
             onClick={onOpenCsvModal}
             className="px-2.5 py-1.5 rounded text-xs font-medium text-cyan-300 hover:text-cyan-100 hover:bg-cyan-950/60 border border-cyan-800/60 flex items-center space-x-1 transition-colors"
-            title="匯入實驗量測 CSV 數據並進行欄位對應"
+            title={manualOnly || autoPage ? '匯入 Ψ/Δ 量測檔（CompleteEASE .SE、直式／橫式 CSV，可拖放，可對應欄位）' : '匯入實驗量測 CSV 數據並進行欄位對應'}
           >
             <Upload className="w-3.5 h-3.5 text-cyan-400" />
-            <span>匯入 CSV</span>
+            <span>{manualOnly || autoPage ? '匯入' : '匯入 CSV'}</span>
           </button>
 
           {/* Export Dropdown Menu for AutoEllipso outputs */}
@@ -110,8 +113,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 />
                 <div className="absolute left-0 mt-1 w-64 bg-slate-800 border border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
                   <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    AutoEllipso 標準成果匯出
+                    {autoPage ? '自動擬合結果下載' : 'AutoEllipso 標準成果匯出'}
                   </div>
+                  {autoPage && (autoPage.downloads.length ? autoPage.downloads.map(d => (
+                    <button key={d.id} data-testid={`export-${d.id}`} disabled={d.disabled} onClick={() => { d.onClick(); setShowExportMenu(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 disabled:opacity-40">
+                      <div className="font-medium text-cyan-300">{d.label}</div><div className="text-[10px] text-slate-400">{d.sub}</div>
+                    </button>)) : <div className="px-3 py-2 text-slate-400">先完成一次自動擬合。</div>)}
+                  {!autoPage && <>
                   <button
                     onClick={() => {
                       onExportNk();
@@ -151,6 +159,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                       <div className="text-[10px] text-slate-400">厚度、Cauchy、B-spline、振盪子、MSE</div>
                     </div>
                   </button>
+                  </>}
                 </div>
               </>
             )}
@@ -267,7 +276,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Shared navigation stays available while either worker job is running. */}
       <div className="toolbar-fitting-controls flex items-center space-x-2">
-        {!manualOnly && <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
+        {!manualOnly && !autoPage && <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
           onKeyDown={event => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
@@ -289,7 +298,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           onClick={onOpenStrategyModal}
           disabled={isFitting}
           className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border flex items-center space-x-1.5 shadow-sm transition-all ${
-            isAggressive
+            isAggressive && !autoPage
               ? 'bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-800/80'
               : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
           }`}
@@ -297,29 +306,31 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <SlidersHorizontal className="w-3.5 h-3.5 text-rose-400" />
           <span>擬合設定</span>
+          {autoPage ? (autoPage.changed > 0 && <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300" data-testid="settings-changed-badge">{autoPage.changed} 項已改</span>) : (
           <span
             className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
               isAggressive ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-700 text-slate-300'
             }`}
           >
             {isAggressive ? 'AGGRESSIVE' : 'STD'}
-          </span>
+          </span>)}
         </button>
 
         {/* Auto Fit / Stop Buttons */}
-        {mode === 'automatic' && (!isFitting ? (
+        {(mode === 'automatic' || !!autoPage) && (!isFitting ? (
           <button
             id="btn-auto-fit"
             onClick={onAutoFit}
+            disabled={!!autoPage?.problem}
             className={`px-4 py-1.5 rounded-md text-xs font-bold text-white shadow-md flex items-center space-x-1.5 transition-all ${
-              isAggressive
+              isAggressive && !autoPage
                 ? 'bg-gradient-to-r from-rose-600 to-orange-500 hover:from-rose-500 hover:to-orange-400'
                 : 'bg-cyan-600 hover:bg-cyan-500'
             }`}
-            title="啟動 AutoEllipso 嚴格擬合流程 (Cauchy → B-spline → Joint Physical Optimizer)"
+            title={autoPage ? (autoPage.problem ?? '用新的自動擬合引擎擬合') : '啟動 AutoEllipso 嚴格擬合流程 (Cauchy → B-spline → Joint Physical Optimizer)'}
           >
             <Zap className="w-3.5 h-3.5 fill-current" />
-            <span>啟動 AutoEllipso 擬合</span>
+            <span>{autoPage ? '自動擬合' : '啟動 AutoEllipso 擬合'}</span>
           </button>
         ) : (
           <button
@@ -348,7 +359,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         {/* 進階 menu: the unit-test entry lives here (function unchanged).
             The trigger keeps the id "btn-unit-tests" (last toolbar item) so toolbar layout checks still find it. */}
-        <div className="relative">
+        {!autoPage && <div className="relative">
           <button
             id="btn-unit-tests"
             data-testid="btn-advanced-menu"
@@ -381,7 +392,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </div>
             </>
           )}
-        </div>
+        </div>}
         </div>
       </div>
     </header>

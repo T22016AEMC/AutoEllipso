@@ -1,42 +1,95 @@
-.uf-page { padding: 10px 24px 32px; }
-.uf-header { margin-bottom: 10px !important; flex-wrap: nowrap; }
-.uf-header img { height: 30px !important; }
-.uf-tabs { flex: 1; margin-bottom: 0 !important; align-items: flex-end; }
-.uf-tabs .uf-spacer { flex: 1; }
-.uf-tabs .uf-advanced-tab { background: transparent; color: var(--text-muted); font-size: 12px; }
+/* Entry page: header with the three tabs, compact so that the fit pages have the room */
+.uf-page { padding: 4px 12px 0; min-height: 0; }
+.uf-header { margin-bottom: 4px !important; flex-wrap: nowrap; gap: 14px !important; }
+.uf-header img { height: 26px !important; }
+.uf-tabs { flex: 1; margin-bottom: 0 !important; align-items: flex-end; min-width: 0; }
 .uf-subtabs { margin-bottom: 10px; }
 .uf-subtabs button { padding: 5px 14px; font-size: 12px; }
+.uf-ba-lead { margin: 4px 2px 10px; font-size: 14px; font-weight: 600; color: var(--primary); }
 .uf-fileinfo { margin-top: 6px; font-size: 12px; line-height: 1.6; }
-.uf-advanced fieldset .sl-fields label { white-space: nowrap; }
-/* step ②: target model and layer table, compact so that two or three layers fit beside the import area */
-.uf-setup { border: 0; padding: 0; margin: 0; min-width: 0; }
-.uf-target { margin-bottom: 6px; }
-.uf-target select { max-width: 100%; }
-.uf-layers { width: 100%; font-size: 12px; }
-.uf-layers th, .uf-layers td { padding: 3px 6px; vertical-align: middle; text-align: left; white-space: nowrap; }
-.uf-layers td:nth-child(2) { white-space: normal; width: 100%; }
-.uf-layers select { max-width: 210px; }
-.uf-layers input[type=text] { padding: 2px 4px; }
-.uf-layers button { padding: 2px 8px; font-size: 12px; }
-.uf-layers .uf-order { white-space: nowrap; }
-.uf-layers .uf-order button { padding: 2px 6px; }
-.uf-layer-sub { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-left: 6px; font-size: 11px; }
-.uf-layer-sub label { display: inline-flex; align-items: center; gap: 3px; white-space: nowrap; }
-.uf-hint { margin-left: 4px; font-size: 11px; }
-.uf-fixed-row td { color: var(--text-muted); background: #f6f8f8; }
-.uf-layer-actions { margin-top: 4px; font-size: 11px; }
-.uf-layer-actions button { padding: 3px 10px; font-size: 12px; }
-/* the embedded CompleteEASE application keeps its own (dark) layout */
-.uf-ce { margin: 0 -24px; }
+/* the fit pages keep the original (card) look but use the room: no page gutters, smaller paddings and controls */
+.uf-ce, .uf-autopage { margin: 0 -12px; --page-gutter: 12px; --card-padding: 12px; --card-gap: 8px; }
 .uf-ce .app-toolbar { position: static; }
+.uf-autopage { display: flex; flex-direction: column; height: calc(100dvh - var(--uf-head, 50px)); background: var(--bg); color: var(--text); font-family: var(--font-ui); padding: 0 12px; }
+.uf-autopage[hidden] { display: none; }
+.uf-autopage .app-toolbar, .uf-manual .app-toolbar { padding: 6px 0 4px; gap: 6px 12px; }
+.uf-autopage .app-toolbar > div:first-child, .uf-manual .app-toolbar > div:first-child { flex: 1 1 auto; justify-content: flex-start; gap: 8px 12px; }
+.uf-autopage .app-toolbar .brand, .uf-manual .app-toolbar .brand { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.uf-autopage .brand-version, .uf-manual .brand-version { margin: 0; }
+.uf-autopage .app-toolbar button, .uf-manual .app-toolbar button { padding: 6px 12px; min-height: 36px; font-size: 13px; }
+.uf-autopage .app-toolbar .toolbar-fitting-controls, .uf-manual .app-toolbar .toolbar-fitting-controls { gap: 8px; }
+.uf-autopage .ui1-surface button, .uf-manual .ui1-surface button { min-height: 34px; }
+.uf-autopage .ui1-surface input:not([type="checkbox"]):not([type="file"]):not([type="range"]):not([type="radio"]), .uf-autopage .ui1-surface select { min-height: 32px; padding: 3px 8px; }
+.uf-autopage .ui1-surface input[type="checkbox"], .uf-autopage .ui1-surface input[type="radio"] { width: 16px; height: 16px; }
+.uf-autopage .ui1-surface label:has(input[type="checkbox"]) { min-height: 28px; }
+.uf-autopage .ui1-surface [role="alert"] { padding: 6px 10px; }
+.uf-autopage .ui1-surface [class*="space-x-"] { gap: 6px; }
+.uf-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 18px; padding: 5px 10px; font-size: 12px; line-height: 1.5; border: 1px solid var(--card-border); border-radius: var(--radius-control); margin-bottom: 6px; }
+.uf-summary .uf-privacy { margin-left: auto; color: var(--text-muted); }
+.uf-linkbtn { border: 0 !important; background: transparent !important; color: var(--primary) !important; text-decoration: underline; padding: 0 4px !important; min-height: 0 !important; font-size: 12px; cursor: pointer; }
+.uf-notices { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 5px 10px; font-size: 12px; border: 1px solid var(--card-border); border-radius: var(--radius-control); margin-bottom: 6px; background: var(--info-bg) !important; }
+.uf-scroll { flex: 1 1 auto; overflow-y: auto; min-height: 0; }
+/* three columns: layers | model and parameters | charts; the panels scroll inside */
+.uf-autopage .uf-workspace { display: grid; grid-template-columns: 17rem 22rem minmax(0, 1fr); gap: 8px; height: calc(100dvh - var(--uf-head, 50px) - 118px); min-height: 460px; align-items: stretch; flex: none; }
+.uf-autopage .uf-workspace > aside, .uf-autopage .uf-workspace > main { height: 100%; width: 100%; max-width: none; padding: 0; overflow-y: auto; border: 1px solid var(--card-border); border-radius: var(--radius-control); }
+.uf-autopage .uf-workspace > .visualizer-panel { grid-column: 3; grid-row: auto; padding: 8px 10px; }
+.uf-autopage .uf-workspace > .parameter-panel { grid-column: 2; }
+.uf-autopage .stack-panel > div, .uf-autopage .parameter-panel > div, .uf-autopage .parameter-panel > fieldset { padding: 8px 10px; margin-bottom: 0; border: 0; }
+.uf-autopage .stack-panel [id$="-card"], .uf-autopage .stack-panel [id^="layer-card-"] { padding: 10px; }
+.uf-autopage .stack-panel .stack-summary { padding: 8px 10px; }
+.uf-autopage .model-parameters table td, .uf-autopage .model-parameters table th { padding: 1px 3px; border: 0; }
+.uf-autopage .model-parameters table input[type="number"] { min-height: 26px; padding: 1px 4px; font-size: 11px; }
+.uf-autopage .parameter-panel fieldset { min-width: 0; }
+.uf-results { background: var(--bg); padding: 4px 0 24px; margin-top: 8px; color: var(--text); }
+.uf-results .sl-card { margin-top: 8px; }
+.uf-empty { padding: 14px 4px; }
 /* phones / narrow windows: no horizontal scrolling */
 .uf-tabs { min-width: 0; }
-.uf-advanced select { max-width: 100%; }
+@media (max-width: 900px) {
+  .uf-autopage { height: auto; }
+  .uf-autopage .uf-workspace { display: flex; flex-direction: column; height: auto; }
+  .uf-autopage .uf-workspace > aside { height: auto; }
+}
 @media (max-width: 640px) {
-  .uf-page { padding: 8px 8px 24px; }
+  .uf-page { padding: 6px 8px 24px; }
   .uf-header { flex-wrap: wrap; gap: 8px; }
   .uf-tabs { flex-wrap: wrap; }
   .uf-tabs button { padding: 6px 10px; }
-  .uf-advanced fieldset .sl-fields label { white-space: normal; }
-  .uf-ce { margin: 0 -8px; }
+  .uf-ce, .uf-autopage { margin: 0 -8px; }
 }
+/* one toolbar row where the screen is wide enough */
+@media (min-width: 1100px) {
+  .uf-autopage .app-toolbar, .uf-autopage .app-toolbar div { flex-wrap: nowrap !important; }
+  .uf-autopage .app-toolbar > div:first-child { flex: 1 1 auto; min-width: 0; }
+  .uf-autopage .app-toolbar button span, .uf-autopage .app-toolbar button { white-space: nowrap; }
+}
+/* charts: the same controls, closer together */
+.uf-autopage .visualizer-panel .view-controls { gap: 6px; margin-bottom: 6px; }
+.uf-autopage .visualizer-panel .view-control-group { padding: 2px 4px; }
+.uf-autopage .visualizer-panel .view-control-group button, .uf-autopage .visualizer-panel .view-control-group label { min-height: 28px; padding: 2px 10px; font-size: 12px; }
+.uf-autopage .visualizer-panel .plot-tabs { margin-bottom: 6px; padding: 2px; }
+.uf-autopage .visualizer-panel .plot-tabs button { min-height: 28px; padding: 2px 12px; }
+.uf-autopage .visualizer-panel .y-controls-label { font-size: 12px; }
+.uf-autopage .visualizer-panel button { min-height: 28px; padding: 2px 10px; }
+.uf-autopage .visualizer-panel input[type="number"], .uf-autopage .visualizer-panel input[type="text"] { min-height: 28px !important; padding: 2px 6px !important; }
+.uf-autopage .visualizer-panel .view-controls .view-control-group { min-height: 32px; height: auto; }
+.uf-autopage .visualizer-panel .view-control-group button, .uf-autopage .visualizer-panel .view-control-group label { height: 28px; }
+.uf-autopage .visualizer-panel .plot-grid { gap: 8px; }
+.uf-autopage .app-toolbar button, .uf-manual .app-toolbar button { flex-wrap: nowrap !important; flex-direction: row !important; white-space: nowrap; }
+.uf-autopage .app-toolbar button > span, .uf-manual .app-toolbar button > span { white-space: nowrap; }
+/* the original header holds the import/export buttons beside a 60 px logo; with the logo gone they sit in the toolbar row */
+.uf-autopage .app-toolbar .toolbar-heading-row, .uf-manual .app-toolbar .toolbar-heading-row { min-height: 0 !important; }
+.uf-autopage .app-toolbar .brand, .uf-manual .app-toolbar .brand { position: static; }
+.uf-autopage .app-toolbar .brand-transfer-actions, .uf-manual .app-toolbar .brand-transfer-actions { position: static; left: auto; bottom: auto; width: auto; }
+.uf-autopage .app-toolbar .project-actions, .uf-manual .app-toolbar .project-actions { align-self: center; }
+.uf-autopage .app-toolbar .toolbar-heading-row > *, .uf-manual .app-toolbar .toolbar-heading-row > *, .uf-autopage .app-toolbar .brand, .uf-manual .app-toolbar .brand { flex-shrink: 0; width: max-content; max-width: none; }
+.uf-autopage .app-toolbar .brand .brand-transfer-actions, .uf-manual .app-toolbar .brand .brand-transfer-actions { flex-shrink: 0; }
+.uf-autopage .app-toolbar > div, .uf-manual .app-toolbar > div { flex: 0 0 auto !important; width: auto !important; min-width: max-content; }
+.uf-autopage .app-toolbar > .toolbar-fitting-controls, .uf-manual .app-toolbar > .toolbar-fitting-controls { margin-left: auto; }
+@media (max-width: 1099px) { .uf-autopage .app-toolbar > div, .uf-manual .app-toolbar > div { min-width: 0; flex: 1 1 100% !important; } }
+.uf-autopage .model-parameters table input[type="number"] { min-height: 26px !important; padding: 1px 4px !important; font-size: 11px; border-radius: 6px !important; width: 100% !important; }
+.uf-autopage .model-parameters table { table-layout: fixed; }
+.uf-autopage .model-parameters table th:first-child { width: 22%; }
+.uf-autopage .model-parameters table th:last-child { width: 9%; }
+.uf-autopage .model-parameters .parameter-disclosure { min-height: 32px; padding: 2px 8px; }
+.uf-autopage .auto-param-panel td:first-child { overflow-wrap: anywhere; }

@@ -1,0 +1,130 @@
+/**
+ * Result area of the auto-fit page (shared by the page): thickness, MSE, main peak, per-layer results, candidates, warnings,
+ * parameter / oscillator tables, Ψ/Δ and n/k charts and the four downloads. Also the column-mapping step of the importer.
+ */
+import { useState } from 'react';
+import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
+import { describeColumns, PsiColumns } from '../semilab/fileImport';
+import { ImportNeedsMapping } from '../autofit/importData';
+import { efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
+import { MODEL_LABEL } from '../autofit/layerModels';
+import { AutofitResult } from '../autofit/types';
+import { onBound } from './autoBridge';
+
+const OSC_KIND_LABEL = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
+const COLORS = ['#0f766e', '#2563eb', '#c2410c', '#7c3aed', '#be123c', '#4d7c0f'];
+const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+
+export function ColumnMapper({ m, cols, setCols, onUse }: { m: ImportNeedsMapping; cols: PsiColumns; setCols: (c: PsiColumns) => void; onUse: () => void }) {
+  const opts = Array.from({ length: m.columnCount }, (_, i) => <option key={i} value={i}>第 {i + 1} 欄{m.header[i] ? `「${m.header[i]}」` : ''}</option>);
+  const sel = (label: string, v: number | null, f: (x: number | null) => void, optional = false) => (
+    <label>{label} <select aria-label={label} value={v ?? ''} onChange={e => f(e.target.value === '' ? null : Number(e.target.value))}>{optional && <option value="">無</option>}{opts}</select></label>);
+  return (
+    <div className="sl-warnbox" style={{ fontWeight: 400, marginTop: 6 }} data-testid="af-mapping">
+      <div style={{ fontWeight: 700 }}>{m.reason}</div>
+      <div className="sl-scroll" style={{ maxHeight: 120, margin: '6px 0', background: '#fff' }}><table className="sl-table sl-map-table"><tbody>{m.preview.map((r, i) => <tr key={i}>{r.map((c, j) => <td key={j}>{c}</td>)}</tr>)}</tbody></table></div>
+      <div className="sl-fields">
+        {sel('波長／能量', cols.x, x => setCols({ ...cols, x: x ?? 0 }))}
+        <label>單位 <select aria-label="單位" value={cols.unit} onChange={e => setCols({ ...cols, unit: e.target.value as PsiColumns['unit'] })}><option value="nm">nm</option><option value="um">µm</option><option value="eV">eV</option></select></label>
+        {sel('Ψ', cols.psi, x => setCols({ ...cols, psi: x ?? 0 }))}
+        {sel('Δ', cols.delta, x => setCols({ ...cols, delta: x ?? 0 }))}
+        {sel('AOI', cols.aoi, x => setCols({ ...cols, aoi: x }), true)}
+        {sel('site', cols.site, x => setCols({ ...cols, site: x }), true)}
+        <button className="primary" data-testid="af-mapping-use" onClick={onUse}>使用這些欄位</button>
+      </div>
+      <div className="sl-muted" style={{ fontSize: 11, marginTop: 4 }}>{describeColumns(cols, m.header)}</div>
+    </div>
+  );
+}
+
+export function Result({ r: full, label, onDownload, stale }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean }) {
+  const st = full.stack;
+  const [sol, setSol] = useState(0);
+  const [layerShown, setLayerShown] = useState(st?.mainLayer ?? 0);
+  const r = solutionView(full, sol);
+  const angles = [...new Set(r.points.map(p => p.aoiDeg))].sort((a, b) => a - b);
+  const xd: [number, number] = [r.wavelengthNm[0], r.wavelengthNm[r.wavelengthNm.length - 1]];
+  const series = (key: 'psi' | 'delta'): ChartSeries[] => angles.flatMap((a, i) => {
+    const pts = r.points.filter(p => p.aoiDeg === a).sort((x, y) => x.wavelengthNm - y.wavelengthNm);
+    const c = COLORS[i % COLORS.length];
+    return [
+      { name: `${a}° 量測`, color: c, kind: 'points' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiExp : p.deltaExp)) },
+      { name: `${a}° 計算`, color: c, kind: 'line' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiCalc : p.deltaCalc)), dash: '5 3' },
+    ];
+  });
+  const shownLayer = st ? st.solutions[sol].layers[layerShown] : null;
+  const nk = shownLayer ? { w: r.wavelengthNm, n: shownLayer.n, k: shownLayer.k } : nkCurve(r);
+  const undetermined = r.thicknessUndetermined;
+  const bad = unusableReason(full);
+  const peaks = peaksByHeight(r.peaks);
+  const go = r.genosc;
+  const cand = st?.nonUnique ? '（候選）' : '';
+  return (
+    <section className="sl-card" style={{ marginTop: 12 }} aria-label="結果" data-testid="af-result" data-seconds={full.seconds} data-stale={stale ? "true" : undefined}>
+      {stale && <div className="sl-warnbox" role="alert" data-testid="af-stale">設定已改變，請重新擬合。下面是舊設定的結果，不要當成目前設定的結果。</div>}
+      <div className="sl-result-head"><h2>③ 結果{label ? `：${label}` : ''}</h2>
+        <div className="sl-buttons">
+          <button data-testid="af-dl-nk" onClick={() => onDownload('nk', sol)}>下載 n/k</button>
+          <button data-testid="af-dl-psi" onClick={() => onDownload('psi', sol)}>下載 Ψ/Δ 對照</button>
+          <button data-testid="af-dl-efitnk" disabled={!!bad} aria-describedby={bad ? 'af-dl-efitnk-why' : undefined} onClick={() => onDownload('efitnk', sol)}>下載 E-FIT-NK（SEA{efitLayerTag(full) ? `，${efitLayerTag(full)!.label}` : ''}）</button>
+          {bad && <span id="af-dl-efitnk-why" className="sl-muted" style={{ color: 'var(--warn)' }} data-testid="af-dl-efitnk-why">{UNUSABLE_NO_SEA[bad]}</span>}
+          <button data-testid="af-dl-summary" onClick={() => onDownload('summary', sol)}>下載摘要</button>
+        </div>
+      </div>
+      {r.warnings.length > 0 && <div data-testid="af-warnings">{r.warnings.map((w, i) => <div key={i} className="sl-warnbox" role="alert" data-code={w.code}>⚠ {w.message}{w.detail && <div style={{ fontWeight: 400, fontSize: 12 }}>{w.detail}</div>}</div>)}</div>}
+      <div className="sl-cards">
+        {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${MODEL_LABEL[l.model]}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
+            <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined}>{fmt(l.thicknessNm, 2)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
+            <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}</div>
+            {l.cauchy && <div className="sub">A {fmt(l.cauchy.A, 4)}、B {fmt(l.cauchy.B, 5)}{l.cauchy.fitted ? '（擬合）' : '（固定）'}</div>}</div>)
+          : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
+          {undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
+            : <><div className="value" style={bad ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+        <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
+        <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
+          {peaks.length ? <>
+            <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
+            {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
+          </> : <div className="value">無</div>}</div>
+        {r.options.fitAoiShift && <div className="sl-stat"><div className="label">AOI shift</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
+        {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
+          <div className="sub">主峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
+        <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
+          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `多層：${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : '多層（各層類型）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? '柯西（k = 0）' : '自動（B-spline）'}</div>
+          {r.cauchyRangeNm && <div className="sub" data-testid="af-cauchy-range">只用 {fmt(r.cauchyRangeNm[0], 1)}–{fmt(r.cauchyRangeNm[1], 1)} nm</div>}
+          {(!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}
+          {r.cauchy && <div className="sub">透明區 ≥ {r.cauchy.transparentMinNm} nm</div>}
+          <div className="sub">{fmt(r.seconds, 1)} s</div></div>
+      </div>
+      {st && st.solutions.length > 1 && <div style={{ marginTop: 10 }}>
+        <div className="sl-step-title">候選解（點選查看曲線與 n/k）</div>
+        <table className="sl-table" data-testid="af-candidates"><thead><tr><th>#</th>{st.solutions[0].layers.map((l, i) => <th key={i}>第 {i + 1} 層 {l.name} (nm)</th>)}<th>MSE</th><th>主峰</th></tr></thead>
+          <tbody>{st.solutions.map((c, i) => { const p = peaksByHeight(c.peaks)[0]; return <tr key={i} className={i === sol ? 'sl-row-active' : ''} style={{ cursor: 'pointer' }} onClick={() => setSol(i)} data-testid="af-candidate">
+            <td>{i + 1}</td>{c.layers.map((l, j) => <td key={j}>{fmt(l.thicknessNm, 2)}</td>)}<td>{fmt(c.mse, 3)}</td><td>{p ? `${fmt(p.wavelengthNm, 1)} nm／${fmt(p.k, 4)}` : '無'}</td></tr>; })}</tbody></table>
+      </div>}
+      {go && <div style={{ marginTop: 10 }} data-testid="af-oscillators">
+        <div className="sl-step-title">振子表（{OSC_KIND_LABEL[go.kind]}）</div>
+        <table className="sl-table"><thead><tr><th>#</th><th>振幅</th><th>中心能量 (eV)</th><th>寬度 (eV)</th>{go.kind === 'tauc-lorentz' && <th>Eg (eV)</th>}</tr></thead>
+          <tbody>{go.oscillators.map((o, i) => <tr key={i}><td>{i + 1}</td><td>{fmt(o.amp, 4)}</td><td>{fmt(o.energyEv, 3)}</td><td>{fmt(o.widthEv, 3)}</td>{go.kind === 'tauc-lorentz' && <td>{fmt(o.egEv ?? NaN, 3)}</td>}</tr>)}</tbody></table>
+        <div className="sl-muted" style={{ fontSize: 12, marginTop: 4 }}>ε∞ {fmt(go.poles.epsInf, 3)}；UV 極點 {fmt(go.poles.uvAmp, 3)} @ {fmt(go.poles.uvEnergyEv, 3)} eV；IR 極點 {fmt(go.poles.irAmp, 4)}。每加一個振子的 MSE：{go.steps.map(s => `${s.count} 個 ${fmt(s.mse, 2)}`).join('、')}</div>
+      </div>}
+      {full.kkSpline && <div className="sl-muted" style={{ marginTop: 8, fontSize: 12 }} data-testid="af-kk">B-spline（KK 開）：{full.kkSpline.userSpacing ? `你指定的節點間距 ${full.kkSpline.chosenEv} eV` : `試了 ${full.kkSpline.tried.map(t => `${t.nodeSpacingEv} eV（MSE ${fmt(t.mse, 2)}）`).join('、')}，採用 ${full.kkSpline.chosenEv} eV（MSE 最低）`}；不開 KK 的 B-spline：膜厚 {fmt(full.kkSpline.plain.thicknessNm, 2)} nm、MSE {fmt(full.kkSpline.plain.mse, 2)}。</div>}
+      {full.options.nodeSpacingEv != null && full.warnings.some(w => w.code === 'mse') && <div className="sl-warnbox" role="alert" data-testid="af-spacing-hint">你指定了 B-spline 節點間距 {full.options.nodeSpacingEv} eV，MSE 偏高。建議在「擬合設定」把節點間距改回「自動」再試。</div>}
+      {full.layerFits?.some(f => f.params.length) && !go && <div style={{ marginTop: 10 }} data-testid="af-param-tables">
+        <div className="sl-step-title">擬合後的參數（已寫回左邊的參數表）</div>
+        {full.layerFits.map((f, i) => f.params.length ? <details key={i} open={i === 0}><summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {fmt(f.thicknessNm, 2)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
+          <table className="sl-table"><thead><tr><th>參數</th><th>值</th><th>下限</th><th>上限</th><th>擬合</th><th></th></tr></thead>
+            <tbody>{f.params.map(q => { const b = q.fit ? onBound(q.value, q.min, q.max) : null; return <tr key={q.id} data-testid="af-param-row"><td>{q.name ?? q.id}</td><td>{fmt(q.value, 5)}</td><td>{fmt(q.min, 4)}</td><td>{fmt(q.max, 4)}</td><td>{q.fit ? '開' : '關'}</td><td style={b ? { color: 'var(--warn)' } : undefined}>{b ? (b === 'min' ? '停在下限' : '停在上限') : ''}</td></tr>; })}</tbody></table></details> : null)}
+      </div>}
+      {r.notes.length > 0 && <ul className="sl-notes">{r.notes.map((n, i) => <li key={i} className="sl-muted">ℹ {n}</li>)}</ul>}
+      {st && <div className="sl-buttons" style={{ marginTop: 8 }} role="group" aria-label="n、k 顯示哪一層">n、k 顯示：
+        {st.solutions[sol].layers.map((l, i) => <button key={i} data-testid="af-nk-layer" aria-pressed={i === layerShown} className={i === layerShown ? 'primary' : ''} onClick={() => setLayerShown(i)}>第 {i + 1} 層 {l.name}</button>)}</div>}
+      <div className="sl-charts3" style={{ marginTop: 10 }}>
+        <SemilabChart title="Ψ（點：量測，虛線：計算）" testId="af-chart-psi" series={series('psi')} xDomain={xd} yLabel="Ψ (°)" height={260} />
+        <SemilabChart title="Δ（點：量測，虛線：計算）" testId="af-chart-delta" series={series('delta')} xDomain={xd} yLabel="Δ (°)" height={260} />
+        <SemilabChart title={undetermined ? 'n、k（膜厚無法決定，僅供參考）' : shownLayer ? `n、k：第 ${layerShown + 1} 層 ${shownLayer.name}${cand}` : 'n、k'} testId="af-chart-nk" xDomain={xd} yLabel="n" yRightLabel="k" height={260}
+          series={[{ name: 'n', color: '#0f766e', kind: 'line', x: nk.w, y: nk.n }, { name: 'k', color: '#6d28d9', kind: 'line', x: nk.w, y: nk.k, axis: 'right' }]} />
+      </div>
+    </section>
+  );
+}

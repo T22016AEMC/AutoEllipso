@@ -1,0 +1,100 @@
+/**
+ * 「擬合設定」 of the auto-fit page. Only options the new engine reads are here; every one of them changes the calculation.
+ * (The target model is the layer's model menu, so it is not repeated here.)
+ */
+import React from 'react';
+import { SlidersHorizontal, RotateCcw } from 'lucide-react';
+import { isOscModel } from '../autofit/layerModels';
+import { parseCsv, toNumber } from '../semilab/csv';
+import { DropZone } from '../semilab/DropZone';
+import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
+import { autoOf, AUTO_DEFAULTS, defaultOxide, resetSettings, settingsOf, transparentWarning } from './autoBridge';
+
+const SPACINGS = [0.03, 0.05, 0.06, 0.07, 0.1, 0.15];
+const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs w-24';
+
+function N({ value, onCommit, label, w = 'w-24', allowBlank }: { value: number | undefined; onCommit: (v: number | undefined) => void; label: string; w?: string; allowBlank?: boolean }) {
+  return <input type="number" step="any" aria-label={label} className={`${field} ${w}`} value={value === undefined || !Number.isFinite(value) ? '' : Number(value.toPrecision(9))}
+    onChange={e => { if (e.target.value === '') { if (allowBlank) onCommit(undefined); return; } const v = e.target.valueAsNumber; if (Number.isFinite(v)) onCommit(v); }} />;
+}
+const Row = ({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) =>
+  <div className="space-y-1 border-b border-slate-800 pb-3"><div className="font-semibold text-slate-100">{title}</div><div className="flex flex-wrap items-center gap-2 text-slate-300">{children}</div>{hint && <div className="text-[11px] text-slate-400">{hint}</div>}</div>;
+
+export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { open: boolean; onClose: () => void; project: EllipsometryProject; onChange: (f: (p: EllipsometryProject) => EllipsometryProject) => void; busy: boolean }) {
+  const [subErr, setSubErr] = React.useState<string | null>(null);
+  if (!open) return null;
+  const s = settingsOf(project), d = project.experimentData, cfg = project.fittingConfig;
+  const set = (patch: Partial<AutoFitSettings>) => onChange(p => ({ ...p, autoFit: { ...p.autoFit, ...patch } }));
+  const angles = d?.angles ?? [], active = cfg.activeFitAois ?? angles;
+  const single = project.layers.length === 1, m = autoOf(project.layers[0]).model, userStart = autoOf(project.layers[0]).start === 'user';
+  const splineUsed = single && !userStart && (m === 'auto' || isOscModel(m) || m === 'sellmeier' || m === 'drude' || m === 'multi_oscillator' || m === 'custom');
+  const kkUsed = single && m === 'auto';
+  const tw = transparentWarning(project);
+  const oxide = project.substrate.oxide?.enabled ? project.substrate.oxide.thicknessNm : 0;
+  const loadSubstrate = async (files: File[]) => {
+    setSubErr(null);
+    try {
+      const rows = parseCsv(await files[0].text()).map(r => r.map(toNumber)).filter(r => r.length >= 3 && r.slice(0, 3).every(Number.isFinite));
+      if (rows.length < 5) throw new Error('需要至少 5 列「波長 (nm)、n、k」。');
+      const measured: NonNullable<Substrate['measured']> = { kind: 'nk', source: files[0].name, ambient: project.ambient, tables: [{ points: rows.map(r => ({ wavelength: r[0], n: r[1], k: r[2] })) }] };
+      onChange(p => ({ ...p, substrate: { ...p.substrate, measured } }));
+    } catch (e) { setSubErr(e instanceof Error ? e.message : String(e)); }
+  };
+
+  return (
+    <div className="ui1-surface ui1-modal fixed inset-0 z-50 flex items-center justify-center bg-black/75 backdrop-blur-sm p-4" role="dialog" aria-label="擬合設定" data-testid="settings-modal">
+      <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-2xl overflow-hidden flex flex-col max-h-[92vh]">
+        <div className="px-5 py-3 bg-slate-800/80 border-b border-slate-700 flex items-center justify-between">
+          <div className="flex items-center space-x-2.5"><SlidersHorizontal className="w-5 h-5 text-cyan-400" /><h2 className="text-sm font-bold text-slate-100">擬合設定</h2><span className="text-[11px] text-slate-400">每一項都會改變計算；目標模型在各層的模型選單</span></div>
+          <button onClick={onClose} aria-label="關閉" className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-700 text-sm">✕</button>
+        </div>
+        <div className="overflow-y-auto min-h-0 flex-1" data-testid="settings-scroll"><fieldset disabled={busy} className="p-5 space-y-3 text-xs text-slate-200 border-0 min-w-0">
+          <Row title="擬合波長範圍 (nm)" hint={d ? `資料：${d.wavelengthMin.toFixed(1)}–${d.wavelengthMax.toFixed(1)} nm。範圍外的點不參與擬合。` : '先匯入資料。'}>
+            <N value={cfg.fitWavelengthMin ?? d?.wavelengthMin} label="擬合波長下限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: v ?? p.experimentData?.wavelengthMin } }))} allowBlank />
+            <span>–</span>
+            <N value={cfg.fitWavelengthMax ?? d?.wavelengthMax} label="擬合波長上限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMax: v ?? p.experimentData?.wavelengthMax } }))} allowBlank />
+          </Row>
+          {angles.length > 1 && <Row title="使用的入射角" hint="至少選一個。">
+            {angles.map(a => <label key={a} className="flex items-center gap-1"><input type="checkbox" aria-label={`使用 ${a}°`} checked={active.includes(a)} onChange={e => {
+              const next = e.target.checked ? [...active, a].sort((x, y) => x - y) : active.filter(x => x !== a);
+              if (next.length) onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: next } }));
+            }} />{a}°</label>)}
+          </Row>}
+          <Row title="透明區起始波長 (nm)" hint="從這個波長往長波長的部分當成不吸收（k = 0），用來先決定膜厚與起點。預設 430。">
+            <N value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
+            {tw && <span role="alert" data-testid="transparent-warning" className="text-amber-300">⚠ {tw}</span>}
+          </Row>
+          <Row title="膜厚搜尋範圍 (nm)" hint="只對選「自動掃描」的層有用；層的膜厚有自己的範圍時，以那一層的為準。">
+            <N value={s.thicknessMinNm} label="膜厚搜尋下限 (nm)" onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
+            <span>–</span>
+            <N value={s.thicknessMaxNm} label="膜厚搜尋上限 (nm)" onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
+          </Row>
+          <Row title="B-spline 解析度（節點間距）" hint={<>「自動」會試數種間距取 MSE 最低的。你指定的間距若讓 MSE 偏高，結果裡會建議改回「自動」。{!splineUsed && <span className="text-amber-300">　目前的結構（{single ? (userStart ? '使用我的設定' : '這個模型') : '多層'}）用不到 B-spline。</span>}</>}>
+            <select aria-label="B-spline 節點間距" value={s.nodeSpacingEv ?? ''} onChange={e => set({ nodeSpacingEv: e.target.value ? Number(e.target.value) : null })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs">
+              <option value="">自動</option>{SPACINGS.map(v => <option key={v} value={v}>{v} eV</option>)}
+            </select>
+          </Row>
+          <Row title="KK（Kramers–Kronig 一致的 B-spline）" hint={<>開啟：ε₂ 係數 ≥ 0，ε₁ 由 KK 算出，另加 ε∞、UV 與 IR 極點；自動試 0.05、0.06、0.07、0.1 eV 取 MSE 最低（指定間距時只用該間距）。{!kkUsed && <span className="text-amber-300">　只在「單層、模型自動」時使用。</span>}</>}>
+            <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="KK" checked={s.kk} onChange={e => set({ kk: e.target.checked })} />開啟 KK</label>
+          </Row>
+          <Row title="AOI shift" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 AOI shift" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 AOI shift</label></Row>
+          <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。">
+            <N value={oxide} label="氧化層 (nm)" onCommit={v => v !== undefined && v >= 0 && onChange(p => ({ ...p, substrate: { ...p.substrate, oxide: defaultOxide(v) } }))} />
+          </Row>
+          <Row title="實測基板 n/k" hint={project.substrate.measured ? undefined : '預設用程式內建的 Si-final。要用自己量的裸晶圓，匯入 CSV：波長 (nm)、n、k。'}>
+            <span>{project.substrate.measured ? `使用「${project.substrate.measured.source}」` : 'Si-final（程式內建）'}</span>
+            {project.substrate.measured && <button type="button" onClick={() => onChange(p => ({ ...p, substrate: { ...p.substrate, measured: undefined } }))} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700">改回 Si-final</button>}
+            <span style={{ minWidth: 240 }}><DropZone compact title="匯入基板 n/k 檔" hint="CSV：波長 (nm)、n、k" testId="af-substrate" accept=".csv,.txt" onFiles={f => void loadSubstrate(f)} /></span>
+            {subErr && <span className="text-rose-300" role="alert">{subErr}</span>}
+          </Row>
+          <div className="text-[11px] text-slate-400">不會加入任何壓低 k 或偏好 k = 0 的項目。</div>
+        </fieldset></div>
+        <div className="px-5 py-3 border-t border-slate-700 flex items-center justify-between bg-slate-800/50">
+          <button type="button" data-testid="settings-reset" disabled={busy} onClick={() => onChange(resetSettings)} className="px-3 py-1.5 rounded border border-slate-600 text-slate-200 hover:bg-slate-700 text-xs flex items-center gap-1.5"><RotateCcw className="w-3.5 h-3.5" />恢復預設</button>
+          <span className="text-[11px] text-slate-500">預設：{AUTO_DEFAULTS.transparentMinNm} nm、節點自動、KK 關、氧化層 0</span>
+          <button type="button" onClick={onClose} className="px-4 py-1.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold">完成</button>
+        </div>
+      </div>
+    </div>
+  );
+}

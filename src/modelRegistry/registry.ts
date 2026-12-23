@@ -17,6 +17,7 @@ import { CustomModel } from '../models/custom';
 import { BSplineModel } from '../models/bspline';
 import { MultiOscillatorModel } from '../models/multiOscillator';
 import { ExpertMixedModel } from '../models/expertMixed';
+import { GENOSC_MODELS } from '../models/genOscLayer';
 import { TabulatedSiModel, TabulatedGlassModel, ConstantModel } from '../models/tabulated';
 
 class ModelRegistry {
@@ -34,6 +35,8 @@ class ModelRegistry {
     this.register(BSplineModel);
     this.register(createKkBsplineModel());
     this.register(CustomModel);
+    // Oscillator layers of the auto-fit page: registered, but in no model menu (the menus filter by id).
+    for (const m of GENOSC_MODELS) this.register(m);
     this.register(TabulatedSiModel);
     this.register(TabulatedGlassModel);
     this.register(ConstantModel);
@@ -66,7 +69,8 @@ class ModelRegistry {
    * Get all registered models
    */
   getAll(): ModelDefinition[] {
-    return Array.from(this.models.values());
+    // The oscillator layers of the auto-fit page are looked up by id only; no list shows them.
+    return Array.from(this.models.values()).filter(m => !GENOSC_MODELS.includes(m));
   }
 
   /**

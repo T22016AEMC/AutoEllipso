@@ -1,0 +1,220 @@
+/**
+ * 「自動擬合」: the original screen (layers left, model and parameters in the middle, charts right, toolbar on top, 擬合設定 window),
+ * calculated by the engine in src/autofit. The result is shown below the workspace on the same screen.
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { AutofitStopped, startAutofit } from '../autofit/client';
+import { describeSite } from '../autofit/importData';
+import { download, efitLayerTag, efitNkCsv, nkCsv, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason } from '../autofit/exports';
+import type { AutofitResult } from '../autofit/types';
+import { ModelLibraryModal } from '../components/ModelLibraryModal';
+import { SampleStackPanel } from '../components/SampleStackPanel';
+import { TopToolbar } from '../components/TopToolbar';
+import { VisualizerPanel } from '../components/VisualizerPanel';
+import { exportProjectJson } from '../data/export';
+import type { EllipsometryDataPoint, Layer, Substrate, VisualizationSettings } from '../types/ellipsometry';
+import { applyFit, autoOf, changedSettings, transparentWarning, emaxOfProject, inputSignature, layerWithModel, MAX_LAYERS, newAutoLayer, optionsOf, pointsOf, problemOf, resetSettings } from './autoBridge';
+import { AutoParamPanel } from './AutoParamPanel';
+import { Result } from './AutoResult';
+import { AutoSettingsModal } from './AutoSettingsModal';
+import { ImportModal } from './ImportModal';
+import type { SharedProject } from './useSharedProject';
+
+interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'error' | 'stopped'; result?: AutofitResult; error?: string; stage?: string; workerMs?: number }
+const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
+
+export default function AutoPage({ shared, active }: { shared: SharedProject; active: boolean }) {
+  const { compute, siteData, notices, setNotices } = shared;
+  const { project, setProject } = compute;
+  const [selected, setSelected] = useState<string>(() => project.layers[0]?.id ?? 'ambient');
+  const [importOpen, setImportOpen] = useState(false);
+  const [dropFile, setDropFile] = useState<File | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [runs, setRuns] = useState<SiteRun[]>([]);
+  const [shownRun, setShownRun] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [resultSig, setResultSig] = useState<string | null>(null);
+  const stopRef = useRef<{ stop: () => void; stopped: boolean } | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const importSeq = useRef(0);
+
+  // project files of the old version (or of the manual page) have layers without the auto-fit settings
+  useEffect(() => {
+    if (project.layers.some(l => !l.auto)) setProject(p => ({ ...p, layers: p.layers.map(l => (l.auto ? l : { ...l, auto: autoOf(l) })) }));
+    if (selected !== 'ambient' && selected !== 'substrate' && !project.layers.some(l => l.id === selected)) setSelected(project.layers[0]?.id ?? 'ambient');
+  }, [project.layers, selected, setProject]);
+
+  const problem = useMemo(() => problemOf(project), [project]);
+  const sig = useMemo(() => inputSignature(project), [project]);
+  const changed = useMemo(() => changedSettings(project), [project]);
+  const emax = useMemo(() => emaxOfProject(project), [project]);
+  const hasResult = runs.some(r => r.result);
+  const stale = hasResult && resultSig !== null && resultSig !== sig;
+  const sites = siteData?.sites ?? (project.experimentData?.points.length ? [{ label: project.experimentData.filename, points: pointsOf(project) }] : []);
+  const info = useMemo(() => (project.experimentData?.points.length ? describeSite(pointsOf(project)) : null), [project.experimentData]);
+
+  // ── layer operations ──
+  const updateLayers = (f: (ls: Layer[]) => Layer[]) => setProject(p => ({ ...p, layers: f(p.layers) }));
+  const addLayer = () => { if (project.layers.length >= MAX_LAYERS) return; const l = layerWithModel(newAutoLayer(project.layers.length + 1), 'cauchy', null, emax); updateLayers(ls => [...ls, l]); setSelected(l.id); };
+  const deleteLayer = (id: string) => { if (project.layers.length <= 1) return; updateLayers(ls => ls.filter(l => l.id !== id)); if (selected === id) setSelected(project.layers.find(l => l.id !== id)!.id); };
+  const duplicateLayer = (id: string) => {
+    if (project.layers.length >= MAX_LAYERS) return;
+    const t = project.layers.find(l => l.id === id); if (!t) return;
+    const l: Layer = { ...JSON.parse(JSON.stringify(t)), id: `layer_${Date.now()}`, name: `${t.name} (副本)` };
+    updateLayers(ls => [...ls, l]); setSelected(l.id);
+  };
+  const move = (i: number, d: -1 | 1) => updateLayers(ls => { const c = [...ls], j = i + d; if (j < 0 || j >= c.length) return ls; [c[i], c[j]] = [c[j], c[i]]; return c; });
+  const updateLayer = (l: Layer) => updateLayers(ls => ls.map(x => (x.id === l.id ? l : x)));
+  const updateSubstrate = (s: Substrate) => setProject(p => ({ ...p, substrate: s }));
+  const updateViz = (v: VisualizationSettings) => setProject(p => ({ ...p, visualizationSettings: v }));
+  const toggleAoi = (a: number) => setProject(p => {
+    const all = p.experimentData?.angles ?? [], cur = p.fittingConfig.activeFitAois ?? all;
+    const next = cur.includes(a) ? cur.filter(x => x !== a) : [...cur, a].sort((x, y) => x - y);
+    return next.length ? { ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: next } } : p;
+  });
+
+  // ── fit ──
+  const fit = async () => {
+    if (busy || problemOf(project)) return;
+    const p = project, options = optionsOf(p), list = sites;
+    setBusy(true);
+    const ctl = { stop: () => {}, stopped: false };
+    stopRef.current = ctl;
+    const next: SiteRun[] = list.map(s => ({ label: s.label, status: 'waiting' }));
+    setRuns(next.map(x => ({ ...x }))); setShownRun(0);
+    for (let i = 0; i < list.length; i++) {
+      if (ctl.stopped) { next[i].status = 'stopped'; continue; }
+      next[i].status = 'running'; setRuns(next.map(x => ({ ...x })));
+      const job = startAutofit(list[i].points, options, pr => { next[i].stage = pr.stage; setRuns(next.map(x => ({ ...x }))); });
+      ctl.stop = job.stop;
+      try {
+        const { result, workerMs } = await job.promise;
+        next[i] = { ...next[i], status: 'done', result, workerMs };
+        if (i === 0) {
+          // the fit of site 1 (the project's own data) is written back: thickness and the parameter table of every layer
+          setProject(prev => { const out = { ...prev, layers: applyFit(prev.layers, result) }; setResultSig(inputSignature(out)); return out; });
+        }
+      } catch (e) {
+        next[i] = { ...next[i], status: e instanceof AutofitStopped ? 'stopped' : 'error', error: e instanceof Error ? e.message : String(e) };
+      }
+      setRuns(next.map(x => ({ ...x })));
+    }
+    setBusy(false); stopRef.current = null;
+    setTimeout(() => { const box = scrollRef.current, el = resultRef.current; if (box && el) box.scrollTo({ top: el.offsetTop - box.offsetTop, behavior: 'smooth' }); }, 50);
+  };
+  const stop = () => { const c = stopRef.current; if (c) { c.stopped = true; c.stop(); } };
+
+  const cur = runs[shownRun]?.result ?? null;
+  const multi = sites.length > 1;
+  const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
+  const siteTag = multi ? `-${shownRun + 1}` : '';
+  const doDownload = (kind: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => {
+    if (!cur) return;
+    const src = { fileName: siteData?.fileName ?? project.experimentData?.filename ?? '', site: runs[shownRun].label, measuredAt: null };
+    const view = solutionView(cur, sol), bad = unusableReason(cur);
+    const sfx = bad ? UNDETERMINED_FILE_SUFFIX : '', solTag = cur.stack?.nonUnique ? `_候選${sol + 1}` : '';
+    if (kind === 'nk') download(`${name}${siteTag}${solTag}_nk${sfx}.csv`, nkCsv(view, cur.stack?.solutions[sol]));
+    if (kind === 'psi') download(`${name}${siteTag}${solTag}_Psi_Delta_fit${sfx}.csv`, psiDeltaCsv(view));
+    if (kind === 'efitnk' && !bad) download(`${name}${siteTag}${efitLayerTag(cur)?.file ?? ''}-E-FIT-NK.csv`, efitNkCsv(view), 'text/csv', false);
+    if (kind === 'summary') download(`${name}${siteTag}${solTag}_summary${sfx}.txt`, summaryText(view, src, sol), 'text/plain');
+  };
+
+  // ── files ──
+  const openProjectFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]; e.target.value = '';
+    if (!f) return;
+    const seq = ++importSeq.current;
+    const reader = new FileReader();
+    reader.onerror = () => alert('無法讀取專案檔案');
+    reader.onload = () => {
+      if (seq !== importSeq.current) return;
+      try { shared.openProject(String(reader.result)); setRuns([]); setResultSig(null); setSelected(''); } catch (err) { alert('專案載入失敗: ' + (err instanceof Error ? err.message : String(err))); }
+    };
+    reader.readAsText(f);
+  };
+
+  // the right-hand charts show the measured data; the model curve only where the table describes the layer (自動 / known n/k have no table)
+  const noModelCurve = project.layers.some(l => ['auto', 'nk'].includes(autoOf(l).model));
+  const points: EllipsometryDataPoint[] = useMemo(() => {
+    const pts = project.experimentData?.points ?? [];
+    return noModelCurve ? pts.map(({ psiCalc, deltaCalc, psiResidual, deltaResidual, ...rest }) => rest as EllipsometryDataPoint) : pts;
+  }, [project.experimentData, noModelCurve]);
+
+  const downloads = cur ? [
+    { id: 'nk', label: 'n/k CSV', sub: '波長、n、k（多層：每層一組）', onClick: () => doDownload('nk', 0) },
+    { id: 'psi', label: 'Ψ/Δ 量測與計算 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi', 0) },
+    { id: 'efitnk', label: 'E-FIT-NK（SEA）', sub: unusableReason(cur) ? '這個結果不可當結果，不提供' : 'SEA 匯入格式', disabled: !!unusableReason(cur), onClick: () => doDownload('efitnk', 0) },
+    { id: 'summary', label: '摘要 TXT', sub: '設定、膜厚、MSE、參數、警示', onClick: () => doDownload('summary', 0) },
+  ] : [];
+
+  return (
+    <div className="uf-autopage" data-testid="autopage" hidden={!active}
+      onDragOver={e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); }}
+      onDrop={e => { const f = e.dataTransfer.files[0]; if (f) { e.preventDefault(); setDropFile(f); setImportOpen(true); } }}>
+      <input type="file" ref={fileInput} accept=".json" className="hidden" onChange={openProjectFile} />
+      <TopToolbar
+        project={project} isFitting={busy || compute.busy} mode="automatic" onModeChange={() => {}} manualOnly={false}
+        autoPage={{ changed: changed.length, problem, downloads }}
+        onNewProject={t => { shared.newProject(t); setRuns([]); setResultSig(null); setSelected(''); }}
+        onOpenProject={() => fileInput.current?.click()} onSaveProject={() => exportProjectJson(project)}
+        onOpenCsvModal={() => { setDropFile(null); setImportOpen(true); }}
+        onExportResults={() => doDownload('psi', 0)} onExportNk={() => doDownload('nk', 0)} onExportParametersJson={() => doDownload('summary', 0)}
+        onAutoFit={fit} onStopFit={stop}
+        onOpenModelLibrary={() => setLibraryOpen(true)} onOpenTestsModal={() => {}} onOpenStrategyModal={() => setSettingsOpen(true)}
+      />
+      <div className="uf-summary ui1-surface" role="status" data-testid="af-summary">
+        <span data-testid="af-project-name">專案：<b>{project.name}</b></span>
+        {info ? <span data-testid="af-datainfo">資料：{siteData?.fileName ?? project.experimentData?.filename}；角度 {info.angles.map(a => `${a}°`).join('、')}；波長 {fmt(info.minNm, 1)}–{fmt(info.maxNm, 1)} nm；{info.count} 筆{multi ? `；${sites.length} 點` : ''}</span> : <span className="text-slate-400">尚未匯入資料（工具列「匯入」，或把檔案拖進來）</span>}
+        <span data-testid="af-changed">{changed.length ? <>已改設定：{changed.join('；')} <button type="button" data-testid="af-reset" className="uf-linkbtn" onClick={() => setProject(resetSettings)} disabled={busy}>恢復預設</button></> : '擬合設定：預設'}</span>
+        {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明區起始波長低於資料最短波長：{transparentWarning(project)}</span>}
+        {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
+        {busy && <span className="text-cyan-300" data-testid="af-progress">{progressText(runs)}</span>}
+        {stale && <span className="text-amber-300 font-semibold" data-testid="af-stale-bar">設定已改變，請重新擬合</span>}
+        <span className="uf-privacy">資料只在本分頁記憶體；未儲存、不上傳。</span>
+      </div>
+      {notices.length > 0 && <div className="uf-notices ui1-surface" role="status" data-testid="af-notices">{notices.map((n, i) => <span key={i}>ℹ {n}</span>)}<button type="button" className="uf-linkbtn" onClick={() => setNotices([])}>知道了</button></div>}
+      {compute.error && <div role="alert" className="uf-notices ui1-surface text-red-400">{compute.error}</div>}
+      <div className="uf-scroll" ref={scrollRef}>
+        <div className="workspace uf-workspace flex overflow-hidden min-h-0">
+          <SampleStackPanel autoPage onUpdateSubstrate={updateSubstrate} ambient={project.ambient} layers={project.layers} substrate={project.substrate}
+            selectedLayerId={selected} onSelectLayer={setSelected} onAddLayer={addLayer} onDeleteLayer={deleteLayer} onDuplicateLayer={duplicateLayer}
+            onMoveLayerUp={i => move(i, -1)} onMoveLayerDown={i => move(i, 1)} />
+          <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} />
+          <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={busy || compute.busy} points={points} angles={project.experimentData?.angles || [70]}
+            settings={project.visualizationSettings} onUpdateSettings={updateViz} activeFitAois={project.fittingConfig.activeFitAois}
+            onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
+        </div>
+        <div ref={resultRef} className="uf-results" data-testid="af-results">
+          {(multi || runs.some(r => r.status === 'error')) && runs.length > 0 && <section className="sl-card" aria-label="各點">
+            <h2>各點結果</h2>
+            <div className="sl-scroll" style={{ maxHeight: 220 }}>
+              <table className="sl-table sl-sites-table" data-testid="af-sites"><thead><tr><th>#</th><th>點</th><th>膜厚 (nm)</th><th>MSE</th><th>k 峰</th><th>狀態</th></tr></thead>
+                <tbody>{runs.map((r, i) => <tr key={i} className={i === shownRun ? 'sl-row-active' : ''} onClick={() => r.result && setShownRun(i)} style={{ cursor: r.result ? 'pointer' : undefined }}>
+                  <td>{i + 1}</td><td>{r.label}</td>
+                  <td>{r.result ? (r.result.thicknessUndetermined ? '無法決定' : r.result.stack ? `${r.result.stack.solutions[0].layers.map(l => fmt(l.thicknessNm)).join(' / ')}${r.result.stack.nonUnique ? '（候選）' : ''}` : fmt(r.result.thicknessNm)) : ''}</td>
+                  <td>{r.result ? fmt(r.result.mse, 3) : ''}</td>
+                  <td>{r.result && peaksByHeight(r.result.peaks).map((p, j) => `${j === 0 ? '主峰 ' : ''}${fmt(p.wavelengthNm, 1)}/${fmt(p.k, 3)}`).join('　')}</td>
+                  <td className={r.status === 'error' || r.result?.warnings.length ? 'sl-st-warn' : ''}>{r.status === 'done' ? (r.result!.warnings.length ? `⚠ ${r.result!.warnings.length} 個警示` : '完成') : r.status === 'running' ? `擬合中：${r.stage ?? ''}` : r.status === 'waiting' ? '等待' : r.status === 'stopped' ? '已停止' : r.error}</td>
+                </tr>)}</tbody></table>
+            </div>
+          </section>}
+          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} onDownload={doDownload} />
+            : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
+        </div>
+      </div>
+      <AutoSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} project={project} onChange={setProject} busy={busy} />
+      <ImportModal open={importOpen} initialFile={dropFile} onClose={() => { setImportOpen(false); setDropFile(null); }} onImported={d => { shared.importData(d); }} />
+      <ModelLibraryModal isOpen={libraryOpen} onClose={() => setLibraryOpen(false)} />
+    </div>
+  );
+}
+
+function progressText(runs: SiteRun[]): string {
+  const i = runs.findIndex(r => r.status === 'running');
+  if (i < 0) return '準備中…';
+  return `${runs.length > 1 ? `第 ${i + 1}／${runs.length} 點：` : ''}${runs[i].stage ?? '開始'}…`;
+}
