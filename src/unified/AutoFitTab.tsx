@@ -9,7 +9,7 @@ import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { AutofitStopped, startAutofit } from '../autofit/client';
 import { describeSite, DEFAULT_AOI, importBytes, ImportNeedsMapping, ImportOk, withAoi } from '../autofit/importData';
-import { download, efitNkCsv, nkCsv, nkCurve, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
+import { download, efitLayerTag, efitNkCsv, nkCsv, nkCurve, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
 import { seToCsv } from '../autofit/seFile';
 import { AutofitOptions, AutofitResult, DEFAULT_OPTIONS, SubstrateSpec } from '../autofit/types';
 import { defaultSetup, FitSetup, layerProblem, layerSpecs, loadSession, OSC_KIND_LABEL, saveSession, Setup, structureText, targetApplies } from './FitSetup';
@@ -154,7 +154,7 @@ export default function AutoFitTab() {
         const sfx = bad ? UNDETERMINED_FILE_SUFFIX : '', solTag = cur.stack?.nonUnique ? `_候選${sol + 1}` : '';
         if (kind === 'nk') download(`${name}${siteTag}${solTag}_nk${sfx}.csv`, nkCsv(view, cur.stack?.solutions[sol]));
         if (kind === 'psi') download(`${name}${siteTag}${solTag}_Psi_Delta_fit${sfx}.csv`, psiDeltaCsv(view));
-        if (kind === 'efitnk' && !bad) download(`${name}${siteTag}-E-FIT-NK.csv`, efitNkCsv(view), 'text/csv', false);
+        if (kind === 'efitnk' && !bad) download(`${name}${siteTag}${efitLayerTag(cur)?.file ?? ''}-E-FIT-NK.csv`, efitNkCsv(view), 'text/csv', false);
         if (kind === 'summary') download(`${name}${siteTag}${solTag}_summary${sfx}.txt`, summaryText(view, src, sol), 'text/plain');
       }} />}
     </div>
@@ -259,7 +259,7 @@ function Result({ r: full, label, onDownload }: { r: AutofitResult; label: strin
         <div className="sl-buttons">
           <button data-testid="af-dl-nk" onClick={() => onDownload('nk', sol)}>下載 n/k</button>
           <button data-testid="af-dl-psi" onClick={() => onDownload('psi', sol)}>下載 Ψ/Δ 對照</button>
-          <button data-testid="af-dl-efitnk" disabled={!!bad} aria-describedby={bad ? 'af-dl-efitnk-why' : undefined} onClick={() => onDownload('efitnk', sol)}>下載 E-FIT-NK（SEA）</button>
+          <button data-testid="af-dl-efitnk" disabled={!!bad} aria-describedby={bad ? 'af-dl-efitnk-why' : undefined} onClick={() => onDownload('efitnk', sol)}>下載 E-FIT-NK（SEA{efitLayerTag(full) ? `，${efitLayerTag(full)!.label}` : ''}）</button>
           {bad && <span id="af-dl-efitnk-why" className="sl-muted" style={{ color: 'var(--warn)' }} data-testid="af-dl-efitnk-why">{UNUSABLE_NO_SEA[bad]}</span>}
           <button data-testid="af-dl-summary" onClick={() => onDownload('summary', sol)}>下載摘要</button>
         </div>

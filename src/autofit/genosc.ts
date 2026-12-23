@@ -2,7 +2,10 @@
  * Gen-Osc target model (port of the validated prototype): start from the B-spline n, k of the same data, add oscillators
  * one by one where the ε2 misfit is largest, fit ε to the B-spline ε after each addition, then refit the measured Ψ/Δ
  * (thickness within 0.7–1.3 × the B-spline thickness, and within the expected range if one is given).
- * Automatic count: stop when one more oscillator improves the MSE by less than 5 %; at most 10.
+ * Automatic count (at most 10): the count with the lowest MSE so far is the base. Two more oscillators are always tried after
+ * it; if the lower MSE of those two still improves on the base by less than 5 %, stop and use the base count. An addition
+ * that improves on the base by 5 % or more becomes the new base. Reaching 10 without stopping: the count with the lowest MSE.
+ * A given count: exactly that many oscillators (unchanged).
  */
 import { EpsModel, genOscModel, OSC_PARAMS, OscKind } from './dispersion';
 import { Layered } from './layered';
@@ -11,8 +14,11 @@ import type { Problem } from './problem';
 
 export const GENOSC_MAX = 10;
 export const GENOSC_MIN_GAIN = 0.05;
+/** Automatic count: oscillators tried after the base before stopping. */
+export const GENOSC_LOOKAHEAD = 2;
 
 export interface GenOscStep { count: number; d: number; mse: number; S: number; x: Float64Array; nFree: number; layered: Layered }
+/** chosen: index into steps of the result. reachedMax: automatic count reached 10 without stopping. */
 export interface GenOscRun { steps: GenOscStep[]; chosen: number; reachedMax: boolean }
 
 export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLike<number>; d: number }, o: {
@@ -36,7 +42,7 @@ export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLik
   const steps: GenOscStep[] = [];
   const max = o.count ?? GENOSC_MAX;
   const eR = new Float64Array(nw), eI = new Float64Array(nw), dR = new Float64Array(nw), dI = new Float64Array(nw);
-  let chosen = -1, reachedMax = false;
+  let chosen = -1, reachedMax = false, base = 0;
   for (let k = 1; k <= max; k++) {
     // new oscillator where the ε2 misfit is largest
     genOscModel(o.kind, k - 1).eval(E, x, eR, eI);
@@ -67,9 +73,19 @@ export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLik
     steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered });
     o.onStep?.(k, mse);
     x = Array.from(q.x.subarray(1));
-    if (o.count === null && k >= 2 && mse > (1 - GENOSC_MIN_GAIN) * steps[k - 2].mse) { chosen = k - 2; break; }
+    if (o.count === null) {
+      const i = k - 1;
+      if (i > base && mse <= (1 - GENOSC_MIN_GAIN) * steps[base].mse) base = i;
+      else if (i === base + GENOSC_LOOKAHEAD) { chosen = base; break; }
+    }
   }
-  if (chosen < 0) { chosen = steps.length - 1; reachedMax = o.count === null && steps.length === GENOSC_MAX; }
+  if (chosen < 0) {
+    if (o.count === null) {
+      // 10 oscillators without stopping: the count with the lowest MSE
+      chosen = steps.reduce((b, s, i) => (s.mse < steps[b].mse ? i : b), 0);
+      reachedMax = steps.length === GENOSC_MAX;
+    } else chosen = steps.length - 1;
+  }
   return { steps, chosen, reachedMax };
 }
 

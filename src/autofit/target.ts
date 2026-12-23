@@ -10,7 +10,7 @@
 import { CAUCHY_A_BOUNDS, cauchyN, CauchyResult, fitCauchy } from './cauchy';
 import { nkOfEps, OSC_LABEL } from './dispersion';
 import { autofit, Hooks, LIMITS, NO_TRANSPARENT_MESSAGE } from './engine';
-import { fitGenOsc, GENOSC_MAX, GENOSC_MIN_GAIN, oscillatorTable } from './genosc';
+import { fitGenOsc, GENOSC_LOOKAHEAD, GENOSC_MAX, GENOSC_MIN_GAIN, oscillatorTable } from './genosc';
 import { psiDeltaFromNcs } from './kernel';
 import { Layered } from './layered';
 import { findPeaksFn } from './peaks';
@@ -149,9 +149,11 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     if (onBound(s.d, lo, hi)) warnings.push({ code: 'bound', message: `Gen-Osc 膜厚停在 B-spline 膜厚 ±30% 的邊界（${s.d.toFixed(2)} nm），兩個模型差太多，結果不可靠。` });
   }
   if (run.reachedMax) {
-    const a = run.steps[run.steps.length - 2], b = run.steps[run.steps.length - 1];
-    notes.push(`自動個數已加到上限 ${GENOSC_MAX} 個，最後一個仍讓 MSE 改善 ${((1 - b.mse / a.mse) * 100).toFixed(1)}%（停止門檻 ${GENOSC_MIN_GAIN * 100}%）；結果停在 ${GENOSC_MAX} 個。`);
-  } else if (go.count === null) notes.push(`自動個數：第 ${run.chosen + 2} 個振子讓 MSE 改善不到 ${GENOSC_MIN_GAIN * 100}%，結果用 ${run.chosen + 1} 個。`);
+    notes.push(`自動個數已加到上限 ${GENOSC_MAX} 個仍未停止（每次以 MSE 最低的個數為基準、再加 ${GENOSC_LOOKAHEAD} 個仍有 ${GENOSC_MIN_GAIN * 100}% 以上的改善）；採用 MSE 最低的 ${s.count} 個（MSE ${s.mse.toFixed(3)}）。`);
+  } else if (go.count === null) {
+    const tried = run.steps.slice(run.chosen + 1), best = tried.reduce((a, b) => (b.mse < a.mse ? b : a), tried[0]);
+    notes.push(`自動個數：以 ${s.count} 個（MSE ${s.mse.toFixed(3)}）為基準，再加 ${tried.length} 個的最低 MSE 為 ${best.mse.toFixed(3)}，改善不到 ${GENOSC_MIN_GAIN * 100}%，結果用 ${s.count} 個。`);
+  }
   const x = s.x;
   return {
     ...base, model: 'genosc', thicknessNm: s.d, thicknessFixed: !!fixedD, mse: s.mse,

@@ -108,7 +108,7 @@ export function FitSetup({ setup, onChange, opt, disabled }: { setup: Setup; onC
         {applies && setup.target === 'genosc' && <>
           <label>振子 <select aria-label="振子種類" data-testid="af-osc-kind" value={setup.genosc.kind} onChange={e => onChange({ ...setup, genosc: { ...setup.genosc, kind: e.target.value as OscKindName } })}>
             {(Object.keys(OSC_KIND_LABEL) as OscKindName[]).map(k => <option key={k} value={k}>{OSC_KIND_LABEL[k]}</option>)}</select></label>
-          <label>個數 <select aria-label="振子個數" data-testid="af-osc-count" value={setup.genosc.count ?? ''} onChange={e => onChange({ ...setup, genosc: { ...setup.genosc, count: e.target.value ? Number(e.target.value) : null } })}>
+          <label>個數 <select aria-label="振子個數" data-testid="af-osc-count" title="自動：以 MSE 最低的個數為基準，再多加 2 個仍改善不到 5% 才停止並採用基準的個數；到 10 個仍未停止則用 MSE 最低的個數。" value={setup.genosc.count ?? ''} onChange={e => onChange({ ...setup, genosc: { ...setup.genosc, count: e.target.value ? Number(e.target.value) : null } })}>
             <option value="">自動（1–10）</option>{Array.from({ length: 10 }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</select></label>
         </>}
         {!applies && <span className="sl-muted" data-testid="af-target-why">{rows.length > 1 ? '兩層以上時，模型由各層的類型決定。' : '這一層選了類型，模型由類型決定；要用目標模型請把類型改回「膜」。'}</span>}

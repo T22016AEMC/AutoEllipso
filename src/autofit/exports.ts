@@ -49,6 +49,12 @@ export function solutionView(r: AutofitResult, i: number): AutofitResult {
 const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: '柯西（透明區，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
 const OSC_TEXT = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
 const KIND_TEXT = { film: '膜', cauchy: '透明', absorbing: '有吸收（Drude + 3 Lorentz）', nk: '已知 n/k' } as const;
+/** Multi-layer: SEA E-FIT-NK holds one layer, the main one (the absorbing layer, else the top one). File-name tag and label. */
+export function efitLayerTag(r: AutofitResult): { file: string; label: string } | null {
+  if (!r.stack) return null;
+  const i = r.stack.mainLayer, name = r.stack.solutions[0].layers[i]?.name ?? '';
+  return { file: `_第${i + 1}層${name.replace(/[\\/:*?"<>|\s]+/g, '')}`, label: `第 ${i + 1} 層 ${name}` };
+}
 const layerSetText = (l: LayerSpec) => l.expectedNm === null ? '預計膜厚：自動' : l.tolPct === null ? `預計膜厚 ${l.expectedNm} nm（不限範圍）` : l.tolPct === 0 ? `膜厚固定 ${l.expectedNm} nm` : `預計膜厚 ${l.expectedNm} nm ± ${l.tolPct}%`;
 
 export function psiDeltaCsv(r: AutofitResult): string {
@@ -91,6 +97,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
       r.stack.solutions.forEach((c, i) => L.push(`  ${i + 1}. ${c.layers.map(l => `${l.thicknessNm.toFixed(2)}`).join(' / ')} nm，MSE ${c.mse.toFixed(3)}`));
     }
     L.push(`多組起點：${r.stack.endPoints.length} 個終點`);
+    L.push(`E-FIT-NK（SEA）只含一層：${efitLayerTag(r)!.label} 的 n/k（檔名含「${efitLayerTag(r)!.file.slice(1)}」）`);
   } else {
     const rangeText = r.thicknessRange ? `；預計範圍 ${r.thicknessRange.lo.toFixed(2)}–${r.thicknessRange.hi.toFixed(2)} nm${r.thicknessRange.atBound ? '（停在邊界）' : ''}` : '';
     L.push(r.thicknessUndetermined ? `膜厚：無法決定（數值 ${r.thicknessNm.toFixed(2)} nm 不可當成結果）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
