@@ -50,8 +50,8 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   if (o.fitAoiShift) L.push(`AOI shift：${r.aoiShiftDeg.toFixed(3)}°`);
   L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
-  L.push(`設定：透明區 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；AOI shift ${o.fitAoiShift ? '擬合' : '不擬合'}`);
-  L.push(`柯西（透明區）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
+  if (r.cauchy && r.settings) L.push(`設定：透明區 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；AOI shift ${o.fitAoiShift ? '擬合' : '不擬合'}`);
+  if (r.cauchy) L.push(`柯西（透明區）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
   L.push(`Kramers–Kronig 偏差（n）：${r.kk.checked ? `最大 ${r.kk.maxDevN.toFixed(4)}` : '未檢查（擬合波長範圍太窄）'}；n 相鄰跳動 ${r.maxJumpN.toFixed(4)} / 0.01 eV`);
   L.push(`警示：${r.warnings.length ? '' : '無'}`);
   for (const w of r.warnings) L.push(`  - ${w.message}${w.detail ? ` ${w.detail}` : ''}`);
@@ -60,13 +60,15 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   return L.join('\r\n') + '\r\n';
 }
 
-/** n, k of the spline on a fine wavelength grid (for plots). */
+/** n, k of the spline on a fine wavelength grid (for plots); other models: the n, k table itself. */
 export function nkCurve(r: AutofitResult, points = 600): { w: number[]; n: number[]; k: number[] } {
+  const sp = r.spline;
+  if (!sp) return { w: [...r.wavelengthNm], n: [...r.n], k: [...r.k] };
   const lo = r.wavelengthNm[0], hi = r.wavelengthNm[r.wavelengthNm.length - 1];
   const w: number[] = [], n: number[] = [], k: number[] = [];
   for (let i = 0; i <= points; i++) {
     const x = lo + (hi - lo) * i / points, E = HC / x;
-    w.push(x); n.push(splineAt(r.spline, r.spline.nCoef, E)); k.push(splineAt(r.spline, r.spline.kCoef, E));
+    w.push(x); n.push(splineAt(sp, sp.nCoef, E)); k.push(splineAt(sp, sp.kCoef, E));
   }
   return { w, n, k };
 }

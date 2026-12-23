@@ -1,6 +1,6 @@
 /// <reference lib="webworker" />
-/** Runs the unified auto-fit off the main thread. One job per message; stopping = the client terminates the worker. */
-import { autofit } from './engine';
+/** Runs the auto-fit (target model, layers) off the main thread. One job per message; stopping = the client terminates the worker. */
+import { runAutofit } from './target';
 import type { AutofitOptions, AutofitProgress, AutofitResult, PsiDeltaPoint } from './types';
 
 export type AutofitRequest = { type: 'fit'; jobId: string; points: PsiDeltaPoint[]; options: Partial<AutofitOptions> };
@@ -15,7 +15,7 @@ ctx.onmessage = (e: MessageEvent<AutofitRequest>) => {
   if (m.type !== 'fit') return;
   const t0 = performance.now();
   try {
-    const result = autofit(m.points, m.options, { onProgress: progress => ctx.postMessage({ type: 'progress', jobId: m.jobId, progress } satisfies AutofitResponse) });
+    const result = runAutofit(m.points, m.options, { onProgress: progress => ctx.postMessage({ type: 'progress', jobId: m.jobId, progress } satisfies AutofitResponse) });
     ctx.postMessage({ type: 'result', jobId: m.jobId, result, workerMs: performance.now() - t0 } satisfies AutofitResponse);
   } catch (err) {
     ctx.postMessage({ type: 'error', jobId: m.jobId, message: err instanceof Error ? err.message : String(err) } satisfies AutofitResponse);

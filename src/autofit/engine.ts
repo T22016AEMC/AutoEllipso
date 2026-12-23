@@ -53,7 +53,8 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   progress('柯西（透明區）', 0.02);
   let tr = opt.transparentMinNm;
   const fixedD = opt.fixedThicknessNm && opt.fixedThicknessNm > 0 ? opt.fixedThicknessNm : null;
-  const cauchyFit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD);
+  const dBounds = opt.thicknessBoundsNm ?? undefined;
+  const cauchyFit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, dBounds);
   let cauchy0 = cauchyFit(tr);
   if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在進階設定調整透明區或擬合波長。`);
   let thicknessUndetermined = false;
@@ -76,7 +77,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
       notes.push(`${why}，改用更長波長仍不成立；已使用固定膜厚 ${fixedD} nm，所有波長的 k 都放開。`);
     } else {
       cauchy0 = first; thicknessUndetermined = true;
-      warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: `${why}，改用更長波長（最多 +500 nm）仍不成立。下方膜厚與 n/k 只是在此假設下的數值，不能當成結果。若已知膜厚，請在進階設定輸入「固定膜厚」。` });
+      warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: `${why}，改用更長波長（最多 +500 nm）仍不成立。下方膜厚與 n/k 只是在此假設下的數值，不能當成結果。若已知膜厚，請在層結構填預計膜厚並把容許 ± 設為 0（固定膜厚）。若有兩層以上，請在上方加入層。` });
     }
   }
   const cauchyCache = new Map<number, CauchyResult>([[0, cauchy0]]);
@@ -91,7 +92,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     stop();
     const cc = c ?? cauchyAt(sh);
     P.setShift(sh);
-    return runSpline(P, cc, { dE, window: win, transparentMinNm: tr, shouldStop: hooks.shouldStop, start, fixedThickness: !!fixedD });
+    return runSpline(P, cc, { dE, window: win, transparentMinNm: tr, shouldStop: hooks.shouldStop, start, fixedThickness: !!fixedD, dBounds });
   };
   const bestOf = (sh: number, full: boolean, all?: SplineRun[]): SplineRun => {
     let o: SplineRun | null = null;

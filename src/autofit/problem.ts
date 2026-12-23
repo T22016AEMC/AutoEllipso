@@ -76,6 +76,8 @@ export class Problem {
   }
 
   get aoiShift(): number { return this.shift; }
+  /** sin²(AOI + shift) of observation o. */
+  sin2(o: number): number { return this.s2[o]; }
   setShift(deg: number): void {
     this.shift = deg;
     for (let i = 0; i < this.nObs; i++) { const s = Math.sin((this.obsS2Base[i] + deg) * Math.PI / 180); this.s2[i] = s * s; }

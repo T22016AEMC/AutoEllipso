@@ -60,6 +60,8 @@ export interface RunOptions {
   start?: { n: (E: number) => number; k: (E: number) => number; d: number };
   /** Thickness is known: never released. */
   fixedThickness?: boolean;
+  /** The thickness stays inside these bounds (expected thickness ± tolerance). */
+  dBounds?: readonly [number, number];
 }
 
 export class Stopped extends Error { constructor() { super('已停止'); this.name = 'AbortError'; } }
@@ -157,6 +159,7 @@ export function runSpline(P: Problem, c: Pick<CauchyResult, 'thicknessNm' | 'A' 
         for (let q = 0; q < nf; q++) n2[fr[q]] += Math.min(0.15, Math.max(-0.15, y[q]));
         for (let q = 0; q < nk; q++) k2[fk[q]] = Math.max(0, k2[fk[q]] + Math.min(0.15, Math.max(-0.15, y[nf + q])));
         d2 = freed ? dd + Math.min(0.05 * dd, Math.max(-0.05 * dd, y[Pn - 1])) : dd;
+        if (freed && o.dBounds) d2 = Math.min(o.dBounds[1], Math.max(o.dBounds[0], d2));
         r2 = new Float64Array(3 * list.length);
         S2 = sumSq(list, n2, k2, d2, r2);
         if (S2 < S) { ok = true; break; }

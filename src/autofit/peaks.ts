@@ -12,6 +12,13 @@ export function findPeaks(r: { grid: { e0: number; h: number }; k: ArrayLike<num
   return peaksOf(w, k);
 }
 
+/** Same as findPeaks for k given as a function of wavelength (nm). */
+export function findPeaksFn(kAt: (wlNm: number) => number, wMin: number, wMax: number): Peak[] {
+  const step = 0.05, w: number[] = [], k: number[] = [];
+  for (let x = wMin; x <= wMax + 1e-9; x += step) { const v = kAt(x); if (Number.isFinite(v)) { w.push(x); k.push(v); } }
+  return peaksOf(w, k);
+}
+
 export function peaksOf(w: number[], k: number[]): Peak[] {
   const out: Peak[] = [];
   for (let i = 1; i < k.length - 1; i++) {

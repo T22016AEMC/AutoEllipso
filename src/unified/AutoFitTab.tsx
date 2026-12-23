@@ -245,7 +245,7 @@ function Result({ r, label, onDownload }: { r: AutofitResult; label: string; onD
       <div className="sl-cards">
         <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
           {undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
-            : <><div className="value">{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : `柯西起點 ${fmt(r.cauchy.thicknessNm, 1)} nm`}</div></>}</div>
+            : <><div className="value">{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）</div>
           {peaks.length ? <>
@@ -253,7 +253,7 @@ function Result({ r, label, onDownload }: { r: AutofitResult; label: string; onD
             {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
           </> : <div className="value">無</div>}</div>
         {r.options.fitAoiShift && <div className="sl-stat"><div className="label">AOI shift</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
-        <div className="sl-stat"><div className="label">設定</div><div className="sub">節點 {r.settings.nodeSpacingEv} eV／視窗 {r.settings.windowNm} nm</div><div className="sub">透明區 ≥ {r.cauchy.transparentMinNm} nm</div><div className="sub">{fmt(r.seconds, 1)} s</div></div>
+        <div className="sl-stat"><div className="label">設定</div><div className="sub">節點 {r.settings?.nodeSpacingEv ?? "—"} eV／視窗 {r.settings?.windowNm ?? "—"} nm</div><div className="sub">透明區 ≥ {r.cauchy?.transparentMinNm ?? "—"} nm</div><div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
       {r.notes.length > 0 && <ul className="sl-notes">{r.notes.map((n, i) => <li key={i} className="sl-muted">ℹ {n}</li>)}</ul>}
       <div className="sl-charts3" style={{ marginTop: 10 }}>

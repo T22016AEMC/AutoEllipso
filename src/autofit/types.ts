@@ -25,16 +25,44 @@ export interface AutofitOptions {
   /** SiO2 layer between film and substrate (nm); 0 = none. Fixed, not fitted. */
   oxideNm: number;
   substrate: SubstrateSpec;
-  /** Known thickness (nm): only n, k are fitted. null = fit the thickness. */
+  /** Known thickness (nm): only n, k are fitted. null = fit the thickness. (Engine option; the page uses a layer's
+   *  expected thickness with tolerance 0 instead — the two must not be given together.) */
   fixedThicknessNm: number | null;
+  /** Fitted thickness stays inside [lo, hi] (set from a layer's expected thickness ± tolerance). */
+  thicknessBoundsNm?: [number, number] | null;
+  /** Target model of a single film: B-spline (default), Cauchy (transparent region only) or Gen-Osc. */
+  targetModel?: TargetModel;
+  /** Gen-Osc: oscillator kind and count (null = automatic, 1–10). */
+  genosc?: { kind: OscKindName; count: number | null };
+  /** Layers top → bottom (at most 3). Default: one film fitted with the target model. */
+  layers?: LayerSpec[];
 }
+
+export type TargetModel = 'auto' | 'cauchy' | 'genosc';
+export type OscKindName = 'gaussian' | 'lorentz' | 'tauc-lorentz';
+/** film: the film of a single-layer fit (target model). cauchy: transparent; absorbing: Drude + 3 Lorentz; nk: known n, k (fixed). */
+export type LayerKind = 'film' | 'cauchy' | 'absorbing' | 'nk';
+export interface LayerSpec {
+  kind: LayerKind;
+  /** Material label (e.g. Al2O3, SiO2, custom, or the n/k file name). */
+  name?: string;
+  /** Expected thickness (nm); null = automatic. */
+  expectedNm: number | null;
+  /** Allowed deviation from the expected thickness in %; 0 = thickness fixed; null = no limit. */
+  tolPct: number | null;
+  /** Transparent layer: Cauchy A, B (λ in µm) as start values or fixed values. */
+  cauchy?: { A: number; B: number; fitIndex: boolean };
+  /** Known n, k table. */
+  nk?: { wavelengthNm: number[]; n: number[]; k: number[] };
+}
+export const DEFAULT_LAYER: LayerSpec = { kind: 'film', expectedNm: null, tolPct: 20 };
 
 export const DEFAULT_OPTIONS: AutofitOptions = {
   transparentMinNm: 430, fitMinNm: null, fitMaxNm: null, aois: null, nodeSpacingEv: null,
   fitAoiShift: false, thicknessMinNm: 20, thicknessMaxNm: 2000, oxideNm: 0, substrate: { kind: 'si' }, fixedThicknessNm: null,
 };
 
-export type WarningCode = 'thickness' | 'kk' | 'jump' | 'mse' | 'transparent' | 'range';
+export type WarningCode = 'thickness' | 'kk' | 'jump' | 'mse' | 'transparent' | 'range' | 'bound' | 'peak' | 'nonunique';
 export interface AutofitWarning { code: WarningCode; message: string; detail?: string }
 
 export interface Peak { wavelengthNm: number; k: number }
@@ -51,13 +79,15 @@ export interface AutofitResult {
   n: number[];
   k: number[];
   peaks: Peak[];
-  /** Spline description to evaluate n, k anywhere in the fitted range. */
-  spline: { e0: number; h: number; nCoef: number[]; kCoef: number[]; eMin: number; eMax: number };
-  cauchy: { thicknessNm: number; A: number; B: number; C: number; mse: number; transparentMinNm: number };
+  /** Spline description to evaluate n, k anywhere in the fitted range (B-spline results only). */
+  spline?: { e0: number; h: number; nCoef: number[]; kCoef: number[]; eMin: number; eMax: number };
+  /** Cauchy step (absent for multi-layer results). */
+  cauchy?: { thicknessNm: number; A: number; B: number; C: number; mse: number; transparentMinNm: number };
   /** Per point, measured and model Ψ/Δ. */
   points: { wavelengthNm: number; aoiDeg: number; psiExp: number; deltaExp: number; psiCalc: number; deltaCalc: number }[];
-  settings: { windowNm: number; nodeSpacingEv: number };
-  nodes: number;
+  /** B-spline settings used (B-spline and Gen-Osc results). */
+  settings?: { windowNm: number; nodeSpacingEv: number };
+  nodes?: number;
   /** Alternative solutions considered (thickness, MSE, KK deviation), for the summary. */
   candidates: { thicknessNm: number; mse: number; kkDev: number; peakK: number; source: string }[];
   /** checked = false: range too narrow for the Kramers–Kronig check (it then neither passes nor fails a candidate). */
@@ -68,6 +98,54 @@ export interface AutofitResult {
   notes: string[];
   seconds: number;
   options: AutofitOptions;
+  /** Which fit produced the result (absent = B-spline, the default engine). */
+  model?: 'bspline' | 'cauchy' | 'genosc' | 'stack';
+  /** Thickness search range from the expected thickness (nm), and whether the result sits on its boundary. */
+  thicknessRange?: { lo: number; hi: number; atBound: boolean } | null;
+  /** Cauchy target: wavelength range actually fitted (transparent region). */
+  cauchyRangeNm?: [number, number];
+  genosc?: GenOscInfo;
+  stack?: StackInfo;
+}
+
+export interface GenOscInfo {
+  kind: OscKindName;
+  auto: boolean;
+  /** Every step: oscillators, thickness, MSE, main peak. */
+  steps: { count: number; thicknessNm: number; mse: number; peak: Peak | null }[];
+  count: number;
+  reachedMax: boolean;
+  poles: { epsInf: number; uvAmp: number; uvEnergyEv: number; irAmp: number };
+  /** Per oscillator: amplitude, centre energy (eV), width (eV); Tauc-Lorentz also Eg (eV). */
+  oscillators: { amp: number; energyEv: number; widthEv: number; egEv?: number }[];
+  /** The B-spline fit it started from, for comparison. */
+  bspline: { thicknessNm: number; mse: number; mainPeak: Peak | null };
+}
+
+export interface StackLayerResult {
+  kind: Exclude<LayerKind, 'film'>;
+  name: string;
+  thicknessNm: number;
+  range: { lo: number; hi: number; user: boolean };
+  fixed: boolean;
+  n: number[]; k: number[];
+  cauchy?: { A: number; B: number; fitted: boolean };
+  params?: number[];
+}
+export interface StackSolution {
+  mse: number;
+  layers: StackLayerResult[];
+  points: AutofitResult['points'];
+  peaks: Peak[];
+}
+export interface StackInfo {
+  /** Best solution first, then the other distinct solutions within 1.3 × the best MSE whose thickness differs > 10 %. */
+  solutions: StackSolution[];
+  nonUnique: boolean;
+  /** Every end point of the multi-start fit (MSE and thicknesses), best first. */
+  endPoints: { mse: number; thicknessNm: number[] }[];
+  /** Index of the layer whose n, k is shown by default (the absorbing layer, else the top one). */
+  mainLayer: number;
 }
 
 export interface AutofitProgress { stage: string; fraction: number }

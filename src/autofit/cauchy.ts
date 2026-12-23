@@ -74,8 +74,8 @@ export const CAUCHY_START_N = [1.45, 1.6, 1.8, 2.1];
 
 export const CAUCHY_A_BOUNDS = [1.2, 3] as const;
 
-/** fixedD: known thickness, only A, B, C are fitted. */
-export function fitCauchy(P: Problem, transparentMinNm: number, dMin: number, dMax: number, fixedD: number | null = null): CauchyResult | null {
+/** fixedD: known thickness, only A, B, C are fitted. dBounds: the fitted thickness stays inside (expected thickness ± tolerance). */
+export function fitCauchy(P: Problem, transparentMinNm: number, dMin: number, dMax: number, fixedD: number | null = null, dBounds?: readonly [number, number]): CauchyResult | null {
   const T = P.obsWhere(w => P.wl[w] >= transparentMinNm);
   if (T.length < 12) return null;
   const x2 = Float64Array.from(T, o => (1000 / P.wl[P.obsW[o]]) ** 2);
@@ -110,6 +110,7 @@ export function fitCauchy(P: Problem, transparentMinNm: number, dMin: number, dM
     if (picked.length === 8) break;
   }
   const lo = [5, CAUCHY_A_BOUNDS[0], -0.05, -0.02], hi = [Math.max(3000, dMax * 1.5), CAUCHY_A_BOUNDS[1], 0.2, 0.05], xs = [1, 0.01, 0.001, 0.0003];
+  if (dBounds) { lo[0] = dBounds[0]; hi[0] = dBounds[1]; }
   const fits = fixedD
     ? picked.map(c => { const f = boundedLm(p => resid([fixedD, ...p]), [c[2], 0.005, 0], lo.slice(1), hi.slice(1), xs.slice(1), 60); return { x: [fixedD, ...f.x], S: f.S }; }).sort((a, b) => a.S - b.S)
     : picked.map(c => boundedLm(resid, [c[1], c[2], 0.005, 0], lo, hi, xs, 60)).sort((a, b) => a.S - b.S);

@@ -19,7 +19,7 @@
     ,"test:worker": "tsx scripts/worker-tests.ts"
     ,"test:browser": "node scripts/production-browser-tests.mjs"
     ,"test:semilab": "tsx scripts/semilab-checks.ts"
-    ,"test:autofit": "tsx scripts/autofit-checks.ts"
+    ,"test:autofit": "tsx scripts/autofit-checks.ts && tsx scripts/target-checks.ts"
     ,"package:v21": "node scripts/package-v21.mjs"
   },
   "dependencies": {
