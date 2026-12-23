@@ -36,6 +36,8 @@ export interface AutofitOptions {
   genosc?: { kind: OscKindName; count: number | null };
   /** Layers top → bottom (at most 3). Default: one film fitted with the target model. */
   layers?: LayerSpec[];
+  /** B-spline with the Kramers–Kronig relation on (single layer, model 自動). false/absent = the plain B-spline. */
+  kkSpline?: boolean;
 }
 
 export type TargetModel = 'auto' | 'cauchy' | 'genosc';
@@ -54,6 +56,29 @@ export interface LayerSpec {
   cauchy?: { A: number; B: number; fitIndex: boolean };
   /** Known n, k table. */
   nk?: { wavelengthNm: number[]; n: number[]; k: number[] };
+  /** ── Layers of the main page (a model per layer). When `model` is absent the layer is an old-style one and `kind` decides. ── */
+  model?: ModelKey;
+  /** 自動 (default): the engine finds the start values. 使用我的設定: start value, bounds and fit switch of every parameter. */
+  start?: 'auto' | 'user';
+  /** Gaussian / Lorentz / Tauc-Lorentz: oscillators (null = automatic, 1–10). */
+  oscCount?: number | null;
+  /** Thickness range in nm (lo = hi: fixed). With start 自動: null = scan. */
+  rangeNm?: [number, number] | null;
+  /** Start 使用我的設定: thickness and parameter table. */
+  /** search: the bounds are the engine's own search limits, not a range the user set (hitting them does not make the result unusable). */
+  thickness?: { value: number; min: number; max: number; fit: boolean; search?: boolean };
+  params?: ParamSpec[];
+}
+
+/** Model of a layer on the main page (the menu). */
+export type ModelKey = 'auto' | 'cauchy' | 'sellmeier' | 'gaussian' | 'lorentz' | 'tauc-lorentz' | 'drude' | 'multi_oscillator' | 'custom' | 'nk';
+export interface ParamSpec { id: string; name?: string; value: number; min: number; max: number; fit: boolean }
+/** Parameters of a fitted layer, as the parameter table takes them back. */
+export interface LayerFit {
+  model: ModelKey; thicknessNm: number; thicknessFixed: boolean; thicknessRange: [number, number];
+  /** Oscillator models: the number of oscillators. */
+  oscCount?: number;
+  params: ParamSpec[];
 }
 export const DEFAULT_LAYER: LayerSpec = { kind: 'film', expectedNm: null, tolPct: 20 };
 
@@ -106,6 +131,10 @@ export interface AutofitResult {
   cauchyRangeNm?: [number, number];
   genosc?: GenOscInfo;
   stack?: StackInfo;
+  /** Main page: the fitted layers (thickness and parameters) of the best solution, top → bottom. */
+  layerFits?: LayerFit[];
+  /** B-spline with KK on: every node spacing tried. */
+  kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
 }
 
 export interface GenOscInfo {
@@ -131,6 +160,9 @@ export interface StackLayerResult {
   n: number[]; k: number[];
   cauchy?: { A: number; B: number; fitted: boolean };
   params?: number[];
+  /** Main page: the model of the layer and its fitted values (for the parameter table). */
+  model?: ModelKey;
+  fit?: LayerFit;
 }
 export interface StackSolution {
   mse: number;
@@ -146,6 +178,8 @@ export interface StackInfo {
   endPoints: { mse: number; thicknessNm: number[] }[];
   /** Index of the layer whose n, k is shown by default (the absorbing layer, else the top one). */
   mainLayer: number;
+  /** Oscillator layer (Gaussian / Lorentz / Tauc-Lorentz in a stack): per oscillator count the lowest MSE of the best start. */
+  oscLayer?: { layer: number; kind: OscKindName; auto: boolean; count: number; reachedMax: boolean; steps: { count: number; mse: number; thicknessNm: number[] }[]; starts: number };
 }
 
 export interface AutofitProgress { stage: string; fraction: number }

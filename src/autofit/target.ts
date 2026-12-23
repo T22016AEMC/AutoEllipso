@@ -12,12 +12,17 @@ import { nkOfEps, OSC_LABEL } from './dispersion';
 import { autofit, Hooks, LIMITS, NO_TRANSPARENT_MESSAGE } from './engine';
 import { fitGenOsc, GENOSC_LOOKAHEAD, GENOSC_MAX, GENOSC_MIN_GAIN, oscillatorTable } from './genosc';
 import { psiDeltaFromNcs } from './kernel';
-import { Layered } from './layered';
 import { findPeaksFn } from './peaks';
 import { HC, Problem } from './problem';
-import { checkLayers, fitStack, NONUNIQUE_MSE_RATIO, StackLayerPlan } from './stack';
+import { checkLayers, emaxOf, fitStack, freeAbsorbing, NONUNIQUE_MSE_RATIO, StackLayerPlan } from './stack';
+import { fitStackOsc, OscEnd } from './stackOsc';
+import { KK_SPACINGS_EV, runKkSpline } from './kkSpline';
+import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registryTable } from './layerModels';
+import { boundedLsq } from './lsq';
+import { kkDeviation } from './reliability';
+import { Layered } from './layered';
 import {
-  AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
+  AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerFit, LayerSpec, ModelKey, ParamSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
 } from './types';
 
 export const BOUND_MESSAGE = '膜厚停在你設定的範圍邊界，實際值可能在範圍外。';
@@ -30,6 +35,12 @@ const onBound = (v: number, lo: number, hi: number) => hi > lo && (Math.abs(v - 
 
 /** Expected thickness ± tolerance of a single film → engine options. */
 function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: { lo: number; hi: number } | null } {
+  if (l.rangeNm) {
+    const [lo, hi] = l.rangeNm;
+    if (!(lo > 0 && hi >= lo)) throw new Error('膜厚範圍要是 0 < 下限 ≤ 上限。');
+    if (hi === lo) return { fixedThicknessNm: lo, range: null };
+    return { thicknessMinNm: lo, thicknessMaxNm: hi, thicknessBoundsNm: [lo, hi], range: { lo, hi } };
+  }
   if (l.expectedNm === null || l.tolPct === null) return { range: null };
   if (!(l.expectedNm > 0)) throw new Error('預計膜厚要大於 0。');
   if (l.tolPct === 0) return { fixedThicknessNm: l.expectedNm, range: null };
@@ -39,9 +50,14 @@ function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: { lo: nu
 
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooks: Hooks = {}): AutofitResult {
   const layers = options.layers?.length ? options.layers : [DEFAULT_LAYER];
+  if (layers.some(l => l.model !== undefined)) return runMain(points, options, layers, hooks);
+  return runLegacy(points, options, layers, hooks);
+}
+
+function runLegacy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks, attach = false): AutofitResult {
   const target = options.targetModel ?? 'auto';
   const single = layers.length === 1 && layers[0].kind === 'film';
-  if (single && target === 'auto' && layers[0].expectedNm === null) return autofit(points, options, hooks);
+  if (single && target === 'auto' && layers[0].expectedNm === null && !layers[0].rangeNm && !options.kkSpline) return autofit(points, options, hooks);
   checkLayers(layers);
   if (options.fixedThicknessNm && layers.some(l => l.expectedNm !== null)) throw new Error('「固定膜厚」與預計膜厚不得同時設定：請只在層結構填預計膜厚，容許 ± 填 0。');
   if (!single) return runStack(points, options, layers, hooks);
@@ -49,8 +65,9 @@ export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<Au
   const opts: Partial<AutofitOptions> = { ...options, ...ro };
   if (target === 'cauchy') return runCauchy(points, opts, range, hooks);
   const base = autofit(points, opts, hooks);
-  const res: AutofitResult = target === 'genosc' ? runGenOsc(points, opts, base, range, hooks) : { ...base, model: 'bspline' };
+  const res: AutofitResult = target === 'genosc' ? runGenOsc(points, opts, base, range, hooks, attach) : options.kkSpline ? runKk(points, opts, base, range, hooks) : { ...base, model: 'bspline' };
   res.options = { ...base.options, ...options };
+  if (attach && !res.layerFits) res.layerFits = [{ model: 'auto', thicknessNm: res.thicknessNm, thicknessFixed: res.thicknessFixed, thicknessRange: range ? [range.lo, range.hi] : [opts.thicknessMinNm ?? DEFAULT_OPTIONS.thicknessMinNm, opts.thicknessMaxNm ?? DEFAULT_OPTIONS.thicknessMaxNm], params: [] }];
   if (range) {
     const atBound = onBound(res.thicknessNm, range.lo, range.hi);
     res.thicknessRange = { ...range, atBound };
@@ -115,7 +132,7 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
 }
 
 // ── Gen-Osc ──
-function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, base: AutofitResult, range: { lo: number; hi: number } | null, hooks: Hooks): AutofitResult {
+function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, base: AutofitResult, range: { lo: number; hi: number } | null, hooks: Hooks, attach = false): AutofitResult {
   const t0 = Date.now();
   const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
   const go = opt.genosc ?? { kind: 'gaussian', count: null };
@@ -155,8 +172,12 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     notes.push(`自動個數：以 ${s.count} 個（MSE ${s.mse.toFixed(3)}）為基準，再加 ${tried.length} 個的最低 MSE 為 ${best.mse.toFixed(3)}，改善不到 ${GENOSC_MIN_GAIN * 100}%，結果用 ${s.count} 個。`);
   }
   const x = s.x;
+  const layerFits: LayerFit[] | undefined = attach ? [{
+    model: go.kind, thicknessNm: s.d, thicknessFixed: !!fixedD, thicknessRange: fixedD ? [fixedD, fixedD] : range ? [range.lo, range.hi] : [0.7 * base.thicknessNm, 1.3 * base.thicknessNm],
+    oscCount: s.count, params: genOscTable(go.kind, s.count, Math.max(...P.E), x.subarray(1), 'single'),
+  }] : undefined;
   return {
-    ...base, model: 'genosc', thicknessNm: s.d, thicknessFixed: !!fixedD, mse: s.mse,
+    ...base, model: 'genosc', ...(layerFits ? { layerFits } : {}), thicknessNm: s.d, thicknessFixed: !!fixedD, mse: s.mse,
     n: nk.n, k: nk.k, peaks, spline: undefined, points: s.layered.points(x),
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,
     warnings, notes,
@@ -170,62 +191,281 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   };
 }
 
-// ── multi-layer ──
-function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks): AutofitResult {
+// ── multi-layer (and single layers of the main page that use a registry formula or the user's own settings) ──
+interface SolItem { mse: number; x: Float64Array; L: Layered; plans: StackLayerPlan[]; count?: number; start?: number }
+const planKind = (p: StackLayerPlan): StackLayerResult['kind'] => (!p.key ? p.spec.kind as StackLayerResult['kind'] : p.key === 'nk' ? 'nk' : ABSORBING.includes(p.key) ? 'absorbing' : 'cauchy');
+const planName = (p: StackLayerPlan): string => p.spec.name ?? (p.key ? MODEL_LABEL[p.key] : LAYER_KIND_LABEL[p.spec.kind as keyof typeof LAYER_KIND_LABEL]);
+const atLower = (v: number, lo: number, hi: number) => hi > lo && Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo));
+const atUpper = (v: number, lo: number, hi: number) => hi > lo && Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi));
+
+/** The fitted layer as the parameter table takes it back. Registry formulas keep the table's own bounds. */
+function layerFitOf(it: SolItem, i: number, emax: number): LayerFit | undefined {
+  const p = it.plans[i];
+  if (!p.key) return undefined;
+  const ml = it.L.layers[i], x = it.x, np = p.model.nParams;
+  const d = x[ml.dIdx], vals = Array.from(x.subarray(ml.pOff, ml.pOff + np));
+  const base = { model: p.key as ModelKey, thicknessNm: d, thicknessFixed: p.fixed, thicknessRange: [p.lo, p.hi] as [number, number] };
+  if (isOscModel(p.key)) {
+    const count = (p.ids?.length ?? 4) > 4 ? (p.ids!.length - 4) / (p.key === 'tauc-lorentz' ? 4 : 3) : 0;
+    const table = genOscTable(p.key, count, emax, vals, 'stack');
+    table.forEach((q, j) => { q.min = p.plb[j]; q.max = p.pub[j]; q.fit = p.pub[j] > p.plb[j]; });
+    return { ...base, oscCount: count, params: table };
+  }
+  if (p.key === 'nk' || p.key === 'auto') return { ...base, params: [] };
+  const table: ParamSpec[] = (p.spec.params ?? registryTable(p.key)).map(q => ({ ...q }));
+  if (p.key === 'cauchy' && p.A0 !== undefined) {   // two-term Cauchy of the automatic start: A and B are fitted, C and k0 stay
+    for (const q of table) { const j = (p.ids ?? []).indexOf(q.id); if (j >= 0) { q.value = vals[j]; } }
+    return { ...base, params: table };
+  }
+  (p.ids ?? []).forEach((id, j) => { const q = table.find(r => r.id === id); if (q) q.value = vals[j]; });
+  return { ...base, params: table };
+}
+
+/** Warnings for the parameters (not the thickness) that sit on a bound of the fit. */
+function paramBoundWarnings(it: SolItem, layers: LayerSpec[], label: (i: number) => string): AutofitWarning[] {
+  const out: AutofitWarning[] = [];
+  it.plans.forEach((p, i) => {
+    if (!p.key || !p.ids?.length) return;
+    const ml = it.L.layers[i];
+    const names = new Map((p.spec.params ?? []).map(q => [q.id, q.name ?? q.id]));
+    p.ids.forEach((id, j) => {
+      if (p.A0 !== undefined && id === 'A') return;     // reported with the 'A ± 0.2' message
+      const v = it.x[ml.pOff + j], lo = p.plb[j], hi = p.pub[j];
+      const side = atLower(v, lo, hi) ? '下限' : atUpper(v, lo, hi) ? '上限' : null;
+      if (!side) return;
+      const nm = isOscModel(p.key) ? oscParamName(p.key, id) : names.get(id) ?? id;
+      out.push({ code: 'bound', message: `${label(i)}的參數「${nm}」停在${side}（${v.toPrecision(5)}），實際值可能在範圍外。`, detail: `範圍 ${lo.toPrecision(5)} … ${hi.toPrecision(5)}。放寬這個參數的${side}後再擬合。` });
+    });
+  });
+  void layers;
+  return out;
+}
+const oscParamName = (kind: ModelKey, id: string): string => {
+  const base = ({ eps_inf: 'ε∞', uv_amp: 'UV 極點振幅', uv_e: 'UV 極點能量', ir_amp: 'IR 極點振幅' } as Record<string, string>)[id];
+  if (base) return base;
+  const m = /^(A|E|W|C|Eg)(\d+)$/.exec(id);
+  if (!m) return id;
+  const w = { A: '振幅', E: '中心能量', W: '寬度', C: '寬度 C', Eg: 'Eg' }[m[1] as 'A'];
+  void kind;
+  return `振子 ${m[2]} ${w}`;
+};
+
+function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks, attach = false): AutofitResult {
   const t0 = Date.now();
   const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
   const P = new Problem(points, opt);
   hooks.onProgress?.({ stage: '多層膜：多組起點擬合', fraction: 0.05 });
-  const fit = fitStack(P, layers, { shouldStop: hooks.shouldStop, onProgress: (i, n) => hooks.onProgress?.({ stage: `多層膜：起點 ${i}／${n}`, fraction: 0.05 + 0.85 * i / n }) });
+  const fit = fitStack(P, layers, { shouldStop: hooks.shouldStop, scanRangeNm: [opt.thicknessMinNm, opt.thicknessMaxNm], onProgress: (i, n) => hooks.onProgress?.({ stage: `多層膜：起點 ${i}／${n}`, fraction: 0.05 + 0.85 * i / n }) });
   const best = fit.distinct[0];
-  const sols = fit.distinct.filter(e => e.mse <= NONUNIQUE_MSE_RATIO * best.mse);
-  const mainLayer = Math.max(0, layers.findIndex(l => l.kind === 'absorbing'));
-  const label = (i: number) => `第 ${i + 1} 層（${layers[i].name ?? LAYER_KIND_LABEL[layers[i].kind as keyof typeof LAYER_KIND_LABEL]}）`;
-  const mls = fit.full.layers;
-  const layerOut = (x: Float64Array, i: number, p: StackLayerPlan): StackLayerResult => {
-    const nk = fit.full.nkOf(x, i), off = mls[i].pOff;
-    const fitted = p.spec.kind === 'cauchy' && p.model.nParams === 2;
+  let items: SolItem[] = fit.distinct.map(e => ({ mse: e.mse, x: e.x, L: fit.full, plans: fit.plans }));
+  const oscIdx = fit.plans.findIndex(p => p.oscKind);
+  let osc: { layer: number; kind: 'gaussian' | 'lorentz' | 'tauc-lorentz'; auto: boolean; count: number; reachedMax: boolean; steps: { count: number; mse: number; thicknessNm: number[] }[]; starts: number } | undefined;
+  const notes: string[] = [];
+  let ends: { mse: number; thicknessNm: number[] }[] = fit.ends.map(e => ({ mse: e.mse, thicknessNm: fit.full.layers.map(m => e.x[m.dIdx]) }));
+  if (oscIdx >= 0) {
+    const kind = fit.plans[oscIdx].oscKind!, spec = layers[oscIdx];
+    const count = spec.oscCount ?? null;
+    if (count !== null && !(Number.isInteger(count) && count >= 1 && count <= GENOSC_MAX)) throw new Error(`振子個數要是 1–${GENOSC_MAX} 的整數。`);
+    const r = fitStackOsc(P, fit, oscIdx, kind, count, { shouldStop: hooks.shouldStop, onStep: (s, ns, k, mse) => hooks.onProgress?.({ stage: `多層膜：${OSC_LABEL[kind]} 振子（起點 ${s + 1}／${ns}）${k} 個，MSE ${mse.toFixed(2)}`, fraction: Math.min(0.97, 0.3 + 0.67 * (s + Math.min(k, 8) / 8) / ns) }) });
+    const E: OscEnd[] = [...r.ends].sort((a, b) => a.mse - b.mse);
+    const dOf = (e: OscEnd) => e.L.layers.map(m => e.x[m.dIdx]);
+    const reps: OscEnd[] = [];
+    for (const e of E) { if (reps.every(q => dOf(e).some((v, i) => Math.abs(v - dOf(q)[i]) > 0.1 * Math.max(dOf(q)[i], 1e-9)))) reps.push(e); if (reps.length >= 6) break; }
+    items = reps.map(e => ({ mse: e.mse, x: e.x, L: e.L, plans: e.plans, count: e.count, start: e.start }));
+    ends = E.map(e => ({ mse: e.mse, thicknessNm: dOf(e) }));
+    const bestRun = r.runs.find(q => q.start === items[0].start)!;
+    osc = { layer: oscIdx, kind, auto: count === null, count: items[0].count!, reachedMax: bestRun.reachedMax, steps: bestRun.steps.map(s => ({ count: s.count, mse: s.mse, thicknessNm: s.d })), starts: r.starts };
+    notes.push(`${OSC_LABEL[kind]} 層：先用「自動」解出該層的 n、k，再從 ${r.starts} 組不同的起點（各層膜厚不同）各自逐一加入振子；${count === null ? `個數自動，最佳解用 ${items[0].count} 個` : `振子 ${count} 個`}，保留 MSE 最低者（MSE ${items[0].mse.toFixed(3)}）。每一組起點最後的 MSE：${r.ends.map(e => `${e.mse.toFixed(2)}（${e.count} 個）`).join('、')}。`);
+    if (osc.reachedMax) notes.push(`自動個數已加到上限 ${GENOSC_MAX} 個仍未停止；採用 MSE 最低的個數。`);
+  }
+  const sols = items.filter(e => e.mse <= NONUNIQUE_MSE_RATIO * items[0].mse);
+  const main0 = layers.findIndex(l => (l.model ? freeAbsorbing(l) : l.kind === 'absorbing'));
+  const mainLayer = Math.max(0, main0);
+  const label = (i: number) => `第 ${i + 1} 層（${layers[i].name ?? (layers[i].model ? MODEL_LABEL[layers[i].model!] : LAYER_KIND_LABEL[layers[i].kind as keyof typeof LAYER_KIND_LABEL])}）`;
+  const emax = emaxOf(P);
+  const layerOut = (it: SolItem, i: number): StackLayerResult => {
+    const p = it.plans[i], mls = it.L.layers, nk = it.L.nkOf(it.x, i), off = mls[i].pOff;
+    const isLegacyCauchy = !p.key && p.spec.kind === 'cauchy', isNewCauchy = p.key === 'cauchy' && p.A0 !== undefined;
+    const fitted = (isLegacyCauchy || isNewCauchy) && p.model.nParams === 2;
+    const fixedAB = isNewCauchy ? undefined : p.key === 'cauchy' ? { A: p.spec.params?.find(q => q.id === 'A')?.value ?? NaN, B: p.spec.params?.find(q => q.id === 'B')?.value ?? NaN } : undefined;
+    const cauchy = isLegacyCauchy ? (fitted ? { A: it.x[off], B: it.x[off + 1], fitted: true } : { A: p.spec.cauchy!.A, B: p.spec.cauchy!.B, fitted: false })
+      : p.key === 'cauchy' ? (isNewCauchy && fitted ? { A: it.x[off], B: it.x[off + 1], fitted: true } : fixedAB ? { ...fixedAB, fitted: false } : undefined) : undefined;
     return {
-      kind: p.spec.kind as StackLayerResult['kind'], name: layers[i].name ?? LAYER_KIND_LABEL[p.spec.kind as keyof typeof LAYER_KIND_LABEL],
-      thicknessNm: x[mls[i].dIdx], range: { lo: p.lo, hi: p.hi, user: p.userRange }, fixed: p.fixed, n: nk.n, k: nk.k,
-      cauchy: p.spec.kind === 'cauchy' ? (fitted ? { A: x[off], B: x[off + 1], fitted: true } : { A: p.spec.cauchy!.A, B: p.spec.cauchy!.B, fitted: false }) : undefined,
-      params: p.model.nParams ? Array.from(x.subarray(off, off + p.model.nParams)) : undefined,
+      kind: planKind(p), name: planName(p),
+      thicknessNm: it.x[mls[i].dIdx], range: { lo: p.lo, hi: p.hi, user: p.userRange }, fixed: p.fixed, n: nk.n, k: nk.k,
+      cauchy,
+      params: p.model.nParams ? Array.from(it.x.subarray(off, off + p.model.nParams)) : undefined,
+      ...(p.key ? { model: p.key, fit: layerFitOf(it, i, emax) } : {}),
     };
   };
-  const kAt = (x: Float64Array) => (wl: number) => {
-    const re = new Float64Array(1), im = new Float64Array(1), ly = mls[mainLayer];
-    ly.model.eval([HC / wl], x.subarray(ly.pOff, ly.pOff + ly.model.nParams), re, im);
+  const kAt = (it: SolItem) => (wl: number) => {
+    const re = new Float64Array(1), im = new Float64Array(1), ly = it.L.layers[mainLayer];
+    ly.model.eval([HC / wl], it.x.subarray(ly.pOff, ly.pOff + ly.model.nParams), re, im);
     return nkOfEps(re[0], im[0])[1];
   };
   const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
-  const solutions: StackSolution[] = sols.map(e => ({ mse: e.mse, layers: fit.plans.map((p, i) => layerOut(e.x, i, p)), points: fit.full.points(e.x), peaks: findPeaksFn(kAt(e.x), wMin, wMax) }));
+  const solutions: StackSolution[] = sols.map(e => ({ mse: e.mse, layers: e.plans.map((_, i) => layerOut(e, i)), points: e.L.points(e.x), peaks: findPeaksFn(kAt(e), wMin, wMax) }));
   const nonUnique = solutions.length > 1;
-  const warnings: AutofitWarning[] = [], notes: string[] = [];
+  const warnings: AutofitWarning[] = [];
   if (nonUnique) warnings.push({ code: 'nonunique', message: NONUNIQUE_MESSAGE,
     detail: `MSE 在最佳值 ${NONUNIQUE_MSE_RATIO} 倍以內、膜厚相差超過 10% 的解：${solutions.map(s => `${s.layers.map(l => l.thicknessNm.toFixed(2)).join(' / ')} nm（MSE ${s.mse.toFixed(2)}）`).join('、')}。各層膜厚只是候選。` });
-  const b = solutions[0];
+  const b = solutions[0], bestItem = sols[0], plansB = fit.plans, plansS2 = bestItem.plans;
   let userBound = false;
   b.layers.forEach((l, i) => {
-    const p = fit.plans[i];
+    const p = plansB[i];
     if (!p.fixed && onBound(l.thicknessNm, p.lo, p.hi)) {
       if (p.userRange) { userBound = true; warnings.push({ code: 'bound', message: `${label(i)}${BOUND_MESSAGE}`, detail: `範圍 ${p.lo.toFixed(2)}–${p.hi.toFixed(2)} nm，結果 ${l.thicknessNm.toFixed(2)} nm。` }); }
       else warnings.push({ code: 'bound', message: `${label(i)}膜厚停在搜尋範圍邊界（${l.thicknessNm.toFixed(2)} nm，範圍 ${p.lo}–${p.hi} nm），實際值可能在範圍外。` });
     }
+    const q = plansS2[i];
+    if (osc && !p.fixed && !onBound(l.thicknessNm, p.lo, p.hi) && onBound(l.thicknessNm, q.lo, q.hi))
+      warnings.push({ code: 'bound', message: `${label(i)}膜厚停在振子階段的限制邊界（${l.thicknessNm.toFixed(2)} nm，限制 ${q.lo.toFixed(2)}–${q.hi.toFixed(2)} nm，即該起點的 0.5–2 倍），實際值可能更遠。` });
     if (l.cauchy?.fitted && p.A0 !== undefined && onBound(l.cauchy.A, p.A0 - 0.2, p.A0 + 0.2))
       warnings.push({ code: 'bound', message: `${label(i)}折射率停在範圍邊界（A = ${l.cauchy.A.toFixed(3)}，允許起始值 ${p.A0} ± 0.2），實際折射率可能在範圍外。` });
   });
+  if (attach) warnings.push(...paramBoundWarnings(bestItem, layers, label));
   if (b.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${b.mse.toFixed(1)}），結果不可直接使用。` });
-  layers.forEach((l, i) => { if (l.expectedNm === null) notes.push(`${label(i)}沒有填預計膜厚，從 20 nm 起算、範圍 0.2–2000 nm；填入預計膜厚會更可靠。`); });
+  layers.forEach((l, i) => { if (l.expectedNm === null && !l.rangeNm && l.start !== 'user') notes.push(`${label(i)}沒有填預計膜厚，從 20 nm 起算、範圍 0.2–2000 nm；填入預計膜厚會更可靠。`); });
   if (fit.layered.m !== fit.full.m) notes.push(`多組起點擬合用每 ${Math.round(P.wl.length / (fit.layered.m / 3 / P.aois.length))} 個波長取 1 個（${fit.layered.m / 3} 筆）；MSE 與 Ψ/Δ 圖用全部 ${P.nObs} 筆計算。`);
   const main = b.layers[mainLayer];
+  const layerFits = attach ? b.layers.map(l => l.fit).filter((f): f is LayerFit => !!f) : undefined;
   return {
-    model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: fit.plans[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
+    model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
     wavelengthNm: Array.from(P.wl), n: main.n, k: main.k, peaks: b.peaks, points: b.points,
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: { ...opt, ...options },
-    thicknessRange: userBound ? { lo: fit.plans.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.lo, hi: fit.plans.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.hi, atBound: true } : null,
-    stack: { solutions, nonUnique, endPoints: fit.ends.map(e => ({ mse: e.mse, thicknessNm: fit.full.layers.map(m => e.x[m.dIdx]) })), mainLayer },
+    thicknessRange: userBound ? { lo: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.lo, hi: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.hi, atBound: true } : null,
+    stack: { solutions, nonUnique, endPoints: ends, mainLayer, ...(osc ? { oscLayer: osc } : {}) },
+    ...(layerFits && layerFits.length === layers.length ? { layerFits } : {}),
   };
+}
+
+// ── B-spline with Kramers–Kronig on ──
+function runKk(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, base: AutofitResult, range: { lo: number; hi: number } | null, hooks: Hooks): AutofitResult {
+  const t0 = Date.now();
+  const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
+  const P = new Problem(points, opt);
+  P.setShift(base.aoiShiftDeg);
+  const tr = base.cauchy?.transparentMinNm ?? opt.transparentMinNm;
+  const fixedD = opt.fixedThicknessNm && opt.fixedThicknessNm > 0 ? opt.fixedThicknessNm : null;
+  const user = !!opt.nodeSpacingEv;
+  const spacings = user ? [opt.nodeSpacingEv!] : [...KK_SPACINGS_EV];
+  const tried = spacings.map((dE, i) => {
+    hooks.onProgress?.({ stage: `KK 開啟：節點 ${dE} eV`, fraction: 0.55 + 0.4 * i / spacings.length });
+    return runKkSpline(P, { n: base.n, k: base.k, d: base.thicknessNm }, dE, tr, { shouldStop: hooks.shouldStop, dBounds: range ? [range.lo, range.hi] : null, fixedD });
+  });
+  const r = tried.reduce((a, b) => (b.mse < a.mse ? b : a));
+  const calc = new Float64Array(3);
+  const pts = P.source.map((p, o) => {
+    const w = P.obsW[o];
+    P.point(o, r.n[w], r.k[w], r.d, calc, 0);
+    const m = psiDeltaFromNcs(calc[0], calc[1], calc[2]);
+    let dc = m.delta;
+    while (dc - p.deltaDeg > 180) dc -= 360;
+    while (p.deltaDeg - dc > 180) dc += 360;
+    return { wavelengthNm: p.wavelengthNm, aoiDeg: p.aoiDeg, psiExp: p.psiDeg, deltaExp: p.deltaDeg, psiCalc: m.psi, deltaCalc: dc };
+  });
+  const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
+  const kkc = kkDeviation(P.E, r.n, r.k);
+  const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
+  const notes = [...base.notes];
+  notes.push(`KK 開啟：ε2 用非負的 B-spline 係數，ε1 由 Kramers–Kronig 算出（另加 ε∞、UV 極點、IR 極點）。${user ? `節點間距 ${r.dE} eV（你指定）` : `試了節點間距 ${tried.map(t => `${t.dE} eV（MSE ${t.mse.toFixed(2)}）`).join('、')}，用 MSE 最低的 ${r.dE} eV`}。`);
+  if (user && r.mse > LIMITS.poorMse) notes.push(`節點間距 ${r.dE} eV 的 MSE ${r.mse.toFixed(1)} 明顯偏高；建議把解析度改成「自動」（會試 ${KK_SPACINGS_EV.join('、')} eV，取 MSE 最低者）。`);
+  if (r.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${r.mse.toFixed(1)}），結果不可直接使用。` });
+  for (const b of r.atBounds) warnings.push({ code: 'bound', message: `KK B-spline 的「${b.name}」停在${b.side === 'lower' ? '下限' : '上限'}，實際值可能在範圍外。` });
+  hooks.onProgress?.({ stage: '完成', fraction: 1 });
+  return {
+    ...base, model: 'bspline', thicknessNm: r.d, thicknessFixed: !!fixedD, mse: r.mse, n: r.n, k: r.k, peaks: findPeaksFn(r.kAt, wMin, wMax), spline: undefined,
+    points: pts, settings: { windowNm: base.settings?.windowNm ?? 10, nodeSpacingEv: r.dE }, nodes: r.nodes,
+    candidates: tried.map(t => ({ thicknessNm: t.d, mse: t.mse, kkDev: 0, peakK: Math.max(0, ...t.k), source: `KK 開啟，節點 ${t.dE} eV` })),
+    kk: { maxDevN: kkc.maxDevN, rmsDevN: kkc.rmsDevN, consistent: true, checked: kkc.checked }, maxJumpN: base.maxJumpN,
+    warnings, notes, seconds: base.seconds + (Date.now() - t0) / 1000,
+    kkSpline: { tried: tried.map(t => ({ nodeSpacingEv: t.dE, mse: t.mse, thicknessNm: t.d })), chosenEv: r.dE, userSpacing: user, plain: { thicknessNm: base.thicknessNm, mse: base.mse } },
+  };
+}
+
+// ── main page ──
+/** Gen-Osc table bounds that were in force for the thickness of a single film. */
+function genOscDRange(base: AutofitResult, range: { lo: number; hi: number } | null, fixedD: number | null): [number, number] {
+  if (fixedD) return [fixedD, fixedD];
+  const d0 = base.thicknessNm;
+  let lo = 0.7 * d0, hi = 1.3 * d0;
+  if (range) { lo = Math.max(lo, range.lo); hi = Math.min(hi, range.hi); if (lo > hi) lo = hi = Math.min(range.hi, Math.max(range.lo, d0)); }
+  return [lo, hi];
+}
+
+function fitBoundWarnings(f: LayerFit, label: string): AutofitWarning[] {
+  const out: AutofitWarning[] = [];
+  for (const p of f.params) {
+    if (!p.fit || !(p.max > p.min)) continue;
+    const side = atLower(p.value, p.min, p.max) ? '下限' : atUpper(p.value, p.min, p.max) ? '上限' : null;
+    if (side) out.push({ code: 'bound', message: `${label}的參數「${p.name ?? p.id}」停在${side}（${p.value.toPrecision(5)}），實際值可能在範圍外。`, detail: `範圍 ${p.min.toPrecision(5)} … ${p.max.toPrecision(5)}。放寬這個參數的${side}後再擬合。` });
+  }
+  return out;
+}
+
+/**
+ * One film with a registry formula (Sellmeier, Drude, mixed oscillators, custom) and start 自動: the B-spline fit of the same data
+ * gives n, k and a thickness; the formula's parameters (those with the fit switch on) are fitted to that n, k from the table's
+ * values; then the measured Ψ/Δ are refitted with the thickness inside 0.7–1.3 × the B-spline thickness (and the user's range).
+ */
+function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, l: LayerSpec, hooks: Hooks): AutofitResult {
+  const film: LayerSpec = { kind: 'film', expectedNm: l.rangeNm ? l.rangeNm[0] : null, tolPct: null, ...(l.rangeNm ? { rangeNm: l.rangeNm } : {}) };
+  const { range, ...ro } = rangeOptions(film);
+  const opts: Partial<AutofitOptions> = { ...options, ...ro };
+  const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...opts };
+  const base = autofit(points, opts, hooks);
+  const P = new Problem(points, opt);
+  P.setShift(base.aoiShiftDeg);
+  const table: ParamSpec[] = (l.params ?? registryTable(l.model!)).map(q => ({ ...q }));
+  const { model } = modelOfLayer({ ...l, params: table });
+  const nw = P.E.length, tR = new Float64Array(nw), tI = new Float64Array(nw), eR = new Float64Array(nw), eI = new Float64Array(nw), dR = new Float64Array(nw), dI = new Float64Array(nw);
+  for (let i = 0; i < nw; i++) { const n = base.n[i], k = base.k[i]; tR[i] = n * n - k * k; tI[i] = 2 * n * k; }
+  const lb = table.map(q => (q.fit ? q.min : q.value)), ub = table.map(q => (q.fit ? q.max : q.value));
+  const x0 = table.map((q, i) => Math.min(ub[i], Math.max(lb[i], q.value)));
+  const fin = (v: number) => (Number.isFinite(v) ? v : 0);
+  const eps = boundedLsq({
+    f: xx => { model.eval(P.E, xx, eR, eI); const r = new Float64Array(2 * nw); for (let i = 0; i < nw; i++) { r[i] = fin(eR[i] - tR[i]); r[nw + i] = fin(2 * (eI[i] - tI[i])); } return r; },
+    jac: (xx, _r, free) => Array.from(free, p => { model.deriv(P.E, xx, p, dR, dI); const c = new Float64Array(2 * nw); for (let i = 0; i < nw; i++) { c[i] = fin(dR[i]); c[nw + i] = fin(2 * dI[i]); } return c; }),
+  }, x0, { lb, ub, xScale: x0.map(v => Math.max(Math.abs(v), 0.05)), maxNfev: 200, shouldStop: hooks.shouldStop });
+  table.forEach((q, i) => { q.value = eps.x[i]; });
+  const fixedD = ro.fixedThicknessNm && ro.fixedThicknessNm > 0 ? ro.fixedThicknessNm : null;
+  const [dLo, dHi] = genOscDRange(base, range, fixedD);
+  const user: LayerSpec = { ...l, start: 'user', thickness: { value: fixedD ?? base.thicknessNm, min: dLo, max: dHi, fit: !fixedD, search: !range && !fixedD }, params: table };
+  const res = runStack(points, opts, [user], hooks, true);
+  res.options = { ...res.options, layers: [l] };
+  res.warnings.unshift(...base.warnings.filter(w => w.code === 'transparent'));
+  res.notes.unshift(`自動起始值：先用 B-spline 求這份資料的 n、k（膜厚 ${base.thicknessNm.toFixed(2)} nm、MSE ${base.mse.toFixed(2)}），把「${MODEL_LABEL[l.model!]}」開著擬合的參數擬合到該 n、k，再擬合量測的 Ψ/Δ（膜厚限制在 B-spline 膜厚的 0.7–1.3 倍）。`);
+  res.seconds += base.seconds;
+  return res;
+}
+
+/** Layers of the main page (spec.model set). */
+function runMain(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks): AutofitResult {
+  if (layers.some(l => !l.model)) throw new Error('每一層都要選模型。');
+  checkLayers(layers);
+  const l = layers[0];
+  const lightSingle = layers.length === 1 && l.start !== 'user' && (l.model === 'auto' || l.model === 'cauchy' || isOscModel(l.model));
+  if (layers.length === 1 && l.start !== 'user' && (l.model === 'sellmeier' || l.model === 'drude' || l.model === 'multi_oscillator' || l.model === 'custom')) return runFormulaFromSpline(points, options, l, hooks);
+  if (!lightSingle) return runStack(points, options, layers, hooks, true);
+  const film: LayerSpec = { kind: 'film', expectedNm: l.rangeNm ? l.rangeNm[0] : null, tolPct: null, ...(l.rangeNm ? { rangeNm: l.rangeNm } : {}) };
+  const target = l.model === 'auto' ? 'auto' : l.model === 'cauchy' ? 'cauchy' : 'genosc';
+  const o: Partial<AutofitOptions> = { ...options, targetModel: target, layers: [film], ...(isOscModel(l.model) ? { genosc: { kind: l.model, count: l.oscCount ?? null } } : {}) };
+  const res = runLegacy(points, o, [film], hooks, true);
+  res.options = { ...res.options, layers };
+  if (l.model === 'cauchy' && res.cauchy) {
+    const table = (l.params ?? registryTable('cauchy')).map(q => ({ ...q }));
+    const set = (id: string, v: number) => { const q = table.find(r => r.id === id); if (q) q.value = v; };
+    set('A', res.cauchy.A); set('B', res.cauchy.B); set('C', res.cauchy.C); set('k0', 0);
+    res.layerFits = [{ model: 'cauchy', thicknessNm: res.thicknessNm, thicknessFixed: res.thicknessFixed, thicknessRange: res.thicknessRange ? [res.thicknessRange.lo, res.thicknessRange.hi] : [Math.min(options.thicknessMinNm ?? DEFAULT_OPTIONS.thicknessMinNm, res.thicknessNm), Math.max(options.thicknessMaxNm ?? DEFAULT_OPTIONS.thicknessMaxNm, res.thicknessNm)], params: table }];
+  }
+  if (isOscModel(l.model) && res.layerFits?.[0]) {
+    const fixedD = o.fixedThicknessNm && o.fixedThicknessNm > 0 ? o.fixedThicknessNm : null;
+    const f = res.layerFits[0];
+    f.thicknessRange = genOscDRange({ ...res, thicknessNm: res.genosc!.bspline.thicknessNm } as AutofitResult, res.thicknessRange ? { lo: res.thicknessRange.lo, hi: res.thicknessRange.hi } : null, fixedD);
+    res.warnings.push(...fitBoundWarnings(f, `第 1 層（${MODEL_LABEL[l.model!]}）`));
+  }
+  return res;
 }
 
 /** Results that must not be used as a result: thickness undetermined, not unique, or on the user's range boundary. */
