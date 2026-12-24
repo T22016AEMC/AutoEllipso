@@ -298,7 +298,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           onClick={onOpenStrategyModal}
           disabled={isFitting}
           className={`px-2.5 py-1.5 rounded-md text-xs font-semibold border flex items-center space-x-1.5 shadow-sm transition-all ${
-            isAggressive && !autoPage
+            isAggressive && !autoPage && !manualOnly
               ? 'bg-rose-950/40 hover:bg-rose-900/50 text-rose-300 border-rose-800/80'
               : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
           }`}
@@ -306,7 +306,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <SlidersHorizontal className="w-3.5 h-3.5 text-rose-400" />
           <span>擬合設定</span>
-          {autoPage ? (autoPage.changed > 0 && <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300" data-testid="settings-changed-badge">{autoPage.changed} 項已改</span>) : (
+          {manualOnly ? null : autoPage ? (autoPage.changed > 0 && <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300" data-testid="settings-changed-badge">{autoPage.changed} 項已改</span>) : (
           <span
             className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
               isAggressive ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-700 text-slate-300'

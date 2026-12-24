@@ -17,7 +17,8 @@ export const GENOSC_MIN_GAIN = 0.05;
 /** Automatic count: oscillators tried after the base before stopping. */
 export const GENOSC_LOOKAHEAD = 2;
 
-export interface GenOscStep { count: number; d: number; mse: number; S: number; x: Float64Array; nFree: number; layered: Layered }
+/** xe: the ε fit of this count (before its Ψ/Δ refit); the manual page's table starts from it. */
+export interface GenOscStep { count: number; d: number; mse: number; S: number; x: Float64Array; nFree: number; layered: Layered; xe: Float64Array }
 /** chosen: index into steps of the result. reachedMax: automatic count reached 10 without stopping. */
 export interface GenOscRun { steps: GenOscStep[]; chosen: number; reachedMax: boolean }
 
@@ -63,6 +64,7 @@ export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLik
       jac: (xx, _r, free) => Array.from(free, p => { model.deriv(E, xx, p, dR, dI); const c = new Float64Array(2 * nw); for (let i = 0; i < nw; i++) { c[i] = fin(dR[i]); c[nw + i] = fin(2 * dI[i]); } return c; }),
     }, xe, { lb, ub, xScale: xe.map(v => Math.max(Math.abs(v), 0.05)), maxNfev: 200, shouldStop: o.shouldStop });
     x = Array.from(epsFit.x);
+    const xeFit = Float64Array.from(x);
     // 2. measured Ψ/Δ, thickness free within its bounds
     const layered = new Layered(P, [{ model, dIdx: 0, pOff: 1 }]);
     const x0 = [Math.min(dHi, Math.max(dLo, d0)), ...x];
@@ -70,7 +72,7 @@ export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLik
     const q = boundedLsq({ f: layered.f, jac: layered.jac }, x0, { lb: lbq, ub: ubq, xScale: x0.map(v => Math.max(Math.abs(v), 0.05)), maxNfev: 60, shouldStop: o.shouldStop });
     const nFree = lbq.filter((v, i) => ubq[i] > v).length;
     const mse = layered.mse(q.S, nFree);
-    steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered });
+    steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered, xe: xeFit });
     o.onStep?.(k, mse);
     x = Array.from(q.x.subarray(1));
     if (o.count === null) {

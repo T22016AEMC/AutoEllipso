@@ -1,3 +1,4 @@
+import {readManualFit} from '../autofit/manualFit';
 import {withEngineeringTarget,automaticParameterStability} from '../fitting/fitPresentation';
 import {createUserProject} from './userProjects';
 import {MANUAL_BSPLINE_ID,manualGrid} from '../models/manualBspline';
@@ -350,6 +351,7 @@ export function importProjectJson(jsonContent: string, onLegacyProject?: () => v
     }
   };
   validateDomains(parsed);
+  { const m=readManualFit(parsed.manualFit);if(m.state)parsed.manualFit=m.state;else delete parsed.manualFit;if(m.warning)parsed.importWarnings=[...(parsed.importWarnings??[]),m.warning]; }
   for(const candidate of parsed.expert?.candidates??[])validateDomains(candidate.snapshot);
   if(parsed.expert?.manualSource)validateDomains(parsed.expert.manualSource);
   if (parsed.deltaConventionVersion === undefined) {

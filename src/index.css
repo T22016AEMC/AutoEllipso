@@ -8,7 +8,22 @@ html,body,#root{margin:0;min-height:100%;width:100%;}
 .expert-panel{height:100dvh;overscroll-behavior:contain;background:var(--card);}
 /* The manual workspace scrolls with the document, including at container boundaries. */
 .expert-panel.manual-stage-panel{height:auto;overflow:visible;overscroll-behavior:auto;}
-.manual-stage-actions{position:sticky;bottom:0;z-index:10;background:var(--card);padding:12px 0;border-top:1px solid var(--card-border);}
+/* The button bar sits in the flow (under the step list): it never covers the table or the charts below it. */
+.manual-stage-actions{position:static;padding:8px 0;border-top:1px solid var(--card-border);border-bottom:1px solid var(--card-border);}
+.expert-panel table.manual-params{min-width:0;width:100%;border-collapse:collapse;}
+.manual-params th,.manual-params td{padding:3px 6px;text-align:left;font-weight:400;}
+.manual-params thead th{color:var(--text-muted);font-size:12px;}
+.manual-params .manual-param-name{white-space:nowrap;}
+.expert-panel p[role="status"].manual-compact{padding:6px 12px;}
+.expert-panel .manual-num{width:100%;min-width:70px;max-width:120px;height:30px;padding:2px 6px;min-height:0;font-size:13px;border-radius:6px;}
+.manual-params th{white-space:nowrap;}
+.manual-params td,.manual-params th{padding:2px 4px;}
+.manual-stage-grid{display:grid;gap:24px;align-items:start;}
+@media(min-width:1024px){.manual-stage-grid{grid-template-columns:minmax(400px,1.1fr) minmax(0,1.4fr);}}
+.manual-legend i.dash{background:none!important;border-top:3px dashed;height:0;}
+.manual-chart-caption{display:flex;flex-wrap:wrap;gap:8px 16px;justify-content:space-between;}
+.manual-legend{display:inline-flex;flex-wrap:wrap;gap:4px 12px;}
+.manual-legend i{display:inline-block;width:12px;height:3px;margin-right:4px;vertical-align:middle;}
 .expert-forward-status{min-height:48px;margin:0;padding:4px 0;}
 .expert-panel input,.expert-panel select,.expert-panel button{max-width:100%;}
 .expert-panel [aria-label="Interactive optical editor"]{min-height:200px;}

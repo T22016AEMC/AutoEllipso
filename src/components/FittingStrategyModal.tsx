@@ -34,6 +34,8 @@ interface FittingStrategyModalProps {
   substrate?:Substrate;
   ambient?:Ambient;
   onUpdateSubstrate?:(substrate:Substrate)=>void;
+  /** The manual tab runs step by step: there is no "standard / aggressive" run strategy and no run button here. */
+  stepwise?:boolean;
 }
 
 function Zone({id,title,subtitle,open=true,children}:{id:string;title:string;subtitle?:string;open?:boolean;children:React.ReactNode}) {
@@ -56,7 +58,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
   onStartFit,
   isFitting,
   points=[],aois=[],
-  substrate,ambient,onUpdateSubstrate,
+  substrate,ambient,onUpdateSubstrate,stepwise=false,
 }) => {
   if (!isOpen) return null;
 
@@ -106,7 +108,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             <div>
               <h2 className="text-sm font-bold text-slate-100 flex items-center space-x-2">
                 <span>AutoEllipso 擬合設定與樣品結構</span>
-                {mode === 'aggressive' ? (
+                {!stepwise && (                mode === 'aggressive' ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center space-x-1">
                     <Flame className="w-3 h-3 text-rose-400" />
                     <span>AGGRESSIVE FIT</span>
@@ -115,7 +117,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-700 text-slate-300 border border-slate-600">
                     STANDARD FIT
                   </span>
-                )}
+                ))}
               </h2>
               <p className="text-[11px] text-slate-400 mt-0.5">
                 單層反演優先、固定前處理 (Cauchy → B-spline) 與全域厚度多起點聯立最佳化
@@ -333,7 +335,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
                   </span>
                 </div>}
 
-                <div>
+                {!stepwise && <div>
                   <label className="block text-slate-300 font-semibold mb-1">
                     擬合運行策略 (Fitting Strategy)
                   </label>
@@ -364,7 +366,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
                       <div className="text-[10px] text-slate-400 mt-0.5">強制深度尋優 (Top 5 Multi-Start)</div>
                     </button>
                   </div>
-                </div>
+                </div>}
 
                 <label className="block text-xs text-slate-300">擬合權重（僅 Ψ/Δ 對照使用）
                   <select disabled={(config.fitObjective??'ncs')==='ncs'} aria-label="擬合權重" value={config.fitWeighting} onChange={e=>onUpdateConfig({...config,fitWeighting:e.target.value as FittingConfig['fitWeighting']})}
@@ -425,7 +427,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             >
               關閉
             </button>
-            <button
+            {!stepwise && <button
               onClick={() => {
                 onClose();
                 onStartFit();
@@ -439,7 +441,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
             >
               <Zap className="w-3.5 h-3.5 fill-current" />
               <span>{mode === 'aggressive' ? '立即執行強制擬合' : '立即執行標準擬合'}</span>
-            </button>
+            </button>}
           </div>
         </div>
       </div>

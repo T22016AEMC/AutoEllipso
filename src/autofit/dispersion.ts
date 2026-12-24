@@ -8,6 +8,7 @@
  * Each model is a sum of terms; ∂ε/∂p is taken from the one term that holds p (forward difference), so a Jacobian costs
  * one evaluation of a single term per parameter.
  */
+import { cubicBasisWithKnots, cubicKnotVector } from '../models/cubicSpline';
 import { dawson } from '../models/kk';
 import { prepareTaucLorentz } from './taucLorentzPrepared';
 import { HC } from './problem';
@@ -117,6 +118,39 @@ export function genOscModel(kind: OscKind, count: number): EpsModel {
   const fn = OSC_FN[kind]();
   for (let i = 0; i < count; i++) terms.push({ off: 4 + n * i, n, fn });
   return new TermModel(4 + n * count, terms);
+}
+
+/** Types of one term in a mixed model: the three oscillator kinds of Gen-Osc and a free-carrier (Drude) term. */
+export type MixedKind = OscKind | 'drude';
+export const MIXED_PARAMS: Record<MixedKind, number> = { ...OSC_PARAMS, drude: 2 };
+export const MIXED_LABEL: Record<MixedKind, string> = { ...OSC_LABEL, drude: 'Drude' };
+
+/** Free correction of ε (not Kramers–Kronig constrained): δε1(λ), δε2(λ) as open clamped cubic B-splines over the control
+ *  wavelengths `grid` (nm), coefficients [R0 … Rm−1, I0 … Im−1] (src/models/expertMixed.ts, type 'Free B-spline Local Correction'). */
+function freeCorrection(grid: readonly number[]): Term {
+  const locations = [...grid], t = cubicKnotVector(locations), m = locations.length;
+  const fn: TermFn = (E, p, o, out) => {
+    const b = cubicBasisWithKnots(HC / E, t, m);
+    let re = 0, im = 0;
+    for (let j = 0; j < m; j++) { re += b[j] * p[o + j]; im += b[j] * p[o + m + j]; }
+    out[0] = re; out[1] = im;
+  };
+  return { off: 0, n: 2 * m, fn };
+}
+
+/**
+ * Gen-Osc with an own type for every oscillator: x = [ε∞, UV amp, UV energy, IR amp, then the parameters of each oscillator in
+ * turn (Gaussian / Lorentz 3, Tauc-Lorentz 4, Drude 2), then 2·m coefficients of every free correction (grids in nm)].
+ * The terms are those of genOscModel, so a list of one kind is genOscModel(kind, count) exactly.
+ */
+export function mixedOscModel(kinds: readonly MixedKind[], corrections: readonly (readonly number[])[] = []): EpsModel {
+  const terms: Term[] = [{ off: 0, n: 1, fn: constant }, { off: 1, n: 3, fn: poles }];
+  const fns = new Map<MixedKind, TermFn>();
+  const fnOf = (k: MixedKind): TermFn => { let f = fns.get(k); if (!f) { f = k === 'drude' ? drude : OSC_FN[k](); fns.set(k, f); } return f; };
+  let off = 4;
+  for (const k of kinds) { terms.push({ off, n: MIXED_PARAMS[k], fn: fnOf(k) }); off += MIXED_PARAMS[k]; }
+  for (const g of corrections) { const c = freeCorrection(g); terms.push({ ...c, off }); off += c.n; }
+  return new TermModel(off, terms);
 }
 
 /** Drude + 3 Lorentz: x = [ε∞, Drude amp, Drude γ, (a, w0, g) × 3]. */

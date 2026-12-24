@@ -380,6 +380,8 @@ export interface VisualizationSettings {
 }
 
 export interface EllipsometryProject {
+  /** The step-by-step manual fit (src/autofit/manualFit.ts): step results, the mixed oscillator table and the saved candidates. */
+  manualFit?:import('../autofit/manualFit').ManualFitState;
   manualWorkflow?:import('../fitting/manualStages').ManualStageState&{stage:number;candidates:import('../fitting/expertWorkflow').ExpertCandidate[]};
   importWarnings?:string[];
   automaticPartialResults?:{message:string;completedResults:unknown;numericalFailures?:unknown};

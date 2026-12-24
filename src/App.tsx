@@ -674,19 +674,8 @@ function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: Re
         {compute.forwardPending && <span role="status" className="text-amber-300">完整 TMM 重算中；目前 Ψ/Δ 曲線為上一輪。</span>}
         {manualForwardError && <span role="alert" className="text-red-400">{manualForwardError}</span>}
       </div>
-      {manualStage !== null && <div className="ui1-surface workflow-summary" role="status" aria-label="手動擬合進度">
-        手動擬合 · 步驟 {manualStage+1} · {manualProgress
-          ? `迭代 ${manualProgress.iteration} · ${project.fittingConfig.fitObjective==='psiDelta'?'舊 Ψ／Δ 最佳化指標':'手冊 MSE'} ${manualProgress.currentMse.toPrecision(7)} · 最佳值 ${manualProgress.bestMse.toPrecision(7)}`
-          : '準備中…'}
-      </div>}
       <section id="manual-mode-panel" className="mode-panel manual-mode-card" role="tabpanel" aria-labelledby="manual-mode-tab" hidden={mode !== 'manual'}>
-        {manualVisited && <React.Suspense fallback={<p>載入手動分步擬合…</p>}><ExpertFittingPanel project={project} onChange={setProject} disabled={isFitting}
-          onCancel={compute.cancel}
-          onRunStage={async(stage,onProgress)=>{
-            setManualStage(stage);
-            try {await compute.run('manual-stage',stage,undefined,p=>{if('stage' in p){onProgress(p);setManualProgress(p);}});}
-            finally {setManualStage(null);setManualProgress(null);}
-          }}/></React.Suspense>}
+        {manualVisited && <React.Suspense fallback={<p>載入手動分步擬合…</p>}><ExpertFittingPanel project={project} onChange={setProject} disabled={isFitting||compute.busy}/></React.Suspense>}
       </section>
       <section id="automatic-mode-panel" className="mode-panel" role="tabpanel" aria-labelledby="automatic-mode-tab" hidden={mode !== 'automatic'}>
       <div className="fit-context px-4 py-2 text-sm" role="status">
@@ -751,8 +740,8 @@ function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: Re
 
       </section>
 
-      {/* Bottom Status & Optimizer Metrics Bar */}
-      <FittingStatusBottomBar
+      {/* Bottom Status & Optimizer Metrics Bar (not on the step page: it showed an MSE of the untouched start model before any fit; the page has its own) */}
+      {!manualOnly && <FittingStatusBottomBar
         automaticObjective={project.expert?undefined:project.fittingConfig.fitObjective??'ncs'}
         metrics={residualMetrics}
         fittingResult={project.fittingResult}
@@ -763,7 +752,7 @@ function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: Re
         liveParams={liveParams}
         paramHistory={paramHistory}
         activeFitAois={project.fittingConfig.activeFitAois}
-      />
+      />}
 
       {/* Modals */}
       <FittingStrategyModal
@@ -779,6 +768,7 @@ function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: Re
           }))
         }
         onStartFit={handleAutoFit}
+        stepwise={manualOnly}
         isFitting={isFitting}
         substrate={project.substrate}
         ambient={project.ambient}

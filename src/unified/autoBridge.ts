@@ -5,6 +5,7 @@
  * What the auto fit does with a layer is in `layer.auto`. Nothing here changes a calculation: it only builds the engine's
  * options and writes a fit result back into the layers.
  */
+import { filmOptions } from '../autofit/manualFit';
 import { checkLayers } from '../autofit/stack';
 import { genOscIds, genOscTable, isOscModel, MODEL_LABEL, REGISTRY_ID, registryTable, resizeGenOsc, oscCountOf } from '../autofit/layerModels';
 import { HC } from '../autofit/problem';
@@ -125,15 +126,24 @@ export function problemOf(p: EllipsometryProject): string | null {
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 
-export function optionsOf(p: EllipsometryProject): AutofitOptions {
+/** Everything the engine reads except the layers (also the base of the step-by-step manual fit). */
+export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'layers'> {
   const s = settingsOf(p), d = p.experimentData, cfg = p.fittingConfig;
   const lo = d && cfg.fitWavelengthMin !== undefined && cfg.fitWavelengthMin > d.wavelengthMin ? cfg.fitWavelengthMin : null;
   const hi = d && cfg.fitWavelengthMax !== undefined && cfg.fitWavelengthMax < d.wavelengthMax ? cfg.fitWavelengthMax : null;
   const active = cfg.activeFitAois, aois = d && active && active.length && active.length < d.angles.length ? active : null;
   return {
     ...DEFAULT_OPTIONS, transparentMinNm: s.transparentMinNm, fitMinNm: lo, fitMaxNm: hi, aois, nodeSpacingEv: s.nodeSpacingEv, fitAoiShift: s.fitAoiShift,
-    thicknessMinNm: s.thicknessMinNm, thicknessMaxNm: s.thicknessMaxNm, oxideNm: oxideNmOf(p), substrate: substrateSpecOf(p), kkSpline: s.kk || undefined, layers: layerSpecsOf(p),
+    thicknessMinNm: s.thicknessMinNm, thicknessMaxNm: s.thicknessMaxNm, oxideNm: oxideNmOf(p), substrate: substrateSpecOf(p), kkSpline: s.kk || undefined,
   };
+}
+/** Options of the step-by-step manual fit: the project's engine options and the film of its first layer (what the auto page builds for it). */
+export function manualOptionsOf(p: EllipsometryProject): Partial<AutofitOptions> {
+  const l = p.layers[0], a = l ? autoOf(l) : DEFAULT_AUTO_LAYER;
+  return filmOptions(engineOptionsOf(p), l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
+}
+export function optionsOf(p: EllipsometryProject): AutofitOptions {
+  return { ...engineOptionsOf(p), layers: layerSpecsOf(p) };
 }
 
 /** Everything the engine reads, as one string: when it differs from the one of the last fit, the result on screen is old. */

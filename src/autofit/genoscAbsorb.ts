@@ -71,7 +71,7 @@ export function fitGenOscAbsorbing(P: Problem, start: { n: ArrayLike<number>; k:
     const q = boundedLsq({ f: layered.f, jac: layered.jac }, x0, { lb: lbq, ub: ubq, xScale: x0.map(v => Math.max(Math.abs(v), 0.05)), maxNfev: 80, shouldStop: o.shouldStop });
     const nFree = lbq.filter((v, i) => ubq[i] > v).length;
     const mse = layered.mse(q.S, nFree);
-    steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered });
+    steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered, xe: Float64Array.from(bst!.x) });
     o.onStep?.(k, mse);
     if (o.count === null) {
       const i = k - 1;

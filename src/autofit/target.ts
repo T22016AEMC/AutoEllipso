@@ -37,7 +37,7 @@ const mainPeak = (p: Peak[]): Peak | null => (p.length ? p.reduce((a, b) => (b.k
 const onBound = (v: number, lo: number, hi: number) => hi > lo && (Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi)));
 
 /** Expected thickness ± tolerance of a single film → engine options. */
-function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: { lo: number; hi: number } | null } {
+export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: { lo: number; hi: number } | null } {
   if (l.rangeNm) {
     const [lo, hi] = l.rangeNm;
     if (!(lo > 0 && hi >= lo)) throw new Error('膜厚範圍要是 0 < 下限 ≤ 上限。');
