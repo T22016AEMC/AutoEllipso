@@ -360,7 +360,7 @@ export function materialAccuracy(m: Material, minPoints = MIN_POINTS_FOR_THICKNE
     }
     if (per.length) {
       acc.sheets = { rmse: Math.sqrt(se / n), max: mx, baselineRmse: Math.sqrt(bse / n), perSheet: per };
-      if (acc.sheets.rmse > acc.sheets.baselineRmse) { acc.thicknessEnabled = false; acc.reason = `逐片交叉驗證的誤差 RMSE ${acc.sheets.rmse.toFixed(2)} nm 比基準誤差（以其他片平均預測）（${acc.sheets.baselineRmse.toFixed(2)} nm）還大：此校正模型的膜厚校正不可靠，已停用。`; }
+      if (acc.sheets.rmse > acc.sheets.baselineRmse) { acc.thicknessEnabled = false; acc.reason = `逐片交叉驗證的誤差 RMSE ${acc.sheets.rmse.toFixed(2)} nm 比基準誤差（以其他片平均預測）${acc.sheets.baselineRmse.toFixed(2)} nm 還大：此校正模型的膜厚校正不可靠，已停用。`; }
     }
   }
   return acc;

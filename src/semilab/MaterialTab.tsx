@@ -100,7 +100,7 @@ export default function MaterialTab({ materials, activeId, storageFailed, onActi
               </tbody>
             </table>
             {acc.sheets && (
-              <table className="sl-table" style={{ marginTop: 8 }}><thead><tr><th>拿掉的片</th><th>點數</th><th>RMSE (nm)</th><th>最大 (nm)</th><th>基準誤差 (nm)</th></tr></thead>
+              <table className="sl-table" style={{ marginTop: 8 }}><thead><tr><th>逐片驗證時留出的片</th><th>點數</th><th>RMSE (nm)</th><th>最大 (nm)</th><th>基準誤差 (nm)</th></tr></thead>
                 <tbody>{acc.sheets.perSheet.map(p => <tr key={p.label}><td>{p.label}</td><td>{p.n}</td><td>{p.rmse.toFixed(2)}</td><td>{p.max.toFixed(2)}</td><td>{p.baselineRmse.toFixed(2)}</td></tr>)}</tbody></table>
             )}
           </section>

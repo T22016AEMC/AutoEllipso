@@ -30,8 +30,8 @@ export function AccuracyBanner({ acc, name, compact }: { acc: Accuracy; name: st
         校正模型「{name}」：{acc.sets} 組、{acc.points} 點
         {acc.thicknessRangeNm && <>；膜厚涵蓋 {nm1(acc.thicknessRangeNm[0])}～{nm1(acc.thicknessRangeNm[1])} nm</>}
         {acc.sheets
-          ? <>；<strong>逐片交叉驗證RMSE {nm1(acc.sheets.rmse)} nm、最大 {nm1(acc.sheets.max)} nm</strong>（基準誤差（以其他片平均預測）：{nm1(acc.sheets.baselineRmse)} nm）</>
-          : p && <>；逐點交叉驗證 RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm（基準誤差（以平均值預測）：{nm1(p.baselineRmse)} nm）</>}
+          ? <>；<strong>逐片交叉驗證 RMSE {nm1(acc.sheets.rmse)} nm、最大 {nm1(acc.sheets.max)} nm</strong>；基準誤差（以其他片平均預測）{nm1(acc.sheets.baselineRmse)} nm</>
+          : p && <>；逐點交叉驗證 RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm；基準誤差（以平均值預測）{nm1(p.baselineRmse)} nm</>}
       </div>
       {!compact && acc.sheets && p && <div className="sl-muted">同片逐點交叉驗證（參考）：RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm。</div>}
       {!acc.thicknessEnabled && <div className="sl-errbox" data-testid="sl-thickness-disabled">{acc.reason}</div>}

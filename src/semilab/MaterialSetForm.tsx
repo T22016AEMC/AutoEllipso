@@ -68,7 +68,7 @@ export function MaterialSetForm({ target, materials, onChange, fit, onDone, onCa
     const { file, skipped } = postFileFromFit(fit.sites);
     if (!file.sites.length) { setMsgs([{ kind: 'error', text: 'Ψ/Δ 擬合頁沒有可用的擬合結果（需成功擬合、且有 X、Y）。' }]); return; }
     setPost({ name: 'Ψ/Δ 擬合結果（程式）', file, source: 'program', phaseType: fit.phaseType });
-    setMsgs([{ kind: 'info', text: `用 Ψ/Δ 擬合結果當SEA 重新擬合值（Refit）：${file.sites.length} 點（來源：程式擬合，不是 SEA）${skipped.length ? `；略過 ${skipped.length} 點（${compactRanges(skipped.map(s => s.no))}）` : ''}。` }]);
+    setMsgs([{ kind: 'info', text: `用 Ψ/Δ 擬合結果當 SEA 重新擬合值（Refit）：${file.sites.length} 點（來源：程式擬合，不是 SEA）${skipped.length ? `；略過 ${skipped.length} 點（${compactRanges(skipped.map(s => s.no))}）` : ''}。` }]);
   };
 
   const built = useMemo(() => {
@@ -121,7 +121,7 @@ export function MaterialSetForm({ target, materials, onChange, fit, onDone, onCa
         </div>
       </div>
       <div className="sl-muted" style={{ marginTop: 6 }} data-testid={`${testId}-slots`}>
-        {fit && <> <button className="sl-linkbtn" disabled={!fit.sites.some(s => s.fit?.ok)} onClick={useFit} title="用 Ψ/Δ 擬合分頁的結果當SEA 重新擬合值（Refit）（標示為程式擬合，不是 SEA）">改用 Ψ/Δ 擬合結果當SEA 重新擬合值（Refit）</button></>}
+        {fit && <> <button className="sl-linkbtn" disabled={!fit.sites.some(s => s.fit?.ok)} onClick={useFit} title="用 Ψ/Δ 擬合分頁的結果當 SEA 重新擬合值（Refit）（標示為程式擬合，不是 SEA）">改用 Ψ/Δ 擬合結果當 SEA 重新擬合值（Refit）</button></>}
       </div>
       {built?.error && <div className="sl-errbox">{built.error}</div>}
       {b && (
@@ -147,7 +147,7 @@ export function MaterialSetForm({ target, materials, onChange, fit, onDone, onCa
       <div className="sl-buttons" style={{ marginTop: 8 }}>
         <button id={`${testId}-commit`} className="primary" disabled={!b || !b.set.points.length || built!.problems.length > 0 || (!adding && !materialName)} onClick={commit}>{adding ? '加入這個校正樣品' : '建立校正模型'}</button>
         {onCancel && <button onClick={onCancel}>取消</button>}
-        {(!b || (!adding && !materialName)) && <span className="sl-muted">{!pre && !post ? '放入兩個檔後才能' + (adding ? '加入' : '建立') : !pre ? '還缺機台量測值（Recipe）' : !post ? '還缺SEA 重新擬合值（Refit）' : '請填校正模型名稱'}</span>}
+        {(!b || (!adding && !materialName)) && <span className="sl-muted">{!pre && !post ? '放入兩個檔後才能' + (adding ? '加入' : '建立') : !pre ? '還缺機台量測值（Recipe）' : !post ? '還缺 SEA 重新擬合值（Refit）' : '請填校正模型名稱'}</span>}
       </div>
       {msgs.length > 0 && <ul className="sl-notes" role="status">{msgs.map((m, i) => <li key={i} className={m.kind === 'info' ? undefined : m.kind}>{m.text}</li>)}</ul>}
     </div>

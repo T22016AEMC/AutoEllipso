@@ -14,8 +14,8 @@ import { MeasuredData, MeasuredPoint } from './types';
 export type FileKind = 'efit' | 'prefit' | 'efitNk' | 'nkTable' | 'psiDelta' | 'numeric' | 'materialJson' | 'stateJson' | 'image' | 'unknown';
 
 export const FILE_KIND_LABEL: Record<FileKind, string> = {
-  efit: 'SEA 擬合結果 E-FIT（SEA 重新擬合值（Refit））',
-  prefit: '機台匯出的機台量測值（Recipe）CSV',
+  efit: 'SEA 重新擬合值（Refit，-E-FIT.csv）',
+  prefit: '機台量測值（Recipe CSV）',
   efitNk: 'E-FIT-NK（n/k）檔',
   nkTable: 'n/k 檔（波長、n、k）',
   psiDelta: 'Ψ/Δ 量測檔',
@@ -28,13 +28,13 @@ export const FILE_KIND_LABEL: Record<FileKind, string> = {
 
 /** What each import expects, as said in the wrong-file message ("請改用 …"). */
 export const EXPECTED_LABEL: Record<'efit' | 'prefit' | 'psiDelta' | 'nk' | 'materialJson' | 'image' | 'beforeAfter', string> = {
-  efit: 'E-FIT.csv（SEA 擬合結果，檔名通常以 -E-FIT.csv 結尾）',
-  prefit: '機台匯出的機台量測值（Recipe）CSV（含 Thickness [nm]、Goodness Of Fit 欄）',
+  efit: 'E-FIT.csv（SEA 重新擬合值，檔名通常以 -E-FIT.csv 結尾）',
+  prefit: '機台量測值（Recipe CSV，含 Thickness [nm]、Goodness Of Fit 欄）',
   psiDelta: 'Ψ/Δ 量測檔（CSV：波長或能量、Ψ、Δ，可有 AOI、site 欄）',
   nk: 'n/k 檔（波長、n、k）',
   materialJson: '本頁「匯出模型檔」存下的 .json',
   image: 'SEA 畫面截圖（PNG／JPG）',
-  beforeAfter: '機台量測值（Recipe）（機台 CSV）與 SEA 重新擬合值（Refit）（-E-FIT.csv）兩個檔',
+  beforeAfter: '機台量測值（Recipe CSV）與 SEA 重新擬合值（-E-FIT.csv）兩個檔',
 };
 
 export interface Classified { kind: FileKind; detail: string; sea?: SeaFitFile; seaError?: string }
@@ -213,7 +213,7 @@ export function pairBeforeAfter(files: readonly { name: string; text: string }[]
   const pre = c.filter(x => x.c.kind === 'prefit'), post = c.filter(x => x.c.kind === 'efit');
   if (pre.length !== 1 || post.length !== 1) {
     const both = c[0].c.kind;
-    throw new Error(`兩個檔都是${FILE_KIND_LABEL[both]}；需要一個機台量測值（Recipe）（${EXPECTED_LABEL.prefit}）和一個SEA 重新擬合值（Refit）（${EXPECTED_LABEL.efit}）。`);
+    throw new Error(`兩個檔都是${FILE_KIND_LABEL[both]}；需要一個${EXPECTED_LABEL.prefit}和一個${EXPECTED_LABEL.efit}。`);
   }
   return { pre: { name: pre[0].f.name, file: pre[0].c.sea! }, post: { name: post[0].f.name, file: post[0].c.sea! } };
 }

@@ -201,7 +201,7 @@ if (!only || only === 'FG') {
   // G downloads: marked, never an SEA file; fixed thickness (the value the fit printed) gives a normal result again
   {
     const nk = nkCsv(g), pd = psiDeltaCsv(g), sm = summaryText(g, { fileName: 'x' });
-    fg.push({ id: 'G-downloads-marked', ok: nk.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && pd.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && nk.split('\r\n')[1] === 'Wavelength (nm),n,k' && sm.includes('膜厚：無法決定'),
+    fg.push({ id: 'G-downloads-marked', ok: nk.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && pd.split('\r\n')[0] === UNDETERMINED_CSV_NOTE && nk.split('\r\n')[1] === 'Wavelength (nm),n,k' && sm.includes('膜厚：無法唯一決定，僅供參考'),
       detail: `n/k 第一行「${nk.split('\r\n')[0]}」、Ψ/Δ 第一行「${pd.split('\r\n')[0]}」` });
     const gf = autofit(se.points, { fixedThicknessNm: Math.round(g.thicknessNm) });
     const nkF = nkCsv(gf), pdF = psiDeltaCsv(gf);
@@ -223,7 +223,7 @@ if (only !== 'FG') for (const [id, pts] of [['A-3aoi', measured], ['A-single', s
   // main peak = highest k, listed first in the summary; a normal result's CSVs carry no note
   const byH = peaksByHeight(r.peaks), sm = summaryText(r, { fileName: 'x' }).split('\r\n').find(l => l.startsWith('k 峰：')) ?? '';
   const okP = byH.length > 0 && byH.every((p, i) => i === 0 || p.k <= byH[i - 1].k) && byH[0].k === Math.max(...r.peaks.map(p => p.k))
-    && sm.startsWith(`k 峰：${byH[0].wavelengthNm.toFixed(1)} nm（k = ${byH[0].k.toFixed(4)}，主峰）`) && (sm.match(/主峰/g) ?? []).length === 1
+    && sm.startsWith(`k 峰：${byH[0].wavelengthNm.toFixed(1)} nm（k = ${byH[0].k.toFixed(4)}，主要吸收峰）`) && (sm.match(/主要吸收峰/g) ?? []).length === 1
     && nkCsv(r).startsWith('Wavelength (nm),n,k\r\n') && psiDeltaCsv(r).startsWith('Wavelength (nm),AOI (deg)');
   console.log(`${okP ? 'pass  ' : 'FAIL  '} ${(id + '-main-peak').padEnd(24)}${sm}`);
   if (!okP) process.exitCode = 1;

@@ -183,7 +183,7 @@ export default function BeforeAfterTab({ materials, activeId, onActive, onChange
               {estimate && estimate.skipped.length > 0 && <li className="warn">略過 {estimate.skipped.length} 點（缺少必要欄位）。</li>}
               {notes.filter(n => n.kind !== 'error').map((n, i) => <li key={i} className={n.kind === 'info' ? undefined : n.kind}>{n.text}</li>)}
             </ul>
-            {view === 'estimate' && <div className="sl-muted" style={{ marginTop: 6, fontSize: 11 }}>n/k：Lorentz[2] 的 E0、Γ 與 Eps_inf 是校正模型所有SEA 重新擬合值（Refit）的平均，不是該點的值；膜厚誤差是 95% 預測區間，且不小於逐點交叉驗證 RMSE 的 2 倍。</div>}
+            {view === 'estimate' && <div className="sl-muted" style={{ marginTop: 6, fontSize: 11 }}>n/k：Lorentz[2] 的 E0、Γ 與 Eps_inf 是校正模型所有 SEA 重新擬合值（Refit）的平均，不是該點的值；膜厚誤差是 95% 預測區間，且不小於逐點交叉驗證 RMSE 的 2 倍。</div>}
           </details>
         </section>
       )}

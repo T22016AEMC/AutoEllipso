@@ -647,7 +647,7 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
           <tbody>
             {(shown ? shown.params : refs.map(r => ({ ...r, start: r.value, sigma2: null as number | null, atBound: false }))).map(p => (
               <tr key={p.id} data-testid={`sl-param-${p.label}`}>
-                <td>{p.label}</td><td>{p.unit || '—'}</td><td>{fmt(p.start, 8)}</td><td>{fmt(refs.find(r => r.id === p.id)?.value ?? p.value, 8)}</td>
+                <td>{p.id === 'aoiShift' ? '入射角偏移（Angle Offset）' : p.label}</td><td>{p.unit || '—'}</td><td>{fmt(p.start, 8)}</td><td>{fmt(refs.find(r => r.id === p.id)?.value ?? p.value, 8)}</td>
                 <td>{p.fitted ? fmt(p.sigma2, 3) : '—'}</td><td>{p.fitted ? (p.atBound ? '擬合（貼邊界）' : '擬合') : '固定'}</td>
               </tr>
             ))}
