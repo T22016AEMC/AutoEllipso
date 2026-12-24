@@ -17,6 +17,8 @@ import { makeGrid } from './spline';
 
 export const KK_SPACINGS_EV = [0.05, 0.06, 0.07, 0.1] as const;
 export const KK_DLIM = 0.2;
+/** Widths (eV) of the fixed-width Drude terms of the `absorbing` option: absorption that continues below the measured range. */
+export const KK_DRUDE_WIDTHS_EV = [0.05, 0.2, 0.5, 1, 2, 4] as const;
 
 export interface KkRun {
   d: number; S: number; mse: number; dE: number; nodes: number; freeNodes: number;
@@ -41,14 +43,14 @@ function cubic(s: number): number {
 }
 
 export function runKkSpline(P: Problem, start: { n: ArrayLike<number>; k: ArrayLike<number>; d: number }, dE: number, transparentMinNm: number,
-  o: { shouldStop?: () => boolean; dBounds?: readonly [number, number] | null; fixedD?: number | null } = {}): KkRun {
+  o: { shouldStop?: () => boolean; dBounds?: readonly [number, number] | null; fixedD?: number | null; absorbing?: boolean } = {}): KkRun {
   const E = P.E, nw = E.length, G = makeGrid(E, dE), K = G.K, h = G.h, lo = G.e0, hi = G.e0 + G.m * G.h;
   // bases without any weight in the transparent region are free; the others stay at 0
   const free: number[] = [];
   const touched = new Uint8Array(K);
   for (let w = 0; w < nw; w++) if (P.wl[w] >= transparentMinNm) for (let b = 0; b < 4; b++) if (G.val[4 * w + b] > 1e-9) touched[G.first[w] + b] = 1;
   for (let j = 0; j < K; j++) if (!touched[j]) free.push(j);
-  const nf = free.length;
+  const nb = free.length, G_D: readonly number[] = o.absorbing ? KK_DRUDE_WIDTHS_EV : [], nf = nb + G_D.length;
   const col = new Int32Array(K).fill(-1); free.forEach((j, i) => { col[j] = i; });
   // C2: ε2 of each free basis at every data energy
   const C2 = new Float64Array(nw * nf);
@@ -76,6 +78,8 @@ export function runKkSpline(P: Problem, start: { n: ArrayLike<number>; k: ArrayL
   const C1 = new Float64Array(nw * nf), rowTmp = new Float64Array(nf);
   for (let w = 0; w < nw; w++) { hilbertRow(E[w], rowTmp); C1.set(rowTmp, w * nf); }
 
+  for (let w = 0; w < nw; w++) G_D.forEach((g, i) => { const e = E[w], D = e * e + g * g; C1[w * nf + nb + i] = -1 / D; C2[w * nf + nb + i] = g / (e * D); });
+
   // start: ε2 coefficients from the B-spline ε2, then ε∞ and the two poles from the rest of ε1
   const e1t = new Float64Array(nw), e2t = new Float64Array(nw);
   for (let i = 0; i < nw; i++) { const n = start.n[i], k = start.k[i]; e1t[i] = n * n - k * k; e2t[i] = 2 * n * k; }
@@ -97,7 +101,9 @@ export function runKkSpline(P: Problem, start: { n: ArrayLike<number>; k: ArrayL
   const x0 = Float64Array.from([d0, clip(p[0], 0.3, 5), clip(p[1], 0.01, 900), Eu0, clip(p[2], 1e-4, 4), ...c0]);
   let dLo = d0 * (1 - KK_DLIM), dHi = d0 * (1 + KK_DLIM);
   if (o.fixedD != null) { dLo = dHi = o.fixedD; } else if (o.dBounds) { dLo = Math.max(dLo, o.dBounds[0]); dHi = Math.min(dHi, o.dBounds[1]); if (dLo > dHi) dLo = dHi = clip(d0, o.dBounds[0], o.dBounds[1]); }
-  const lb = [dLo, 0.2, 0, hi + 0.2, 0, ...new Array(nf).fill(0)], ub = [dHi, 6, 1000, 20, 5, ...new Array(nf).fill(60)];
+  const lb = [dLo, 0.2, 0, hi + 0.2, 0, ...new Array(nf).fill(0)];
+  // absorbing: wider limits (ε∞ ≤ 10, poles up to 2000 / 200, coefficients ≤ 300, Drude amplitudes ≤ 2000); otherwise the original limits
+  const ub = o.absorbing ? [dHi, 10, 2000, 20, 200, ...new Array(nb).fill(300), ...new Array(G_D.length).fill(2000)] : [dHi, 6, 1000, 20, 5, ...new Array(nf).fill(60)];
   const NAMES = ['膜厚', 'ε∞', 'UV 極點振幅', 'UV 極點能量', 'IR 極點振幅'];
 
   const model: EpsModel = {
@@ -144,6 +150,7 @@ export function runKkSpline(P: Problem, start: { n: ArrayLike<number>; k: ArrayL
     for (let jj = 0; jj < nf; jj++) a += rowA[jj] * xe[4 + jj];
     const s = Math.min(G.m - 1, Math.max(0, Math.floor((e - lo) / h)));
     for (let t = 0; t < 4; t++) { const c = col[s + t]; if (c >= 0) b += baseAt(e, s + t) * xe[4 + c]; }
+    G_D.forEach((g, i) => { const D = e * e + g * g, c = xe[4 + nb + i]; a -= c / D; b += c * g / (e * D); });   // Drude terms (none unless `absorbing`)
     return nkOfEps(a, b)[1];
   };
   const atBounds: KkRun['atBounds'] = [];

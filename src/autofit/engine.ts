@@ -17,6 +17,7 @@ import { KkCheck, kkDeviation, maxJump } from './reliability';
 import { runSpline, splineAt, SplineRun, Stopped } from './spline';
 import { fminbound } from './fminbound';
 import { findPeaks } from './peaks';
+import { runAbsorbingScan } from './absorbScan';
 import { AutofitOptions, AutofitProgress, AutofitResult, AutofitWarning, DEFAULT_OPTIONS, PsiDeltaPoint } from './types';
 
 export const SETTINGS: readonly (readonly [number, number])[] = [[10, 0.05], [5, 0.05], [20, 0.05], [10, 0.07], [10, 0.1]];
@@ -35,7 +36,11 @@ export const NO_TRANSPARENT_MESSAGE = '找不到透明區，此膜可能全波�
 const atBound = (c: CauchyResult) => c.A <= CAUCHY_A_BOUNDS[0] + 1e-3 || c.A >= CAUCHY_A_BOUNDS[1] - 1e-3;
 const cauchyBad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || atBound(c);
 
-export interface Hooks { onProgress?: (p: AutofitProgress) => void; shouldStop?: () => boolean }
+export interface Hooks {
+  onProgress?: (p: AutofitProgress) => void; shouldStop?: () => boolean;
+  /** Single film, thickness free, no transparent region: scan the thickness instead of assuming k = 0 (absorbScan.ts). Set by runAutofit; a direct autofit() call keeps the old behaviour. */
+  absorbingScan?: boolean;
+}
 
 interface Candidate { run: SplineRun; source: string; kk: KkCheck }
 
@@ -57,7 +62,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   const cauchyFit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, dBounds);
   let cauchy0 = cauchyFit(tr);
   if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
-  let thicknessUndetermined = false;
+  let thicknessUndetermined = false, fullBand = false;
   if (cauchyBad(cauchy0)) {
     const first = cauchy0;
     let fixed = false;
@@ -73,8 +78,11 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     if (fixed) notes.push(`${why}，透明區已自動改為 ≥ ${tr} nm（柯西 MSE ${cauchy0.mse.toFixed(1)}）。`);
     else if (fixedD) {
       // known thickness: no transparent region is needed, k is free at every wavelength
-      cauchy0 = first; tr = wMax + 1;
-      notes.push(`${why}，改用更長波長仍不成立；已使用固定膜厚 ${fixedD} nm，所有波長的 k 都放開。`);
+      cauchy0 = first; tr = wMax + 1; fullBand = !!hooks.absorbingScan;
+      notes.push(`${why}，改用更長波長仍不成立；已使用固定膜厚 ${+fixedD.toFixed(3)} nm，所有波長的 k 都放開。`);
+    } else if (hooks.absorbingScan) {
+      // the transparent region is only a way to find a start: scan the thickness instead (absorbScan.ts)
+      return runAbsorbingScan(P, opt, hooks, { t0, notes: [...notes, `${why}，改用更長波長（最多 +500 nm）仍不成立。`] });
     } else {
       cauchy0 = first; thicknessUndetermined = true;
       warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: `${why}，改用更長波長（最多 +500 nm）仍不成立。下方膜厚與 n/k 只是在此假設下的數值，不能當成結果。若已知膜厚，請在層結構填預計膜厚並把容許 ± 設為 0（固定膜厚）。若有兩層以上，請在上方加入層。` });
@@ -201,5 +209,6 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     kk: { maxDevN: kk.maxDevN, rmsDevN: kk.rmsDevN, consistent: consistent(chosen), checked: kk.checked },
     maxJumpN: jump,
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: opt,
+    ...(fullBand ? { fullBandAbsorbing: true } : {}),
   };
 }

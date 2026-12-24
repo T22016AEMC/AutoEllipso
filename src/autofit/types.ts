@@ -133,8 +133,32 @@ export interface AutofitResult {
   stack?: StackInfo;
   /** Main page: the fitted layers (thickness and parameters) of the best solution, top → bottom. */
   layerFits?: LayerFit[];
+  /** Single film that absorbs over the whole range: the thickness scan (absent otherwise). */
+  scan?: ThicknessScan;
+  /** The Cauchy step found no transparent region (thickness scanned or fixed): k is free at every wavelength. */
+  fullBandAbsorbing?: boolean;
   /** B-spline with KK on: every node spacing tried. */
   kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
+}
+
+/** Thickness scan of a film that absorbs over the whole range (absorbScan.ts). */
+export interface ThicknessScan {
+  /** Scanned thickness range (nm) and where it came from: the layer's own limits or the default 5–250 nm. */
+  rangeNm: [number, number];
+  rangeSource: 'user' | 'default';
+  /** MSE of each scanned thickness (thickness fixed, KK B-spline, subsampled wavelengths), ascending thickness. */
+  curve: { thicknessNm: number; mse: number }[];
+  minMse: number;
+  /** Scanned thickness with the lowest MSE (the final fit starts here). */
+  bestNm: number;
+  /** Thickness intervals with MSE ≤ goodRatio × minMse (adjacent points merged; there may be several). */
+  intervals: { loNm: number; hiNm: number }[];
+  goodRatio: number;
+  /** Thickness of the reported result. */
+  adoptedNm: number;
+  /** Every n-th wavelength was used in the scan; node spacing (eV) of the scan. */
+  subsample: number;
+  nodeSpacingEv: number;
 }
 
 export interface GenOscInfo {
