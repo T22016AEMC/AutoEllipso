@@ -8,6 +8,8 @@ export interface ChartSeries {
   kind: 'line' | 'points';
   axis?: 'left' | 'right';
   dash?: string;
+  /** Legend mark: 'dot' for measured points (default: a bar / dashed bar as before). */
+  legend?: 'dot';
 }
 
 interface Props {
@@ -86,7 +88,7 @@ export function SemilabChart({ title, testId, series, xDomain, yDomain, yRightDo
         <text transform={`translate(14 ${m.t + ph / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="#1F2D33">{yLabel}</text>
         {hasRight && <text transform={`translate(${W - 8} ${m.t + ph / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="#6d28d9">{yRightLabel}</text>}
       </svg>
-      <ul className="sl-legend">{series.map(s => <li key={s.name}><i style={{ background: s.color, borderTop: s.dash ? `2px dashed ${s.color}` : undefined, height: s.dash ? 0 : 3 }} />{s.name}</li>)}</ul>
+      <ul className="sl-legend">{series.map(s => <li key={s.name}><i className={s.legend === 'dot' ? 'dot' : undefined} style={s.legend === 'dot' ? { background: s.color } : { background: s.color, borderTop: s.dash ? `2px dashed ${s.color}` : undefined, height: s.dash ? 0 : 3 }} />{s.name}</li>)}</ul>
     </figure>
   );
 }

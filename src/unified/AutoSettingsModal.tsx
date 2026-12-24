@@ -8,13 +8,13 @@ import { isOscModel } from '../autofit/layerModels';
 import { parseCsv, toNumber } from '../semilab/csv';
 import { DropZone } from '../semilab/DropZone';
 import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
-import { autoOf, AUTO_DEFAULTS, defaultOxide, resetSettings, settingsOf, transparentWarning } from './autoBridge';
+import { autoOf, AUTO_DEFAULTS, defaultOxide, layerHasRange, resetSettings, settingsOf, transparentWarning } from './autoBridge';
 
 const SPACINGS = [0.03, 0.05, 0.06, 0.07, 0.1, 0.15];
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs w-24';
 
-function N({ value, onCommit, label, w = 'w-24', allowBlank }: { value: number | undefined; onCommit: (v: number | undefined) => void; label: string; w?: string; allowBlank?: boolean }) {
-  return <input type="number" step="any" aria-label={label} className={`${field} ${w}`} value={value === undefined || !Number.isFinite(value) ? '' : Number(value.toPrecision(9))}
+function N({ value, onCommit, label, w = 'w-24', allowBlank, disabled }: { value: number | undefined; onCommit: (v: number | undefined) => void; label: string; w?: string; allowBlank?: boolean; disabled?: boolean }) {
+  return <input type="number" step="any" aria-label={label} disabled={disabled} className={`${field} ${w}${disabled ? ' opacity-50' : ''}`} value={value === undefined || !Number.isFinite(value) ? '' : Number(value.toPrecision(9))}
     onChange={e => { if (e.target.value === '') { if (allowBlank) onCommit(undefined); return; } const v = e.target.valueAsNumber; if (Number.isFinite(v)) onCommit(v); }} />;
 }
 const Row = ({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) =>
@@ -30,6 +30,8 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
   const splineUsed = single && !userStart && (m === 'auto' || isOscModel(m) || m === 'sellmeier' || m === 'drude' || m === 'multi_oscillator' || m === 'custom');
   const kkUsed = single && m === 'auto';
   const tw = transparentWarning(project);
+  // a layer with its own lower and upper limit already says where to look: the range here would be a second, conflicting setting
+  const rangeLocked = project.layers.length > 0 && project.layers.every(layerHasRange);
   const oxide = project.substrate.oxide?.enabled ? project.substrate.oxide.thicknessNm : 0;
   const loadSubstrate = async (files: File[]) => {
     setSubErr(null);
@@ -64,10 +66,11 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
             <N value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
             {tw && <span role="alert" data-testid="transparent-warning" className="text-amber-300">⚠ {tw}</span>}
           </Row>
-          <Row title="膜厚搜尋範圍 (nm)" hint="只決定「自動掃描」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「自動掃描」的層有用。">
-            <N value={s.thicknessMinNm} label="膜厚搜尋下限 (nm)" onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
+          <Row title="膜厚搜尋範圍 (nm)" hint={rangeLocked ? '要改範圍，請到該層的膜厚欄位（下限與上限）。' : '只決定「自動掃描」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「自動掃描」的層有用。'}>
+            <N value={s.thicknessMinNm} label="膜厚搜尋下限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
             <span>–</span>
-            <N value={s.thicknessMaxNm} label="膜厚搜尋上限 (nm)" onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
+            <N value={s.thicknessMaxNm} label="膜厚搜尋上限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
+            {rangeLocked && <span className="text-cyan-300" data-testid="range-locked">已使用該層填的範圍{project.layers.length === 1 ? `（${project.layers[0].thicknessMin}–${project.layers[0].thicknessMax} nm）` : ''}</span>}
           </Row>
           <Row title="B-spline 解析度（節點間距）" hint={<>「自動」會試數種間距取 MSE 最低的。你指定的間距若讓 MSE 偏高，結果裡會建議改回「自動」。{!splineUsed && <span className="text-amber-300">　目前的結構（{single ? (userStart ? '使用我的設定' : '這個模型') : '多層'}）用不到 B-spline。</span>}</>}>
             <select aria-label="B-spline 節點間距" value={s.nodeSpacingEv ?? ''} onChange={e => set({ nodeSpacingEv: e.target.value ? Number(e.target.value) : null })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs">

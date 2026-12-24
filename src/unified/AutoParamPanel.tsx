@@ -11,7 +11,7 @@ import { materialRegistry } from '../materialRegistry/materialRegistry';
 import { modelRegistry } from '../modelRegistry/registry';
 import { parseCsv, toNumber } from '../semilab/csv';
 import type { AutoLayerSettings, EllipsometryProject, Layer, ParameterValue, Substrate } from '../types/ellipsometry';
-import { autoOf, defaultOxide, hasTable, layerWithModel, onBound, toParamValues } from './autoBridge';
+import { autoOf, defaultOxide, hasTable, layerWithModel, onBound, opticalFixed, releaseOptical, toParamValues } from './autoBridge';
 
 const MODEL_HINT: Record<ModelKey, string> = {
   auto: '單層：B-spline（再依設定開 KK）。多層：Drude + 3 個 Lorentz。',
@@ -75,7 +75,8 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
   const params = Object.values(layer.parameters);
   const edit = (next: Layer) => onUpdateLayer(table ? setAuto({ start: 'user' }, next) : next);   // any edit of a value = 使用我的設定
   const setParam = (id: string, patch: Partial<ParameterValue>) => edit({ ...layer, parameters: { ...layer.parameters, [id]: { ...layer.parameters[id], ...patch } } });
-  const setThickness = (patch: Partial<Layer>) => onUpdateLayer(user || !table ? { ...layer, ...patch } : setAuto({ start: 'user' }, { ...layer, ...patch }));
+  // the thickness range of an automatic start is the range of the search, not a model value: typing it keeps the start 自動
+  const setThickness = (patch: Partial<Layer>) => onUpdateLayer({ ...layer, ...patch });
   const count = isOscModel(m) ? oscCountOf(m, params) : 0;
 
   const changeModel = (key: ModelKey) => onUpdateLayer(layerWithModel(layer, key, a.oscCount, emax));
@@ -153,6 +154,11 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           </div>}
         </div>
 
+        {opticalFixed(layer) && <div className="uf-fixed-note" role="status" data-testid="optical-fixed-note">
+          <span>{layer.thicknessFit ? '折射率已固定，只會擬合膜厚' : '折射率與膜厚都已固定，沒有可擬合的參數'}</span>
+          <button type="button" data-testid="release-fit" onClick={() => onUpdateLayer(releaseOptical(layer))} className="rounded border border-amber-700 bg-white text-amber-900" title={layer.parameters.A ? '把 A、B 的擬合開關打開' : '把這一層所有參數的擬合開關打開'}>放開擬合</button>
+        </div>}
+
         {/* thickness */}
         <div className="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700 space-y-2" data-testid="thickness-box">
           <div className="flex items-center justify-between"><span className="font-semibold text-slate-100">薄膜厚度 (d) <span className="text-slate-400 font-mono text-[11px]">nm</span></span>
@@ -174,18 +180,20 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
             <span>色散模型參數 (Model Parameters)</span><span className="font-mono text-[11px]">{params.length} 個參數{isOscModel(m) ? `、${count} 個振子` : ''}</span>{open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
           </button>
           <div id="model-parameter-fields" hidden={!open} className="space-y-2">
-            <div className="overflow-x-auto"><table className="w-full text-[11px]" data-testid="param-table">
-              <thead><tr className="text-slate-500 text-left"><th>參數</th><th>當前值</th><th>初始值</th><th>下限</th><th>上限</th><th>擬合</th></tr></thead>
-              <tbody>{params.map(q => { const b = q.fit ? onBound(q.current, q.min, q.max) : null; return (
-                <tr key={q.id} data-testid="param-row" data-param={q.id} className={b ? 'bg-amber-950/30' : ''}>
-                  <td className="pr-1 text-slate-200 whitespace-nowrap" title={q.name}>{q.name}{b && <span className="ml-1 text-amber-300">（停在{b === 'min' ? '下限' : '上限'}）</span>}</td>
-                  <td><Num value={q.current} label={`${q.id} 當前值`} onChange={v => setParam(q.id, { current: v })}  /></td>
-                  <td><Num value={q.initial} label={`${q.id} 初始值`} onChange={v => setParam(q.id, { initial: v })}  /></td>
-                  <td><Num value={q.min} label={`${q.id} 下限`} onChange={v => setParam(q.id, { min: v })}  /></td>
-                  <td><Num value={q.max} label={`${q.id} 上限`} onChange={v => setParam(q.id, { max: v })}  /></td>
-                  <td><input type="checkbox" aria-label={`${q.id} 擬合`} checked={q.fit} onChange={e => setParam(q.id, { fit: e.target.checked })} /></td>
-                </tr>); })}</tbody>
-            </table></div>
+            {/* one block per parameter: the full name (with its unit) and the bound tag on top, the five entries under it, so nothing covers the name */}
+            <div className="param-list text-[11px]" data-testid="param-table">
+              {params.map(q => { const b = q.fit ? onBound(q.current, q.min, q.max) : null; return (
+                <div key={q.id} data-testid="param-row" data-param={q.id} className={`param-item${b ? ' at-bound' : ''}`}>
+                  <div className="param-name text-slate-200"><span title={q.name}>{q.name}</span>{b && <span className="bound-tag" data-testid="param-bound">（停在{b === 'min' ? '下限' : '上限'}）</span>}</div>
+                  <div className="param-fields">
+                    <div><span className="cap">當前值</span><Num value={q.current} label={`${q.id} 當前值`} onChange={v => setParam(q.id, { current: v })} /></div>
+                    <div><span className="cap">初始值</span><Num value={q.initial} label={`${q.id} 初始值`} onChange={v => setParam(q.id, { initial: v })} /></div>
+                    <div><span className="cap">下限</span><Num value={q.min} label={`${q.id} 下限`} onChange={v => setParam(q.id, { min: v })} /></div>
+                    <div><span className="cap">上限</span><Num value={q.max} label={`${q.id} 上限`} onChange={v => setParam(q.id, { max: v })} /></div>
+                    <div className="fit-cell"><input type="checkbox" aria-label={`${q.id} 擬合`} checked={q.fit} onChange={e => setParam(q.id, { fit: e.target.checked })} /><span className="cap">擬合</span></div>
+                  </div>
+                </div>); })}
+            </div>
             <div className="flex flex-wrap gap-2">
               <button type="button" onClick={restore} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px]" title="把當前值與膜厚改回「初始值」欄的數值">還原為初始值</button>
               {user && isOscModel(m) && <>

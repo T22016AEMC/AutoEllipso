@@ -8,11 +8,13 @@ import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { ImportNeedsMapping } from '../autofit/importData';
 import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
 import { MODEL_LABEL } from '../autofit/layerModels';
-import { AutofitResult } from '../autofit/types';
+import { AutofitResult, ThicknessScan } from '../autofit/types';
+import { FILL_RANGE_HINT, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
+import { angleColor } from './anglePalette';
+import { ThicknessScanChart } from './ThicknessScanChart';
 
 const OSC_KIND_LABEL = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
-const COLORS = ['#0f766e', '#2563eb', '#c2410c', '#7c3aed', '#be123c', '#4d7c0f'];
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 
 export function ColumnMapper({ m, cols, setCols, onUse }: { m: ImportNeedsMapping; cols: PsiColumns; setCols: (c: PsiColumns) => void; onUse: () => void }) {
@@ -37,7 +39,17 @@ export function ColumnMapper({ m, cols, setCols, onUse }: { m: ImportNeedsMappin
   );
 }
 
-export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void }) {
+export interface ScanView {
+  /** The scan to draw (the one of this result, or the one the user picked a thickness from). */
+  scan: ThicknessScan;
+  /** The thickness the user picked from the curve (this result is the fixed-thickness refit), or null. */
+  pickedNm: number | null;
+  busy: boolean;
+  onPick: (nm: number) => void;
+  onGoRange: () => void;
+}
+
+export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null }) {
   const st = full.stack;
   const [solLocal, setSolLocal] = useState(0);
   const sol = solProp ?? solLocal;   // AutoPage keeps the candidate so the right-hand charts follow it
@@ -46,14 +58,14 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol 
   const r = solutionView(full, sol);
   const angles = [...new Set(r.points.map(p => p.aoiDeg))].sort((a, b) => a - b);
   const xd: [number, number] = [r.wavelengthNm[0], r.wavelengthNm[r.wavelengthNm.length - 1]];
-  const series = (key: 'psi' | 'delta'): ChartSeries[] => angles.flatMap((a, i) => {
-    const pts = r.points.filter(p => p.aoiDeg === a).sort((x, y) => x.wavelengthNm - y.wavelengthNm);
-    const c = COLORS[i % COLORS.length];
+  // one colour per angle (the same as the charts on the right); every measured dot first, then every calculated line over them
+  const series = (key: 'psi' | 'delta'): ChartSeries[] => {
+    const per = angles.map(a => ({ a, c: angleColor(a), pts: r.points.filter(p => p.aoiDeg === a).sort((x, y) => x.wavelengthNm - y.wavelengthNm) }));
     return [
-      { name: `${a}° 量測`, color: c, kind: 'points' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiExp : p.deltaExp)) },
-      { name: `${a}° 計算`, color: c, kind: 'line' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiCalc : p.deltaCalc)), dash: '5 3' },
+      ...per.map(({ a, c, pts }) => ({ name: `${a}° 量測`, color: c, kind: 'points' as const, legend: 'dot' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiExp : p.deltaExp)) })),
+      ...per.map(({ a, c, pts }) => ({ name: `${a}° 計算`, color: c, kind: 'line' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiCalc : p.deltaCalc)) })),
     ];
-  });
+  };
   const shownLayer = st ? st.solutions[sol].layers[layerShown] : null;
   const nk = shownLayer ? { w: r.wavelengthNm, n: shownLayer.n, k: shownLayer.k } : nkCurve(r);
   const undetermined = r.thicknessUndetermined;
@@ -81,8 +93,11 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol 
             <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}</div>
             {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>)
           : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
-          {undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
-            : <><div className="value" style={bad ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{r.thicknessFixed ? '使用者固定' : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+          {undetermined && r.scan ? <><div className="value" style={{ color: 'var(--warn)', fontSize: 15 }} data-testid="af-undetermined">{UNDETERMINED_BY_SPECTRUM}</div>
+              <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）</div>
+              <div className="sub" data-testid="af-scan-intervals">合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
+            : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
+            : <><div className="value" style={bad ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
           {peaks.length ? <>
@@ -95,7 +110,8 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol 
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
           <div className="sub">{st ? (st.solutions[0].layers[0].model ? `多層：${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : '多層（各層類型）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? '柯西（k = 0）' : '自動（B-spline）'}</div>
           {r.cauchyRangeNm && <div className="sub" data-testid="af-cauchy-range">只用 {fmt(r.cauchyRangeNm[0], 1)}–{fmt(r.cauchyRangeNm[1], 1)} nm</div>}
-          {(!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}
+          {r.scan && !go ? <div className="sub">KK B-spline（含 Drude 項），節點 {r.settings?.nodeSpacingEv ?? '—'} eV</div>
+            : (!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}
           {r.cauchy && <div className="sub">透明區 ≥ {r.cauchy.transparentMinNm} nm</div>}
           <div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
@@ -122,10 +138,22 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol 
       {r.notes.length > 0 && <ul className="sl-notes">{r.notes.map((n, i) => <li key={i} className="sl-muted">ℹ {n}</li>)}</ul>}
       {st && <div className="sl-buttons" style={{ marginTop: 8 }} role="group" aria-label="n、k 顯示哪一層">n、k 顯示：
         {st.solutions[sol].layers.map((l, i) => <button key={i} data-testid="af-nk-layer" aria-pressed={i === layerShown} className={i === layerShown ? 'primary' : ''} onClick={() => setLayerShown(i)}>第 {i + 1} 層 {l.name}</button>)}</div>}
+      {scanView && <div style={{ marginTop: 10 }} data-testid="af-scan">
+        <div className="sl-step-title">膜厚掃描</div>
+        {scanView.scan.rangeSource === 'default' && <div className="uf-scan-note" role="note" data-testid="af-scan-range-hint" style={{ borderColor: 'var(--warn)', background: '#fffbeb' }}>
+          <b>{FILL_RANGE_HINT}。</b>沒有填範圍時掃描 {scanView.scan.rangeNm[0]}–{scanView.scan.rangeNm[1]} nm，合的膜厚可能有好幾段。
+          <button type="button" className="uf-linkbtn" data-testid="af-goto-range" onClick={scanView.onGoRange}>跳到該層的膜厚欄位</button></div>}
+        <div className="uf-scan-note" data-testid="af-scan-summary">
+          {undetermined ? <><b>{UNDETERMINED_BY_SPECTRUM}。</b>MSE ≤ 最低值 {scanView.scan.goodRatio} 倍（{fmt(scanView.scan.goodRatio * scanView.scan.minMse, 2)}）的膜厚：{scanView.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm。不能只靠這份光譜說哪一個是真的；用 TEM、XRR 或已知膜厚確認。</>
+            : <><b>{scanView.scan.rangeSource === 'user' ? `${RANGE_DECIDES}。` : '膜厚由使用者指定。'}</b>範圍 {fmt(scanView.scan.rangeNm[0], 1)}–{fmt(scanView.scan.rangeNm[1], 1)} nm 內，MSE ≤ 最低值 {scanView.scan.goodRatio} 倍的膜厚：{scanView.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm。</>}
+          {' '}點圖上的點，會用那個膜厚固定重新擬合。
+        </div>
+        <ThicknessScanChart scan={scanView.scan} adoptedNm={r.thicknessNm} pickedNm={scanView.pickedNm} stale={stale} busy={scanView.busy} onPick={scanView.onPick} />
+      </div>}
       <div className="sl-charts3" style={{ marginTop: 10 }}>
-        <SemilabChart title="Ψ（點：量測，虛線：計算）" testId="af-chart-psi" series={series('psi')} xDomain={xd} yLabel="Ψ (°)" height={260} />
-        <SemilabChart title="Δ（點：量測，虛線：計算）" testId="af-chart-delta" series={series('delta')} xDomain={xd} yLabel="Δ (°)" height={260} />
-        <SemilabChart title={undetermined ? 'n、k（膜厚無法決定，僅供參考）' : shownLayer ? `n、k：第 ${layerShown + 1} 層 ${shownLayer.name}${cand}` : 'n、k'} testId="af-chart-nk" xDomain={xd} yLabel="n" yRightLabel="k" height={260}
+        <SemilabChart title="Ψ（點：量測，線：計算）" testId="af-chart-psi" series={series('psi')} xDomain={xd} yLabel="Ψ (°)" height={260} />
+        <SemilabChart title="Δ（點：量測，線：計算）" testId="af-chart-delta" series={series('delta')} xDomain={xd} yLabel="Δ (°)" height={260} />
+        <SemilabChart title={undetermined ? (r.scan ? `n、k（膜厚${UNDETERMINED_BY_SPECTRUM}，這是目前採用膜厚的結果）` : 'n、k（膜厚無法決定，僅供參考）') : shownLayer ? `n、k：第 ${layerShown + 1} 層 ${shownLayer.name}${cand}` : 'n、k'} testId="af-chart-nk" xDomain={xd} yLabel="n" yRightLabel="k" height={260}
           series={[{ name: 'n', color: '#0f766e', kind: 'line', x: nk.w, y: nk.n }, { name: 'k', color: '#6d28d9', kind: 'line', x: nk.w, y: nk.k, axis: 'right' }]} />
       </div>
     </section>

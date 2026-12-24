@@ -22,6 +22,18 @@ export const settingsOf = (p: EllipsometryProject): AutoFitSettings => ({ ...AUT
 export const autoOf = (l: Layer): AutoLayerSettings => ({ ...DEFAULT_AUTO_LAYER, ...l.auto });
 /** Models whose start can be set by the user (a parameter table exists). */
 export const hasTable = (m: ModelKey) => m !== 'auto' && m !== 'nk';
+/** The layer has a thickness range of its own (the user's lower and upper limit; 使用我的設定 always has one). */
+export const layerHasRange = (l: Layer): boolean => { const a = autoOf(l); return (hasTable(a.model) && a.start === 'user') || !a.scan; };
+/** Every optical parameter of the layer is fixed (the table is the user's and no switch is on): only the thickness can be fitted. */
+export function opticalFixed(l: Layer): boolean {
+  const a = autoOf(l), ps = Object.values(l.parameters);
+  return hasTable(a.model) && a.start === 'user' && ps.length > 0 && ps.every(q => !q.fit);
+}
+/** 放開擬合: the fit switches of the layer's optical parameters on (Cauchy: A and B; any other model: all of its parameters). */
+export function releaseOptical(l: Layer): Layer {
+  const a = autoOf(l), only = a.model === 'cauchy' ? ['A', 'B'] : null;
+  return { ...l, parameters: Object.fromEntries(Object.entries(l.parameters).map(([k, q]) => [k, !only || only.includes(q.id) ? { ...q, fit: true } : q])) };
+}
 
 /** Highest photon energy of the data (eV), used for the default bounds of the oscillator table. */
 export function emaxOfProject(p: EllipsometryProject): number {

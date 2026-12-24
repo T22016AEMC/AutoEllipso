@@ -42,6 +42,9 @@ interface SampleStackPanelProps {
   onMoveLayerDown: (index: number) => void;
   /** Auto-fit page: always the full layer list (at most MAX_LAYERS), model labels of the auto fit, no oxide controls (they live in 擬合設定). */
   autoPage?: boolean;
+  /** Auto-fit page: the thickness each layer got in the last fit (null = none) and whether the settings changed since (the result is old). */
+  fitInfo?: ({ nm: number; note?: string } | null)[];
+  fitStale?: boolean;
 }
 
 export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
@@ -60,6 +63,8 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
   onMoveLayerUp,
   onMoveLayerDown,
   autoPage,
+  fitInfo,
+  fitStale,
 }) => {
   const isSingleLayer = !autoPage && sampleStructure === 'single_layer';
   const primaryLayer = layers[0] || {
@@ -258,10 +263,11 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
                 {autoPage && autoOf(layer).start === 'user' && <div className="mt-1 text-[10px] text-amber-600" data-testid="layer-user-tag">起始值：使用我的設定</div>}
                 <div className="mt-2 flex items-center justify-between text-slate-300">
                   <span className="text-slate-400">{layer.materialName}</span>
-                  <span className="font-mono text-cyan-300 font-medium">
-                    {autoPage && autoOf(layer).start === 'auto' && autoOf(layer).scan ? '厚度：自動' : `${layer.thickness.toFixed(2)} nm`}
+                  <span className="font-mono text-cyan-300 font-medium" data-testid="layer-card-thickness">
+                    {autoPage && fitInfo?.[index] ? `${fitInfo[index]!.nm.toFixed(2)} nm（擬合）` : autoPage && autoOf(layer).start === 'auto' && autoOf(layer).scan ? '厚度：自動' : `${layer.thickness.toFixed(2)} nm`}
                   </span>
                 </div>
+                {autoPage && fitInfo?.[index] && (fitStale || fitInfo[index]!.note) && <div className="uf-card-fit text-right" data-testid="layer-card-fit">{fitStale ? '舊結果（設定已改，請重新擬合）' : fitInfo[index]!.note}</div>}
 
                 {/* Layer actions */}
                 <div

@@ -2,6 +2,7 @@ import {OpticalConstantsPanel} from './OpticalConstantsPanel';
 import {clampDisplayRange, displayAutoAxis, formatDisplayTick} from './resultPlotView';
 import type {AxisRange, AutoAxis, PlotDisplay, PlotId} from './resultPlotView';
 import type {EllipsometryProject} from '../types/ellipsometry';
+import {angleColor} from '../unified/anglePalette';
 /**
  * Visualizer Panel (Center Panel)
  * Renders scientific spectroscopic graphs for:
@@ -33,6 +34,8 @@ interface VisualizerPanelProps {
   perAoiMetrics?: Record<number, { mse: number; rmse: number }>;
   /** Auto-fit page: 'none' = no fit result (residual plots say 尚未擬合), 'stale' = the curves belong to an earlier setting. Unset = unchanged behaviour. */
   calcState?: 'none' | 'fresh' | 'stale';
+  /** Auto-fit page: one colour per incidence angle (same as the result charts); measured = small dots, calculated = solid line drawn over them. Unset = unchanged. */
+  angleColors?: boolean;
 }
 
 export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
@@ -48,6 +51,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   onSelectAllFitAois,
   perAoiMetrics,
   calcState,
+  angleColors,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
   const [opticalTab, setOpticalTab] = useState(false);
@@ -165,6 +169,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   }));
 
   const getColorForAngle = (aoi: number) => {
+    if (angleColors) { const c = angleColor(aoi); return { exp: c, calc: c, res: c }; }
     const idx = distinctAngles.indexOf(aoi);
     if (idx >= 0) {
       return DYNAMIC_PALETTE[idx % DYNAMIC_PALETTE.length];
@@ -270,7 +275,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
             {distinctAngles.map((aoi) => {
               const c = getColorForAngle(aoi);
               return (
-                <div key={aoi} className="flex items-center space-x-1.5">
+                <div key={aoi} className="flex items-center space-x-1.5" data-testid="angle-legend" data-aoi={aoi}>
                   <span
                     className="w-2.5 h-2.5 rounded-full"
                     style={{ backgroundColor: c.exp }}
@@ -279,6 +284,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 </div>
               );
             })}
+            {angleColors && (dataKind === 'psi' || dataKind === 'delta') && <span className="plot-key text-slate-400" data-testid="plot-key"><span className="plot-key-dot" aria-hidden="true" />量測<span className="plot-key-line" aria-hidden="true" />計算</span>}
           </div>
         </div>
 
@@ -394,9 +400,10 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
 
             {/* Data Series Traces */}
             <g clipPath={`url(#${clipId})`}>
-            {Object.entries(pointsByAngle).map(([aoiStr, pts]) => {
+            {(angleColors ? ['exp', 'calc'] as const : ['both'] as const).flatMap(layer => Object.entries(pointsByAngle).map(([aoiStr, pts]) => {
               const aoi = parseFloat(aoiStr);
               const color = getColorForAngle(aoi);
+              const showLine = layer !== 'exp', showDots = layer !== 'calc';
               const denseMeasured = pts.length>2000&&settings.showExperimental&&(dataKind==='psi'||dataKind==='delta') ?
                 <polyline points={pts.map(p=>`${scaleX(p.wavelength)},${scaleY(dataKind==='psi'?p.psiExp:p.deltaExp,yMin,yMax)}`).join(' ')} fill="none" stroke={color.exp} strokeWidth="1"/> : null;
 
@@ -412,16 +419,16 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   .join(' ');
 
                 return (
-                  <g key={`psi-${aoi}`}>{denseMeasured}
-                    {settings.showCalculated && calcPath && (
+                  <g key={`psi-${layer}-${aoi}`}>{showDots&&denseMeasured}
+                    {showLine && settings.showCalculated && calcPath && (
                       <path
                         d={calcPath}
                         fill="none"
-                        stroke={color.calc} strokeDasharray={[undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
-                        strokeWidth="2.0"
+                        stroke={color.calc} strokeDasharray={angleColors ? undefined : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
+                        strokeWidth={angleColors ? '1.6' : '2.0'}
                       />
                     )}
-                    {settings.showExperimental &&
+                    {showDots && settings.showExperimental &&
                       (pts.length<=2000?pts:[]).map((p) => {
                         const x = scaleX(p.wavelength);
                         const y = scaleY(p.psiExp, yMin, yMax);
@@ -453,16 +460,16 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   .join(' ');
 
                 return (
-                  <g key={`delta-${aoi}`}>{denseMeasured}
-                    {settings.showCalculated && calcPath && (
+                  <g key={`delta-${layer}-${aoi}`}>{showDots&&denseMeasured}
+                    {showLine && settings.showCalculated && calcPath && (
                       <path
                         d={calcPath}
                         fill="none"
-                        stroke={color.calc} strokeDasharray={[undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
-                        strokeWidth="2.0"
+                        stroke={color.calc} strokeDasharray={angleColors ? undefined : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
+                        strokeWidth={angleColors ? '1.6' : '2.0'}
                       />
                     )}
-                    {settings.showExperimental &&
+                    {showDots && settings.showExperimental &&
                       (pts.length<=2000?pts:[]).map((p) => {
                         const x = scaleX(p.wavelength);
                         const y = scaleY(p.deltaExp, yMin, yMax);
@@ -492,6 +499,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   })
                   .join(' ');
 
+                if (layer === 'calc') return null;
                 return (
                   <g key={`res-psi-${aoi}`}>
                     {resPath && (
@@ -530,6 +538,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   })
                   .join(' ');
 
+                if (layer === 'calc') return null;
                 return (
                   <g key={`res-delta-${aoi}`}>
                     {resPath && (
@@ -559,7 +568,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
               }
 
               return null;
-            })}
+            }))}
 
             {/* Hover Crosshair vertical line */}
             {hoverData && (
@@ -583,7 +592,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   };
 
   return (
-    <main ref={panelRef} id="spectra-panel" className="ui1-surface visualizer-panel flex-1 flex flex-col bg-slate-950 p-3 overflow-hidden select-none min-w-0">
+    <main ref={panelRef} id="spectra-panel" data-angle-colors={angleColors ? 'true' : undefined} className="ui1-surface visualizer-panel flex-1 flex flex-col bg-slate-950 p-3 overflow-hidden select-none min-w-0">
         {/* Filters & Toggles */}
         <div className="view-controls flex flex-wrap items-center gap-2 text-xs">
           {/* Quick-Switch AOI View Buttons */}
