@@ -112,7 +112,7 @@
 .uf-autopage .visualizer-panel[data-angle-colors] .plot-canvas svg circle { r: calc(var(--plot-point-radius, 2px) * 0.7); }
 .plot-key { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; white-space: nowrap; }
 .plot-key-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.plot-key-line { display: inline-block; width: 16px; height: 0; border-top: 2px solid currentColor; margin-left: 6px; }
+.plot-key-line { display: inline-block; width: 16px; height: 0; border-top: 2px dashed #111827; margin-left: 6px; }
 .sl-legend i.dot { width: 7px; height: 7px; border-radius: 50%; margin-right: 8px; margin-left: 5px; }
 .uf-autopage .param-list { display: flex; flex-direction: column; gap: 6px; }
 .uf-autopage .param-item { border: 1px solid var(--card-border); border-radius: 6px; padding: 5px 6px; }
@@ -133,3 +133,114 @@
 .uf-card-fit { font-size: 10px; color: #b45309; }
 .uf-autopage .param-fields > div { display: flex; flex-direction: column; font-size: 10px; color: var(--text-muted); gap: 1px; min-width: 0; }
 .uf-autopage .param-fields > div.fit-cell { flex-direction: row; align-items: center; gap: 4px; padding-bottom: 4px; }
+
+/* ───────── 手動擬合：模型在上、圖在下（CompleteEASE 式） ───────── */
+.uf-manualpage .mp-root { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; color: var(--text); font-size: 12px; }
+.mp-root * { box-sizing: border-box; }
+.mp-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 4px 0; }
+.mp-group { display: inline-flex; align-items: center; gap: 4px; padding-right: 12px; border-right: 1px solid var(--card-border); }
+.mp-group:last-of-type { border-right: 0; }
+.mp-btn, .mw-btn { border: 1px solid var(--input-border); border-radius: 8px; background: #fff; color: var(--text); padding: 4px 12px; min-height: 30px; font: inherit; font-size: 12.5px; cursor: pointer; white-space: nowrap; }
+.mp-btn.primary, .mw-btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 700; }
+.mp-btn.stop, .mw-btn.stop { border-color: var(--danger, #dc2626); color: var(--danger, #dc2626); font-weight: 700; }
+.mp-btn:disabled, .mw-btn:disabled { opacity: .5; cursor: default; }
+.mp-name { width: 88px; min-height: 30px; border: 1px solid var(--input-border); border-radius: 8px; padding: 2px 8px; background: #fff; color: var(--text); font: inherit; }
+.mp-metrics { margin-left: auto; display: inline-flex; gap: 12px; align-items: center; font-size: 12.5px; }
+.mp-metrics b { font-size: 14px; color: var(--primary); }
+.mp-note, .mp-alert { margin: 0; padding: 4px 10px; border-radius: 8px; font-size: 12.5px; }
+.mp-note { background: var(--info-bg, #eef6ff); color: var(--text); }
+.mp-alert { background: #fff4e5; color: #92400e; border: 1px solid #f59e0b; }
+.mp-muted { color: var(--text-muted); }
+.mp-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
+.mp-model { flex: 1 1 0; min-height: 120px; overflow-y: auto; border: 1px solid var(--card-border); border-radius: var(--radius-control, 10px); background: var(--card, #fff); padding: 8px 10px; }
+.mp-chart { flex: 0 0 clamp(290px, 49vh, 520px); min-height: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-control, 10px); background: var(--card, #fff); display: flex; }
+.mp-chart > .visualizer-panel { flex: 1 1 auto; min-width: 0; height: 100%; max-width: none; width: 100%; padding: 6px 10px; overflow: auto; }
+.mp-empty { margin: 24px auto; max-width: 760px; text-align: center; }
+.mp-empty h2 { font-size: 16px; margin: 0 0 6px; }
+.mp-choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.mp-choices button { display: flex; flex-direction: column; gap: 6px; align-items: center; padding: 16px 12px; border: 1px solid var(--input-border); border-radius: 12px; background: #fff; color: var(--text); font: inherit; cursor: pointer; min-height: 110px; }
+.mp-choices button b { font-size: 15px; color: var(--primary); }
+.mp-choices button span { font-size: 12px; color: var(--text-muted); }
+.mp-choices button:disabled { opacity: .55; cursor: default; }
+
+/* 模型表 */
+.mm-editor { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 20px; font-size: 12px; }
+.mm-editor > .mm-block { display: contents; }
+.mm-editor > .mm-table { flex: 1 1 100%; }
+.mm-editor > .mm-add { flex: 1 1 100%; }
+.mm-block { display: flex; flex-wrap: wrap; gap: 6px 22px; align-items: flex-start; }
+.mm-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mm-field.mm-wide { flex-direction: row; align-items: center; gap: 8px; flex-wrap: wrap; }
+.mm-lab { color: var(--text-muted); font-size: 11.5px; }
+.mm-cell { display: inline-flex; align-items: center; gap: 3px; }
+.mm-num { width: 74px; min-height: 26px; padding: 1px 6px; border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); font-family: var(--font-data); font-size: 12px; text-align: right; font-weight: 400; }
+.mm-num.mm-fit { font-weight: 800; }
+.mm-fitmark { border: 0; background: transparent; padding: 0 2px; min-height: 22px; font: inherit; font-size: 11px; cursor: pointer; }
+.mm-fitmark.on { color: var(--primary); font-weight: 700; }
+.mm-fitmark.off { color: var(--text-muted); }
+.mm-more { border: 0; background: transparent; padding: 0 3px; cursor: pointer; color: var(--text-muted); font-size: 11px; min-height: 22px; }
+.mm-bounds { display: inline-flex; align-items: center; gap: 4px; margin: 2px 8px 2px 0; color: var(--text-muted); font-size: 11.5px; }
+.mm-bounds .mm-num { width: 80px; }
+.mm-table { width: 100%; border-collapse: collapse; }
+.mm-table th { text-align: left; font-weight: 600; color: var(--text-muted); padding: 3px 6px; border-bottom: 1px solid var(--card-border); font-size: 11.5px; white-space: nowrap; position: sticky; top: -8px; background: var(--card, #fff); z-index: 1; }
+.mm-table td { padding: 2px 6px; border-bottom: 1px solid var(--card-border); vertical-align: middle; }
+.mm-table td.mm-actions { white-space: nowrap; }
+.mm-table td.mm-actions button, .mm-add button, .mm-link { border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); padding: 1px 8px; min-height: 24px; font: inherit; font-size: 11.5px; cursor: pointer; margin-right: 4px; }
+.mm-link { border: 0; background: transparent; color: var(--primary); text-decoration: underline; }
+.mm-table button:disabled, .mm-add button:disabled { opacity: .5; cursor: default; }
+.mm-select { min-height: 26px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); font: inherit; font-size: 12px; }
+.mm-freesum { color: var(--text-muted); }
+.mm-sub { border-collapse: collapse; margin: 2px 0; }
+.mm-sub td, .mm-sub th { padding: 1px 8px; border: 0; position: static; }
+.mm-none, .mm-empty { color: var(--text-muted); }
+.mm-add { display: flex; align-items: center; gap: 8px; }
+.mm-muted { color: var(--text-muted); }
+
+/* 建立新模型 視窗 */
+.mw-overlay { position: fixed; inset: 0; z-index: 60; background: rgba(15, 23, 42, .45); display: flex; align-items: center; justify-content: center; padding: 12px; }
+.mw-box { display: flex; flex-direction: column; width: min(1100px, 100%); max-height: 100%; background: #fff; color: var(--text); border-radius: 14px; box-shadow: 0 20px 60px rgba(0, 0, 0, .35); font-size: 13px; color-scheme: light; }
+.mw-box.mw-small { width: min(720px, 100%); }
+.mw-head { display: flex; align-items: center; gap: 18px; padding: 10px 16px; border-bottom: 1px solid var(--card-border); }
+.mw-head h2 { margin: 0; font-size: 15px; }
+.mw-steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; flex: 1 1 auto; }
+.mw-steps li { padding: 3px 12px; border-radius: 999px; background: #eef2f7; color: var(--text-muted); font-size: 12.5px; }
+.mw-steps li.on { background: var(--primary); color: #fff; font-weight: 700; }
+.mw-steps li.done { color: var(--text); }
+.mw-x { border: 0; background: transparent; font-size: 18px; cursor: pointer; color: var(--text-muted); margin-left: auto; }
+.mw-body { flex: 1 1 auto; overflow: auto; padding: 12px 16px; min-height: 240px; }
+.mw-body p { margin: 4px 0; }
+.mw-foot { display: flex; align-items: center; gap: 8px; padding: 10px 16px; border-top: 1px solid var(--card-border); }
+.mw-spacer { flex: 1 1 auto; }
+.mw-alert { padding: 4px 10px; border-radius: 8px; background: #fff4e5; color: #92400e; border: 1px solid #f59e0b; }
+.mw-note { padding: 4px 10px; border-radius: 8px; background: var(--info-bg, #eef6ff); }
+.mw-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 6px 0; }
+.mw-row select { min-height: 28px; border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); font: inherit; }
+.mw-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 8px; }
+.mw-result { margin-top: 8px; }
+
+/* 手動擬合：表格列與圖面控制列壓緊，讓模型與 Ψ/Δ 圖在 1366×768 同時看得到 */
+.mp-root .mm-cell button { min-height: 22px; height: 24px; padding: 0 3px; border: 0; background: transparent; box-shadow: none; border-radius: 4px; white-space: nowrap; }
+.mp-root .mm-cell button:hover { background: #eef2f7; }
+.mp-root .mm-num { min-height: 24px !important; height: 24px; padding: 0 6px !important; }
+.mp-root .mm-table td { padding: 1px 4px; }
+.mp-root .mm-select { min-height: 24px !important; height: 24px; padding: 0 4px !important; }
+.mp-root .mm-table td.mm-actions button, .mp-root .mm-add button { min-height: 22px; height: 24px; padding: 0 8px; }
+.mp-root .mm-link { min-height: 22px; }
+.mp-chart > .visualizer-panel { flex-direction: row; flex-wrap: wrap; align-content: flex-start; gap: 4px 10px; }
+.mp-chart > .visualizer-panel > * { margin: 0 !important; }
+.mp-chart > .visualizer-panel > div[hidden] { display: none; }
+.mp-chart > .visualizer-panel > div:not(.view-controls):not(.plot-tabs):not(.plot-zoom) { flex: 1 1 100%; min-height: 0; }
+.mp-chart > .visualizer-panel .plot-tabs { padding: 0 !important; border: 0 !important; background: transparent !important; gap: 4px; flex-wrap: nowrap; }
+.mp-chart > .visualizer-panel .plot-tabs button { min-height: 26px; padding: 0 10px; }
+.mp-chart > .visualizer-panel .view-controls { gap: 4px; }
+.mp-chart > .visualizer-panel .view-control-group { min-height: 28px !important; padding: 0 4px; }
+.mp-chart > .visualizer-panel .view-control-group button, .mp-chart > .visualizer-panel .view-control-group label { height: 24px; min-height: 24px; }
+.mp-chart > .visualizer-panel .plot-zoom { gap: 4px; }
+
+.mp-chart > .visualizer-panel .view-controls { flex: 0 1 auto; }
+.mp-chart > .visualizer-panel .plot-zoom > span:last-child { display: none; }
+.mp-chart > .visualizer-panel .plot-zoom .range-input input { width: 70px !important; }
+.mp-chart > .visualizer-panel { padding: 4px 10px; }
+
+.mp-chart .plot-canvas { min-height: 120px !important; }
+.mp-chart .plot-grid > div { padding: 4px 8px !important; }

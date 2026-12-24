@@ -388,7 +388,8 @@ export function evaluate(ctx: Ctx, m: MModel): Evaluation {
 const onBound = (v: number, lo: number, hi: number) => hi > lo && (Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi)));
 
 /** The result of the table in the form of an auto-fit result (n/k and Ψ/Δ downloads are the auto page's functions on it). */
-export function resultOf(ctx: Ctx, base: AutofitResult, m: MModel, ev: Evaluation = evaluate(ctx, m)): AutofitResult {
+export function resultOf(ctx: Ctx, baseIn: AutofitResult | null, m: MModel, ev: Evaluation = evaluate(ctx, m)): AutofitResult {
+  const base = baseIn ?? stubBase(ctx, m);
   const { P, range } = ctx, model = modelOf(m), pk = pack(m);
   const kAt = (wl: number) => { const re = new Float64Array(1), im = new Float64Array(1); model.eval([HC / wl], pk.x.slice(1), re, im); return nkOfEps(re[0], im[0])[1]; };
   const peaks = findPeaksFn(kAt, P.wl[0], P.wl[P.wl.length - 1]);
@@ -403,6 +404,14 @@ export function resultOf(ctx: Ctx, base: AutofitResult, m: MModel, ev: Evaluatio
   };
   res.thicknessRange = range ? { ...range, atBound: onBound(m.thickness.value, range.lo, range.hi) } : null;
   return res;
+}
+
+/** What a model opened from a file has instead of a B-spline result (the downloads and the peak search need these fields). */
+function stubBase(ctx: Ctx, m: MModel): AutofitResult {
+  return {
+    thicknessNm: m.thickness.value, thicknessUndetermined: false, thicknessFixed: !m.thickness.fit, mse: NaN, aoiShiftDeg: 0, wavelengthNm: Array.from(ctx.P.wl), n: [], k: [], peaks: [], points: [],
+    candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0, warnings: [], notes: [], seconds: 0, options: ctx.opt,
+  } as AutofitResult;
 }
 
 // ───────────────────────── a synthetic film (for the checks) ─────────────────────────
@@ -450,6 +459,10 @@ export interface ManualFitState {
   epsRms?: { eps1: number; eps2: number } | null;
   /** The ε target of the table when it is not the B-spline's (fixed thickness, no transparent region: KK B-spline). */
   target?: { n: number[]; k: number[] } | null;
+  /** The table before the last 擬合 (the 還原 button puts it back). */
+  restore?: MModel | null;
+  /** Where the table came from (shown next to the model). */
+  source?: 'built' | 'file' | 'auto' | 'edited';
   candidates: ManualCandidate[];
 }
 export const newManualFit = (settings?: Partial<ManualSettings>): ManualFitState => ({
@@ -541,7 +554,7 @@ export function runManualFitStage(inp: ManualInput, hooks: ManualHooks = {}): Ma
       const ctx = contextOf(points, opts);
       if (state.base) ctx.P.setShift(state.base.aoiShiftDeg);
       const f = fitFinal(ctx, state.model, hk);
-      return mark('final', { model: plain(f.model), fitted: true });
+      return mark('final', { model: plain(f.model), fitted: true, restore: plain(state.model) });
     }
   }
 }
@@ -552,11 +565,12 @@ export function evaluateState(points: readonly PsiDeltaPoint[], options: Partial
   const ctx = contextOf(points, stepOptions(options, st.settings));
   if (st.base) ctx.P.setShift(st.base.aoiShiftDeg);
   const ev = evaluate(ctx, st.model);
-  return { ctx, ev, result: st.base ? resultOf(ctx, st.base, st.model, ev) : null };
+  return { ctx, ev, result: resultOf(ctx, st.base ?? null, st.model, ev) };
 }
 
 // ───────────────────────── editing the table ─────────────────────────
 export const MIN_GAP = 1e-9;
+
 /** Replace one parameter of the table (value clamped into its limits; limits kept ordered, the value follows them). */
 export function setParam(m: MModel, target: { osc: string | null; param: string }, patch: Partial<Pick<MParam, 'value' | 'min' | 'max' | 'fit'>>): MModel {
   const upd = (p: MParam): MParam => {
@@ -653,4 +667,58 @@ export function readManualFit(raw: unknown): { state: ManualFitState | null; war
   const candidates = s.candidates.filter(c => c && typeof c.id === 'string' && (c.snapshot?.model === null || (c.snapshot && modelProblem(c.snapshot.model) === null)));
   const dropped = s.candidates.length - candidates.length;
   return { state: { ...s, candidates, stage: Math.min(MANUAL_STAGES.length - 1, Math.max(0, Math.floor(isNum(s.stage) ? s.stage : 0))) }, warning: dropped ? `有 ${dropped} 個手動擬合候選格式不對，已略過。` : undefined };
+}
+
+// ───────────────────────── model file (結構、類型、參數、上下限、是否擬合；不含量測資料) ─────────────────────────
+export const MODEL_FILE_FORMAT = 'autoellipso-model';
+export interface ModelFile { format: typeof MODEL_FILE_FORMAT; version: 1; model: MModel }
+export function modelToFileText(m: MModel): string {
+  const file: ModelFile = { format: MODEL_FILE_FORMAT, version: 1, model: plain(m) };
+  return JSON.stringify(file, null, 2);
+}
+/** A model file read back; `error` says why a file cannot be used (the caller then leaves the current model alone). */
+export function parseModelFile(text: string): { model: MModel | null; error?: string } {
+  let raw: unknown;
+  try { raw = JSON.parse(text); } catch { return { model: null, error: '不是有效的 JSON 檔（檔案內容無法解析）。' }; }
+  const f = raw as Partial<ModelFile> | null;
+  if (!f || typeof f !== 'object') return { model: null, error: '檔案內容不是模型檔。' };
+  if (f.format !== MODEL_FILE_FORMAT) return { model: null, error: '這不是 AutoEllipso 的模型檔（缺少 format 標記）；專案檔請用「開啟專案」。' };
+  if (f.version !== 1) return { model: null, error: `模型檔版本 ${String(f.version)} 不支援（只支援版本 1）。` };
+  const why = modelProblem(f.model);
+  if (why) return { model: null, error: `模型檔內容不正確：${why}。` };
+  return { model: plain(f.model as MModel) };
+}
+
+// ───────────────────────── from the auto-fit page ─────────────────────────
+/** The oscillator table of an auto-fit result as a manual model; `reason` says why there is none (B-Spline, Cauchy, several layers…). */
+export function modelFromAuto(r: AutofitResult | null | undefined, thicknessLimitsFallback?: [number, number]): { model: MModel | null; reason?: string } {
+  if (!r) return { model: null, reason: '自動擬合頁還沒有結果。請先在自動擬合頁擬合一次。' };
+  if (r.stack) return { model: null, reason: '自動擬合的結果是多層，手動擬合目前只支援單層。' };
+  const f = r.layerFits?.[0];
+  if (!f || !(f.model === 'gaussian' || f.model === 'lorentz' || f.model === 'tauc-lorentz') || !f.oscCount) {
+    const what = r.model === 'cauchy' ? 'Cauchy' : 'B-Spline';
+    return { model: null, reason: `自動擬合的結果是 ${what}，沒有振子表可以帶入。請在自動擬合頁選 Gaussian、Lorentz 或 Tauc-Lorentz 再擬合，或用「建立新模型」。` };
+  }
+  const kind = f.model as OscKind, np = MIXED_PARAMS[kind], variant = r.scan || r.fullBandAbsorbing ? 'absorbing' as const : 'single' as const;
+  const get = (id: string) => f.params.find(p => p.id === id);
+  const eps = EPS_IDS.map((id, j) => { const p = get(id); return p ? { id, name: EPS_NAMES[j], value: p.value, min: p.min, max: p.max, fit: p.fit } : null; });
+  if (eps.some(e => !e)) return { model: null, reason: '自動擬合結果的參數表不完整，無法帶入。' };
+  const oscs: MOsc[] = [];
+  for (let i = 1; i <= f.oscCount; i++) {
+    const ps = OSC_KEYS[kind].map((k, j) => { const p = get(`${k}${i}`); return p ? { id: k, name: OSC_NAMES[kind][j], value: p.value, min: p.min, max: p.max, fit: p.fit } : null; });
+    if (ps.some(p => !p)) return { model: null, reason: `自動擬合結果的第 ${i} 個振子不完整，無法帶入。` };
+    oscs.push({ id: newId(), type: kind, params: ps as MParam[] });
+  }
+  void np;
+  const [lo, hi] = f.thicknessRange ?? thicknessLimitsFallback ?? [0.7 * f.thicknessNm, 1.3 * f.thicknessNm];
+  return { model: { eps: eps as MParam[], oscs, thickness: { value: f.thicknessNm, min: Math.min(lo, f.thicknessNm), max: Math.max(hi, f.thicknessNm), fit: !f.thicknessFixed }, variant } };
+}
+
+// ───────────────────────── candidates: thickness, MSE, main absorption peak ─────────────────────────
+export interface CandidateSummary { thicknessNm: number; mse: number; peak: { wavelengthNm: number; k: number } | null }
+export function summarize(ctx: Ctx, m: MModel): CandidateSummary {
+  const ev = evaluate(ctx, m), pk = pack(m), model = modelOf(m);
+  const kAt = (wl: number) => { const re = new Float64Array(1), im = new Float64Array(1); model.eval([HC / wl], pk.x.slice(1), re, im); return nkOfEps(re[0], im[0])[1]; };
+  const peaks = findPeaksFn(kAt, ctx.P.wl[0], ctx.P.wl[ctx.P.wl.length - 1]).sort((a, b) => b.k - a.k);
+  return { thicknessNm: m.thickness.value, mse: ev.mse, peak: peaks[0] ? { wavelengthNm: peaks[0].wavelengthNm, k: peaks[0].k } : null };
 }

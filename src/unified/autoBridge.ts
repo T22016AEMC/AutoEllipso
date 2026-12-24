@@ -138,9 +138,9 @@ export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'l
   };
 }
 /** Options of the step-by-step manual fit: the project's engine options and the film of its first layer (what the auto page builds for it). */
-export function manualOptionsOf(p: EllipsometryProject): Partial<AutofitOptions> {
+export function manualOptionsOf(p: EllipsometryProject, rangeNm?: [number, number] | null): Partial<AutofitOptions> {
   const l = p.layers[0], a = l ? autoOf(l) : DEFAULT_AUTO_LAYER;
-  return filmOptions(engineOptionsOf(p), l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
+  return filmOptions(engineOptionsOf(p), rangeNm !== undefined ? rangeNm : l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
 }
 export function optionsOf(p: EllipsometryProject): AutofitOptions {
   return { ...engineOptionsOf(p), layers: layerSpecsOf(p) };

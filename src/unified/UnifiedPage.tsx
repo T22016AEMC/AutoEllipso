@@ -4,23 +4,22 @@
  * The two fit pages share one project, so a file imported on one is there on the other.
  * Stored materials keep their localStorage keys, so nothing a user saved is lost.
  */
-import React, { Suspense, useEffect, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import '../semilab/semilab.css';
 import './unified.css';
 import AutoPage from './AutoPage';
+import ManualPage from './ManualPage';
+import type { AutofitResult } from '../autofit/types';
 import { useSharedProject } from './useSharedProject';
 import BeforeAfterTab from '../semilab/BeforeAfterTab';
 import MaterialTab from '../semilab/MaterialTab';
 import { Material } from '../semilab/material';
 import { loadMaterials, saveMaterials } from '../semilab/materialStore';
 
-const CompleteEaseApp = React.lazy(() => import('../App'));
-
 export type UnifiedTab = 'auto' | 'manual' | 'ba';
 const TABS: { id: UnifiedTab; label: string }[] = [{ id: 'auto', label: '自動擬合' }, { id: 'manual', label: '手動擬合' }, { id: 'ba', label: 'Semilab 換算' }];
 export const TAB_HASH: Record<UnifiedTab, string> = { auto: '', manual: '#manual', ba: '#before-after' };
 const ACTIVE_KEY = 'autoellipso.semilab.activeMaterial';
-const loading = <div role="status" style={{ padding: 24 }}>載入中…</div>;
 
 export function tabFromHash(hash: string): UnifiedTab | null {
   const h = hash.toLowerCase();
@@ -32,6 +31,7 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
   const [visited, setVisited] = useState<Set<UnifiedTab>>(() => new Set([initialTab]));
   const [baSub, setBaSub] = useState<'ba' | 'material'>('ba');
   const shared = useSharedProject();
+  const [autoResult, setAutoResult] = useState<AutofitResult | null>(null);
   const [materials, setMaterials] = useState<Material[]>(loadMaterials);
   const [activeId, setActiveId] = useState<string | null>(() => { try { return window.localStorage.getItem(ACTIVE_KEY); } catch { return null; } });
   const [storageFailed, setStorageFailed] = useState(false);
@@ -53,9 +53,9 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
           {TABS.map(t => <button key={t.id} role="tab" id={`uf-tab-${t.id}`} aria-selected={tab === t.id} onClick={() => go(t.id)}>{t.label}</button>)}
         </div>
       </header>
-      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
-      <div hidden={tab !== 'manual'} role="tabpanel" aria-label="手動擬合" className="uf-ce uf-manual">
-        {visited.has('manual') && <Suspense fallback={loading}><CompleteEaseApp variant="manualOnly" shared={shared} /></Suspense>}
+      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} onResult={setAutoResult} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
+      <div hidden={tab !== 'manual'} role="tabpanel" aria-label="手動擬合" className="uf-manual">
+        {visited.has('manual') && <ManualPage shared={shared} active={tab === 'manual'} autoResult={autoResult} />}
       </div>
       <div hidden={tab !== 'ba'} role="tabpanel" aria-label="Semilab 換算">
         <p className="uf-ba-lead" data-testid="ba-lead">把機台量測值換算成擬合後的數值</p>

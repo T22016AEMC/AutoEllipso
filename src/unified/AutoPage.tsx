@@ -26,7 +26,7 @@ interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'err
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
-export default function AutoPage({ shared, active }: { shared: SharedProject; active: boolean }) {
+export default function AutoPage({ shared, active, onResult }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null) => void }) {
   const { compute, siteData, notices, setNotices } = shared;
   const { project, setProject } = compute;
   const [selected, setSelected] = useState<string>(() => project.layers[0]?.id ?? 'ambient');
@@ -159,6 +159,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
 
   const cur = runs[shownRun]?.result ?? null;
   useEffect(() => setSolIdx(0), [cur]);
+  useEffect(() => { onResult?.(cur && !busy ? cur : null); }, [cur, busy]);   // eslint-disable-line react-hooks/exhaustive-deps
   const multi = sites.length > 1;
   const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
   const siteTag = multi ? `-${shownRun + 1}` : '';

@@ -46,6 +46,8 @@ interface TopToolbarProps {
   manualOnly?: boolean;
   /** Auto-fit page: the new engine's page. Same toolbar, with the auto-fit wording; no old-flow badge or unit-test menu. */
   autoPage?: { changed: number; problem: string | null; downloads: { id: string; label: string; sub: string; disabled?: boolean; onClick: () => void }[] };
+  /** Manual-fit page: same downloads as the auto-fit page; no run button, no 進階 menu. */
+  manualPage?: { downloads: { id: string; label: string; sub: string; disabled?: boolean; onClick: () => void }[] };
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
@@ -67,7 +69,9 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onOpenStrategyModal,
   manualOnly = false,
   autoPage,
+  manualPage,
 }) => {
+  const downloadList = autoPage?.downloads ?? manualPage?.downloads;
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
   const [showAdvancedMenu, setShowAdvancedMenu] = React.useState(false);
@@ -79,17 +83,17 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
       <div className="toolbar-heading-row flex items-center space-x-3">
         <div className="flex items-center space-x-2">
           <div className="brand">
-            {!manualOnly && !autoPage && <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>}
+            {!manualOnly && !autoPage && !manualPage && <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>}
             <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>
             <div className="brand-transfer-actions flex items-center space-x-1">
           <button
             id="btn-import-csv"
             onClick={onOpenCsvModal}
             className="px-2.5 py-1.5 rounded text-xs font-medium text-cyan-300 hover:text-cyan-100 hover:bg-cyan-950/60 border border-cyan-800/60 flex items-center space-x-1 transition-colors"
-            title={manualOnly || autoPage ? '匯入 Ψ/Δ 量測檔（CompleteEASE .SE、直式／橫式 CSV，可拖放，可對應欄位）' : '匯入實驗量測 CSV 數據並進行欄位對應'}
+            title={manualOnly || autoPage || manualPage ? '匯入 Ψ/Δ 量測檔（CompleteEASE .SE、直式／橫式 CSV，可拖放，可對應欄位）' : '匯入實驗量測 CSV 數據並進行欄位對應'}
           >
             <Upload className="w-3.5 h-3.5 text-cyan-400" />
-            <span>{manualOnly || autoPage ? '匯入' : '匯入 CSV'}</span>
+            <span>{manualOnly || autoPage || manualPage ? '匯入' : '匯入 CSV'}</span>
           </button>
 
           {/* Export Dropdown Menu for AutoEllipso outputs */}
@@ -113,13 +117,13 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 />
                 <div className="absolute left-0 mt-1 w-64 bg-slate-800 border border-slate-700 rounded-md shadow-xl py-1 z-40 text-xs">
                   <div className="px-3 py-1 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                    {autoPage ? '自動擬合結果下載' : 'AutoEllipso 標準成果匯出'}
+                    {autoPage ? '自動擬合結果下載' : manualPage ? '擬合結果下載' : 'AutoEllipso 標準成果匯出'}
                   </div>
-                  {autoPage && (autoPage.downloads.length ? autoPage.downloads.map(d => (
+                  {downloadList && (downloadList.length ? downloadList.map(d => (
                     <button key={d.id} data-testid={`export-${d.id}`} disabled={d.disabled} onClick={() => { d.onClick(); setShowExportMenu(false); }} className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200 disabled:opacity-40">
                       <div className="font-medium text-cyan-300">{d.label}</div><div className="text-[10px] text-slate-400">{d.sub}</div>
-                    </button>)) : <div className="px-3 py-2 text-slate-400">先完成一次自動擬合。</div>)}
-                  {!autoPage && <>
+                    </button>)) : <div className="px-3 py-2 text-slate-400">{manualPage ? '先在手動擬合頁完成擬合。' : '先完成一次自動擬合。'}</div>)}
+                  {!downloadList && <>
                   <button
                     onClick={() => {
                       onExportNk();
@@ -276,7 +280,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
       {/* Shared navigation stays available while either worker job is running. */}
       <div className="toolbar-fitting-controls flex items-center space-x-2">
-        {!manualOnly && !autoPage && <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
+        {!manualOnly && !autoPage && !manualPage && <div className="fitting-mode-tabs" role="tablist" aria-label="擬合模式"
           onKeyDown={event => {
             if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
             event.preventDefault();
@@ -306,7 +310,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         >
           <SlidersHorizontal className="w-3.5 h-3.5 text-rose-400" />
           <span>擬合設定</span>
-          {manualOnly ? null : autoPage ? (autoPage.changed > 0 && <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300" data-testid="settings-changed-badge">{autoPage.changed} 項已改</span>) : (
+          {manualOnly || manualPage ? null : autoPage ? (autoPage.changed > 0 && <span className="px-1.5 py-0.2 rounded text-[10px] font-mono bg-amber-500/20 text-amber-300" data-testid="settings-changed-badge">{autoPage.changed} 項已改</span>) : (
           <span
             className={`px-1.5 py-0.2 rounded text-[10px] font-mono ${
               isAggressive ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-700 text-slate-300'
@@ -359,7 +363,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         {/* 進階 menu: the unit-test entry lives here (function unchanged).
             The trigger keeps the id "btn-unit-tests" (last toolbar item) so toolbar layout checks still find it. */}
-        {!autoPage && <div className="relative">
+        {!autoPage && !manualPage && <div className="relative">
           <button
             id="btn-unit-tests"
             data-testid="btn-advanced-menu"
