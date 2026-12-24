@@ -8,7 +8,7 @@ import { isOscModel } from '../autofit/layerModels';
 import { parseCsv, toNumber } from '../semilab/csv';
 import { DropZone } from '../semilab/DropZone';
 import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
-import { autoOf, AUTO_DEFAULTS, defaultOxide, layerHasRange, resetSettings, settingsOf, transparentWarning } from './autoBridge';
+import { autoOf, AUTO_DEFAULTS, defaultOxide, fitRangeOf, layerHasRange, resetSettings, settingsOf, transparentWarning, WAVELENGTH_RANGE_PROBLEM } from './autoBridge';
 
 const SPACINGS = [0.03, 0.05, 0.06, 0.07, 0.1, 0.15];
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs w-24';
@@ -30,6 +30,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
   const splineUsed = single && !userStart && (m === 'auto' || isOscModel(m) || m === 'sellmeier' || m === 'drude' || m === 'multi_oscillator' || m === 'custom');
   const kkUsed = single && m === 'auto';
   const tw = transparentWarning(project);
+  const fr = fitRangeOf(project), badRange = !!fr && !(fr[0] < fr[1]);
   // a layer with its own lower and upper limit already says where to look: the range here would be a second, conflicting setting
   const rangeLocked = project.layers.length > 0 && project.layers.every(layerHasRange);
   const oxide = project.substrate.oxide?.enabled ? project.substrate.oxide.thicknessNm : 0;
@@ -55,6 +56,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
             <N value={cfg.fitWavelengthMin ?? d?.wavelengthMin} label="擬合波長下限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: v ?? p.experimentData?.wavelengthMin } }))} allowBlank />
             <span>–</span>
             <N value={cfg.fitWavelengthMax ?? d?.wavelengthMax} label="擬合波長上限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMax: v ?? p.experimentData?.wavelengthMax } }))} allowBlank />
+            {badRange && <span role="alert" data-testid="fit-range-problem" className="text-amber-300">⚠ {WAVELENGTH_RANGE_PROBLEM}，目前不能按擬合</span>}
           </Row>
           {angles.length > 1 && <Row title="使用的入射角" hint="至少選一個。">
             {angles.map(a => <label key={a} className="flex items-center gap-1"><input type="checkbox" aria-label={`使用 ${a}°`} checked={active.includes(a)} onChange={e => {

@@ -69,7 +69,8 @@ const specsOf = (l: Layer, ids: readonly string[], fallback: readonly ParamSpec[
 
 /** A layer set to the given model: modelId and parameter table valid for both the auto fit and the manual tab. */
 export function layerWithModel(l: Layer, model: ModelKey, oscCount: number | null, emax: number): Layer {
-  const auto: AutoLayerSettings = { ...autoOf(l), model, oscCount: isOscModel(model) ? oscCount : null, start: hasTable(model) ? autoOf(l).start : 'auto' };
+  // a new model always starts from 自動: the old table (a library material, hand-typed values) belongs to the old model
+  const auto: AutoLayerSettings = { ...autoOf(l), model, oscCount: isOscModel(model) ? oscCount : null, start: 'auto' };
   if (isOscModel(model)) {
     const kind = model, n = oscCount ?? Math.max(1, oscCountOf(kind, Object.values(l.parameters)) || 3);
     const old = Object.values(l.parameters).map(q => ({ id: q.id, name: q.name, value: q.current, min: q.min, max: q.max, fit: q.fit }));
@@ -102,9 +103,19 @@ export function layerSpecOf(l: Layer): LayerSpec {
 }
 export const layerSpecsOf = (p: EllipsometryProject): LayerSpec[] => p.layers.map(layerSpecOf);
 
+export const WAVELENGTH_RANGE_PROBLEM = '擬合波長下限必須小於上限';
+/** The fit wavelength range as the boxes show it (blank = the data's own limit). */
+export function fitRangeOf(p: EllipsometryProject): [number, number] | null {
+  const d = p.experimentData;
+  if (!d) return null;
+  return [p.fittingConfig.fitWavelengthMin ?? d.wavelengthMin, p.fittingConfig.fitWavelengthMax ?? d.wavelengthMax];
+}
+
 /** Why the fit cannot start (null = it can). Same checks as the engine, so the message is the engine's. */
 export function problemOf(p: EllipsometryProject): string | null {
   if (!p.experimentData?.points.length) return '先匯入 Ψ/Δ 檔';
+  const fr = fitRangeOf(p);
+  if (fr && !(fr[0] < fr[1])) return WAVELENGTH_RANGE_PROBLEM;
   if (p.substrate.modelId !== 'tabulated_si' && !p.substrate.measured) return '自動擬合只支援 Si 基板或實測基板 n/k。';
   try {
     const specs = layerSpecsOf(p);

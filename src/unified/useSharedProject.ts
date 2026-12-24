@@ -26,9 +26,12 @@ export function useSharedProject() {
   const compute = useBrowserCompute(createAutoProject);
   const [siteData, setSiteData] = useState<SiteData | null>(null);
   const [notices, setNotices] = useState<string[]>([]);
+  /** Counts the times the project's data was replaced (import, open, new): the auto-fit page clears its result when it changes, whichever page did it. */
+  const [epoch, setEpoch] = useState(0);
   const { setProject } = compute;
 
   const importData = useCallback((d: ImportedData) => {
+    setEpoch(e => e + 1);
     setSiteData({ fileName: d.fileName, sites: d.sites });
     setNotices(d.sites.length > 1 ? [`「${d.fileName}」有 ${d.sites.length} 個量測點：自動擬合逐點擬合，手動擬合用第 1 點。`] : []);
     setProject(prev => projectWithImportedCsv(prev, datasetFromPoints(d.fileName, d.sites[0].points), false));
@@ -37,6 +40,7 @@ export function useSharedProject() {
   const newProject = useCallback((t: Template) => {
     const base = t === 'sio2_multi' ? createMultiAoiSiO2OnSiProject() : t === 'sio2' ? createSiO2OnSiProject() : t === 'tio2' ? createTiO2OnSiProject() : createAutoProject();
     const adopted = t === 'blank' ? { project: base, notes: [] } : adoptProject(base, createBlankProject().fittingConfig);
+    setEpoch(e => e + 1);
     setSiteData(null); setNotices(adopted.notes);
     setProject(adopted.project);
   }, [setProject]);
@@ -45,11 +49,12 @@ export function useSharedProject() {
   const openProject = useCallback((text: string, onLegacy?: () => void) => {
     const loaded = importProjectJson(text, onLegacy);
     const adopted = adoptProject(loaded, createBlankProject().fittingConfig);
+    setEpoch(e => e + 1);
     setSiteData(null); setNotices(adopted.notes);
     setProject(adopted.project);
     return adopted.project;
   }, [setProject]);
 
-  return { compute, siteData, setSiteData, notices, setNotices, importData, newProject, openProject };
+  return { compute, siteData, setSiteData, notices, setNotices, epoch, importData, newProject, openProject };
 }
 export type SharedProject = ReturnType<typeof useSharedProject>;

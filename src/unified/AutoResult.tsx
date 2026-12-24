@@ -9,7 +9,7 @@ import { ImportNeedsMapping } from '../autofit/importData';
 import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
 import { MODEL_LABEL } from '../autofit/layerModels';
 import { AutofitResult, ThicknessScan } from '../autofit/types';
-import { FILL_RANGE_HINT, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
+import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
 import { angleColor } from './anglePalette';
 import { ThicknessScanChart } from './ThicknessScanChart';
@@ -73,8 +73,12 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
   const peaks = peaksByHeight(r.peaks);
   const go = r.genosc;
   const cand = st?.nonUnique ? '（候選）' : '';
+  const noRange = !!full.scan && full.scan.rangeSource === 'default';   // absorbing film, no thickness range from the user
+  const refTag = noRange ? <span className="uf-ref-tag" data-testid="af-ref-tag" style={{ display: 'inline-block', whiteSpace: 'nowrap', fontSize: 12, fontWeight: 700, color: 'var(--warn, #b45309)', marginLeft: 6 }}>（{NO_RANGE_TAG}）</span> : null;
   return (
     <section className="sl-card" style={{ marginTop: 12 }} aria-label="結果" data-testid="af-result" data-seconds={full.seconds} data-stale={stale ? "true" : undefined}>
+      {noRange && <div className="sl-warnbox" role="alert" data-testid="af-top-range-hint" style={{ fontSize: 15 }}><b>{NO_RANGE_TOP}</b>
+        {scanView && <button type="button" className="uf-linkbtn" data-testid="af-top-goto-range" style={{ marginLeft: 10 }} onClick={scanView.onGoRange}>跳到膜厚欄位</button>}</div>}
       {stale && <div className="sl-warnbox" role="alert" data-testid="af-stale">設定已改變，請重新擬合。下面是舊設定的結果，不要當成目前設定的結果。</div>}
       <div className="sl-result-head"><h2>③ 結果{label ? `：${label}` : ''}</h2>
         <div className="sl-buttons">
@@ -94,10 +98,10 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
             {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>)
           : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
           {undetermined && r.scan ? <><div className="value" style={{ color: 'var(--warn)', fontSize: 15 }} data-testid="af-undetermined">{UNDETERMINED_BY_SPECTRUM}</div>
-              <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）</div>
+              <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）{refTag}</div>
               <div className="sub" data-testid="af-scan-intervals">合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
             : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
-            : <><div className="value" style={bad ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+            : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm{refTag}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
           {peaks.length ? <>
@@ -108,7 +112,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
         {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
           <div className="sub">主峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
-          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `多層：${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : '多層（各層類型）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? '柯西（k = 0）' : '自動（B-spline）'}</div>
+          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `${st.solutions[0].layers.length > 1 ? '多層：' : ''}${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : st.solutions[0].layers.length > 1 ? '多層（各層類型）' : '單層（類型自動決定）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? '柯西（k = 0）' : '自動（B-spline）'}</div>
           {r.cauchyRangeNm && <div className="sub" data-testid="af-cauchy-range">只用 {fmt(r.cauchyRangeNm[0], 1)}–{fmt(r.cauchyRangeNm[1], 1)} nm</div>}
           {r.scan && !go ? <div className="sub">KK B-spline（含 Drude 項），節點 {r.settings?.nodeSpacingEv ?? '—'} eV</div>
             : (!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}

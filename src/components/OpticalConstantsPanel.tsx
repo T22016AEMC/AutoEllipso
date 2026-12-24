@@ -8,6 +8,9 @@ type Curve = {name:string;color:string;dashed:boolean;points:OpticalConstantPoin
 const width=640,height=240,padding={top:20,right:40,bottom:45,left:100};
 const plotWidth=width-padding.left-padding.right,plotHeight=height-padding.top-padding.bottom;
 
+/** n, k of the auto-fit result on the page (the same table the n/k CSV holds): one entry per layer. null = no result yet. */
+export interface AutoNk { wavelengthNm: number[]; layers: { name: string; n: number[]; k: number[] }[]; note?: string }
+
 function nearestIndex(waves:number[],target:number) {
   let lo=0,hi=waves.length;
   while(lo<hi){const mid=(lo+hi)>>>1;if(waves[mid]<target)lo=mid+1;else hi=mid;}
@@ -95,7 +98,7 @@ export function OpticalComparisonCurves({result}:{result:FittingResult}) {
   return <div className="plot-grid"><OpticalPlot kind="n" curves={curves} view={view}/><OpticalPlot kind="k" curves={curves} view={view}/></div>;
 }
 
-export function OpticalConstantsPanel({project,busy,view}:{project:EllipsometryProject;busy:boolean;view:PlotDisplay}) {
+export function OpticalConstantsPanel({project,busy,view,autoNk}:{project:EllipsometryProject;busy:boolean;view:PlotDisplay;autoNk?:AutoNk|null}) {
   const [layer,setLayer]=useState(0);
   const {activeFitAois:ignored,...otherConfig}=project.fittingConfig;
   const configKey=JSON.stringify(otherConfig);
@@ -104,16 +107,25 @@ export function OpticalConstantsPanel({project,busy,view}:{project:EllipsometryP
   // AOI-only selections clear the shared result; n/k is independent of those selections.
   const result=project.fittingResult??(project.expert&&cached.current?.inputs===inputs?cached.current.result:null);
   useEffect(()=>{cached.current={inputs,result};},[inputs,result]);
-  const selected=project.layers[layer]?layer:0;
+  const auto=autoNk!==undefined;   // the auto-fit page passes its own result (null before the first fit); the manual page passes nothing
+  const selected=auto?(autoNk?.layers[layer]?layer:0):project.layers[layer]?layer:0;
   const curves=useMemo(()=>{
+    if(auto){
+      const l=autoNk?.layers[selected];
+      if(busy||!autoNk||!l)return [];
+      return [{name:l.name,color:'var(--accent)',dashed:false,points:autoNk.wavelengthNm.map((wavelength,i)=>({wavelength,n:l.n[i],k:l.k[i]})).sort((a,b)=>a.wavelength-b.wavelength)}] as Curve[];
+    }
     if(busy||!result)return [];
     const entries:Curve[]=[];
     if(selected===0&&result.finalOpticalConstants?.length)entries.push({name:'物理模型',color:'var(--accent)',dashed:false,points:result.finalOpticalConstants});
     if(project.expert&&selected===(result.freeFormModel?.primaryLayerIndex??0)&&result.freeFormOpticalConstants?.length)entries.push({name:'自由形式',color:'var(--primary)',dashed:true,points:result.freeFormOpticalConstants});
     return entries.map(c=>({...c,points:[...c.points].sort((a,b)=>a.wavelength-b.wavelength)}));
-  },[result,selected,busy,project.expert]);
+  },[result,selected,busy,project.expert,auto,autoNk]);
   return <section className="nk-section" aria-label="光學常數曲線">
-    {project.layers.length>1&&<label className="nk-layer">層 <select aria-label="光學常數層" value={selected} onChange={event=>setLayer(Number(event.target.value))}>{project.layers.map((l,i)=><option key={l.id} value={i}>{l.name}</option>)}</select></label>}
+    {auto&&!autoNk&&<p style={{margin:'0 0 8px',fontSize:12,color:'var(--text-muted)'}} data-testid="nk-none">尚未擬合。擬合後這裡顯示目前結果的 n、k。</p>}
+    {auto&&autoNk?.note&&<p style={{margin:'0 0 8px',fontSize:12,color:'var(--warn, #f59e0b)'}} role="note" data-testid="nk-note">{autoNk.note}</p>}
+    {auto&&!!autoNk&&autoNk.layers.length>1&&<label className="nk-layer">層 <select aria-label="光學常數層" value={selected} onChange={event=>setLayer(Number(event.target.value))}>{autoNk.layers.map((l,i)=><option key={i} value={i}>{l.name}</option>)}</select></label>}
+    {!auto&&project.layers.length>1&&<label className="nk-layer">層 <select aria-label="光學常數層" value={selected} onChange={event=>setLayer(Number(event.target.value))}>{project.layers.map((l,i)=><option key={l.id} value={i}>{l.name}</option>)}</select></label>}
     <div className="plot-grid"><OpticalPlot kind="n" curves={curves} view={view}/><OpticalPlot kind="k" curves={curves} view={view}/></div>
   </section>;
 }

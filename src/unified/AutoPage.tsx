@@ -2,7 +2,7 @@
  * 「自動擬合」: the original screen (layers left, model and parameters in the middle, charts right, toolbar on top, 擬合設定 window),
  * calculated by the engine in src/autofit. The result is shown below the workspace on the same screen.
  */
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AutofitStopped, startAutofit } from '../autofit/client';
 import { describeSite } from '../autofit/importData';
 import { download, efitLayerTag, efitNkCsv, nkCsv, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason } from '../autofit/exports';
@@ -11,6 +11,7 @@ import { UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { ModelLibraryModal } from '../components/ModelLibraryModal';
 import { SampleStackPanel } from '../components/SampleStackPanel';
 import { TopToolbar } from '../components/TopToolbar';
+import type { AutoNk } from '../components/OpticalConstantsPanel';
 import { VisualizerPanel } from '../components/VisualizerPanel';
 import { exportProjectJson } from '../data/export';
 import type { EllipsometryDataPoint, Layer, Substrate, VisualizationSettings } from '../types/ellipsometry';
@@ -46,6 +47,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const importSeq = useRef(0);
+  const runSeq = useRef(0);   // a fit may write its result back only while its number is still the current one
 
   // project files of the old version (or of the manual page) have layers without the auto-fit settings
   useEffect(() => {
@@ -84,9 +86,21 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
 
   const goResult = () => { const box = scrollRef.current, el = resultRef.current; if (box && el) box.scrollTo({ top: el.offsetTop - box.offsetTop, behavior: 'smooth' }); };
 
+  // ── a new file, a project opened, a new project: nothing of the old one stays (a running fit is stopped and can no longer write back) ──
+  const resetRun = () => {
+    runSeq.current++;
+    const c = stopRef.current;
+    stopRef.current = null;
+    if (c) { c.stopped = true; c.stop(); }
+    setBusy(false); setRuns([]); setShownRun(0); setSolIdx(0); setResultSig(null); setPick(null); setPendingPick(null);
+  };
+  const lastEpoch = useRef(shared.epoch);
+  useLayoutEffect(() => { if (lastEpoch.current === shared.epoch) return; lastEpoch.current = shared.epoch; resetRun(); });   // eslint-disable-line react-hooks/exhaustive-deps
+
   // ── fit ──
   const fit = async (picked: { nm: number; scan: ThicknessScan } | null = null) => {
     if (busy || problemOf(project)) return;
+    const seq = ++runSeq.current, live = () => seq === runSeq.current;
     setPick(picked);
     const p = project, options = optionsOf(p), list = sites;
     setBusy(true);
@@ -95,22 +109,26 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
     const next: SiteRun[] = list.map(s => ({ label: s.label, status: 'waiting' }));
     setRuns(next.map(x => ({ ...x }))); setShownRun(0);
     for (let i = 0; i < list.length; i++) {
+      if (!live()) return;
       if (ctl.stopped) { next[i].status = 'stopped'; continue; }
       next[i].status = 'running'; setRuns(next.map(x => ({ ...x })));
-      const job = startAutofit(list[i].points, options, pr => { next[i].stage = pr.stage; setRuns(next.map(x => ({ ...x }))); });
+      const job = startAutofit(list[i].points, options, pr => { if (!live()) return; next[i].stage = pr.stage; setRuns(next.map(x => ({ ...x }))); });
       ctl.stop = job.stop;
       try {
         const { result, workerMs } = await job.promise;
+        if (!live()) return;
         next[i] = { ...next[i], status: 'done', result, workerMs };
         if (i === 0) {
           // the fit of site 1 (the project's own data) is written back: thickness and the parameter table of every layer
           setProject(prev => { const out = { ...prev, layers: applyFit(prev.layers, result) }; setResultSig(inputSignature(out)); return out; });
         }
       } catch (e) {
+        if (!live()) return;
         next[i] = { ...next[i], status: e instanceof AutofitStopped ? 'stopped' : 'error', error: e instanceof Error ? e.message : String(e) };
       }
       setRuns(next.map(x => ({ ...x })));
     }
+    if (!live()) return;
     setBusy(false); stopRef.current = null;
     setTimeout(goResult, 50);
   };
@@ -164,7 +182,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
     reader.onerror = () => alert('無法讀取專案檔案');
     reader.onload = () => {
       if (seq !== importSeq.current) return;
-      try { shared.openProject(String(reader.result)); setRuns([]); setResultSig(null); setSelected(''); } catch (err) { alert('專案載入失敗: ' + (err instanceof Error ? err.message : String(err))); }
+      try { shared.openProject(String(reader.result)); resetRun(); setSelected(''); } catch (err) { alert('專案載入失敗: ' + (err instanceof Error ? err.message : String(err))); }
     };
     reader.readAsText(f);
   };
@@ -186,10 +204,21 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
     });
   }, [project.experimentData, cur, solShown, shownRun]);
 
+  // the n/k tab of the right-hand charts: the n, k of the result on screen (the table the n/k CSV holds), the candidate chosen below
+  const noRange = !!cur?.scan && cur.scan.rangeSource === 'default';   // an absorbing film fitted without a thickness range of the user
+  const autoNk: AutoNk | null = useMemo(() => {
+    if (!cur) return null;
+    const st = cur.stack, v = solutionView(cur, solShown), bad = unusableReason(cur);
+    const cand = st?.nonUnique ? `（候選 ${solShown + 1}）` : '';
+    const layers = st ? st.solutions[solShown].layers.map((l, i) => ({ name: `第 ${i + 1} 層 ${l.name}${cand}`, n: l.n, k: l.k })) : [{ name: 'n、k', n: v.n, k: v.k }];
+    const notes = [stale ? '舊結果：設定已改變，請重新擬合。' : '', bad ? '這個結果不可當結果（膜厚無法決定、不唯一或停在邊界），n、k 僅供參考。' : '', noRange ? '沒填膜厚範圍，膜厚與 n、k 僅供參考。' : ''].filter(Boolean);
+    return { wavelengthNm: v.wavelengthNm, layers, ...(notes.length ? { note: notes.join('') } : {}) };
+  }, [cur, solShown, stale, noRange]);
+
   // one line under the toolbar: the result in short (undetermined / non-unique / unusable are said, not only the numbers)
   const resultLine = cur && !busy ? (() => {
     const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
-    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm；合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚 無法決定') : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm`;
+    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚 無法決定') : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
     const tags = [v.thicknessUndetermined ? '不可當成結果' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
     return `${th}；MSE ${fmt(v.mse, 3)}；${pk ? `主峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主峰 無'}；警示 ${cur.warnings.length} 個${tags.length ? `；${tags.join('；')}` : ''}${stale ? '（舊結果）' : ''}`;
   })() : null;
@@ -198,7 +227,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
   const cardFit: ({ nm: number; note?: string } | null)[] | undefined = cur && !busy ? project.layers.map((_, i) => {
     const v = solutionView(cur, solShown);
     if (cur.stack) { const l = cur.stack.solutions[solShown]?.layers[i]; return l && cur.stack.solutions[solShown].layers.length === project.layers.length ? { nm: l.thicknessNm, note: cur.stack.nonUnique ? '候選解' : undefined } : null; }
-    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法決定') : undefined } : null;
+    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法決定') : noRange ? '僅供參考（沒填膜厚範圍）' : undefined } : null;
   }) : undefined;
   const scanShown: ThicknessScan | null = cur && project.layers.length === 1 ? (cur.scan ?? pick?.scan ?? null) : null;
   const scanView: ScanView | null = scanShown ? { scan: scanShown, pickedNm: pick && !cur?.scan ? pick.nm : null, busy, onPick: nm => refitAt(nm, scanShown), onGoRange: () => goRange(scanShown) } : null;
@@ -220,7 +249,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
       <TopToolbar
         project={project} isFitting={busy || compute.busy} mode="automatic" onModeChange={() => {}} manualOnly={false}
         autoPage={{ changed: changed.length, problem, downloads }}
-        onNewProject={t => { shared.newProject(t); setRuns([]); setResultSig(null); setSelected(''); }}
+        onNewProject={t => { shared.newProject(t); resetRun(); setSelected(''); }}
         onOpenProject={() => fileInput.current?.click()} onSaveProject={() => exportProjectJson(project)}
         onOpenCsvModal={() => { setDropFile(null); setImportOpen(true); }}
         onExportResults={() => doDownload('psi', 0)} onExportNk={() => doDownload('nk', 0)} onExportParametersJson={() => doDownload('summary', 0)}
@@ -251,7 +280,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
           <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} />
           <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={busy || compute.busy} points={points} angles={project.experimentData?.angles || [70]}
             settings={project.visualizationSettings} onUpdateSettings={updateViz} activeFitAois={project.fittingConfig.activeFitAois}
-            calcState={cur ? (stale ? 'stale' : 'fresh') : 'none'} angleColors onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
+            calcState={cur ? (stale ? 'stale' : 'fresh') : 'none'} angleColors autoNk={autoNk} onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
         </div>
         <div ref={resultRef} className="uf-results" data-testid="af-results">
           {(multi || runs.some(r => r.status === 'error')) && runs.length > 0 && <section className="sl-card" aria-label="各點">
@@ -272,7 +301,7 @@ export default function AutoPage({ shared, active }: { shared: SharedProject; ac
         </div>
       </div>
       <AutoSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} project={project} onChange={setProject} busy={busy} />
-      <ImportModal open={importOpen} initialFile={dropFile} onClose={() => { setImportOpen(false); setDropFile(null); }} onImported={d => { shared.importData(d); }} />
+      <ImportModal open={importOpen} initialFile={dropFile} onClose={() => { setImportOpen(false); setDropFile(null); }} onImported={d => { shared.importData(d); resetRun(); }} />
       <ModelLibraryModal isOpen={libraryOpen} onClose={() => setLibraryOpen(false)} />
     </div>
   );

@@ -1,4 +1,5 @@
 import {OpticalConstantsPanel} from './OpticalConstantsPanel';
+import type {AutoNk} from './OpticalConstantsPanel';
 import {clampDisplayRange, displayAutoAxis, formatDisplayTick} from './resultPlotView';
 import type {AxisRange, AutoAxis, PlotDisplay, PlotId} from './resultPlotView';
 import type {EllipsometryProject} from '../types/ellipsometry';
@@ -36,6 +37,8 @@ interface VisualizerPanelProps {
   calcState?: 'none' | 'fresh' | 'stale';
   /** Auto-fit page: one colour per incidence angle (same as the result charts); measured = small dots, calculated = solid line drawn over them. Unset = unchanged. */
   angleColors?: boolean;
+  /** Auto-fit page: n, k of the result on screen (null = none yet) for the n/k tab. Unset = the tab reads the project's fittingResult as before. */
+  autoNk?: AutoNk | null;
 }
 
 export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
@@ -52,6 +55,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   perAoiMetrics,
   calcState,
   angleColors,
+  autoNk,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
   const [opticalTab, setOpticalTab] = useState(false);
@@ -880,7 +884,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
         )}
       </div>
       <div hidden={!opticalTab} className="optical-tab-content">
-        <OpticalConstantsPanel project={opticalProject} busy={opticalBusy} view={view}/>
+        <OpticalConstantsPanel project={opticalProject} busy={opticalBusy} view={view} autoNk={autoNk}/>
       </div>
     </main>
   );
