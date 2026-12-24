@@ -9,7 +9,7 @@
  * oscillator sets for the absorbing layer); all end points are kept. The fits use every s-th wavelength so that about
  * 200 remain (time, as in the prototype); the reported MSE of each solution is computed on all data.
  *
- * Layers of the main page (spec.model set) use the same machinery; see planNew. Start 使用我的設定: one start, the user's
+ * Layers of the main page (spec.model set) use the same machinery; see planNew. Start 自訂: one start, the user's
  * values, bounds and fit switches (a parameter whose switch is off stays exactly where it is), all data, no subset.
  */
 import { cauchyModel, drudeLorentzModel, DL_LB, DL_STARTS, DL_UB, EpsModel, tableModel } from './dispersion';
@@ -31,7 +31,7 @@ export interface StackLayerPlan {
   /** Main-page layers only. */
   key?: NonNullable<LayerSpec['model']>;
   ids?: string[];
-  /** Exact bounds (a fixed parameter is not even moved by 1e-9): start 使用我的設定 and registry formulas. */
+  /** Exact bounds (a fixed parameter is not even moved by 1e-9): start 自訂 and registry formulas. */
   strict?: boolean;
   userStart?: boolean;
   /** Thickness start from a scan of the layer (single registry-formula layer without an expected thickness). */
@@ -60,7 +60,7 @@ export function checkLayers(layers: LayerSpec[]): void {
     if ((l.kind === 'nk' || l.model === 'nk') && !l.nk) throw new Error('「已知 n/k」層要先匯入 n/k 檔。');
     if (l.rangeNm && !(l.rangeNm[0] > 0 && l.rangeNm[1] >= l.rangeNm[0])) throw new Error('膜厚範圍要是 0 < 下限 ≤ 上限。');
     if (l.model && l.start === 'user') {
-      if (!l.thickness) throw new Error('使用我的設定時要提供膜厚與上下限。');
+      if (!l.thickness) throw new Error('自訂時要提供膜厚與上下限。');
       if (!(l.thickness.value > 0)) throw new Error('膜厚要大於 0。');
       for (const p of l.params ?? []) if (!(p.min <= p.max) || !Number.isFinite(p.value)) throw new Error(`參數「${p.name ?? p.id}」的下限不可大於上限。`);
     }

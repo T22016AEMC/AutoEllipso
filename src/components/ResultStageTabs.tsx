@@ -103,7 +103,7 @@ function CauchyPage({result}:{result:FittingResult}) {
   const ns=curve.map(p=>p.n).filter(Number.isFinite);
   return <div className="space-y-1" data-testid="stage-cauchy">
     <Row label="起點膜厚">{f(start?.thicknessNm)} nm</Row>
-    <Row label="透明區範圍（起始擬合波段）">{range?.effective?`${f(range.effective[0],5)}–${f(range.effective[1],5)} nm（${source}）`:'—'}</Row>
+    <Row label="透明波段範圍（初始擬合波段）">{range?.effective?`${f(range.effective[0],5)}–${f(range.effective[1],5)} nm（${source}）`:'—'}</Row>
     <Row label="起點 n（Cauchy，範圍）">{ns.length?`${Math.min(...ns).toPrecision(5)} – ${Math.max(...ns).toPrecision(5)}`:'—'}</Row>
     <Row label="Cauchy 手冊 MSE">{f(conversion?.cauchy?.mse)}</Row>
     <Row label="Cauchy 係數 A／B／C">—</Row>

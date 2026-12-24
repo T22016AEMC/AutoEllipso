@@ -73,25 +73,25 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
               if (next.length) onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: next } }));
             }} />{a}°</label>)}
           </Row>}
-          <Row title="透明區起始波長 (nm)" hint="從這個波長往長波長的部分當成不吸收（k = 0），用來先決定膜厚與起點。預設 430。">
-            <NWl value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
+          <Row title="透明波段下限 (nm)" hint="從這個波長往長波長的部分當成不吸收（k = 0），用來先決定膜厚與起點。預設 430。">
+            <NWl value={s.transparentMinNm} label="透明波段下限 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
             {tw && <span role="alert" data-testid="transparent-warning" className="text-amber-300">⚠ {tw}</span>}
           </Row>
-          <Row title="膜厚搜尋範圍 (nm)" hint={rangeLocked ? '要改範圍，請到該層的膜厚欄位（下限與上限）。' : '只決定「自動掃描」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「自動掃描」的層有用。'}>
-            <N value={s.thicknessMinNm} label="膜厚搜尋下限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
+          <Row title="膜厚初值搜尋範圍 (nm)" hint={rangeLocked ? '要改範圍，請到該層的膜厚欄位（下限與上限）。' : '只決定「膜厚自動搜尋」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「膜厚自動搜尋」的層有用。'}>
+            <N value={s.thicknessMinNm} label="膜厚初值搜尋下限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > 0 && set({ thicknessMinNm: v })} />
             <span>–</span>
-            <N value={s.thicknessMaxNm} label="膜厚搜尋上限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
+            <N value={s.thicknessMaxNm} label="膜厚初值搜尋上限 (nm)" disabled={rangeLocked} onCommit={v => v !== undefined && v > s.thicknessMinNm && set({ thicknessMaxNm: v })} />
             {rangeLocked && <span className="text-cyan-300" data-testid="range-locked">已使用該層填的範圍{project.layers.length === 1 ? `（${project.layers[0].thicknessMin}–${project.layers[0].thicknessMax} nm）` : ''}</span>}
           </Row>
-          <Row title="B-spline 解析度（節點間距）" hint={<>「自動」會試數種間距取 MSE 最低的。你指定的間距若讓 MSE 偏高，結果裡會建議改回「自動」。{!splineUsed && <span className="text-amber-300">　目前的結構（{single ? (userStart ? '使用我的設定' : '這個模型') : '多層'}）用不到 B-spline。</span>}</>}>
-            <select aria-label="B-spline 節點間距" value={s.nodeSpacingEv ?? ''} onChange={e => set({ nodeSpacingEv: e.target.value ? Number(e.target.value) : null })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs">
+          <Row title="B-Spline 解析度（eV）" hint={<>「自動」會試數種間距取 MSE 最低的。你指定的間距若讓 MSE 偏高，結果裡會建議改回「自動」。{!splineUsed && <span className="text-amber-300">　目前的結構（{single ? (userStart ? '自訂' : '這個模型') : '多層'}）用不到 B-spline。</span>}</>}>
+            <select aria-label="B-Spline 解析度（eV）" value={s.nodeSpacingEv ?? ''} onChange={e => set({ nodeSpacingEv: e.target.value ? Number(e.target.value) : null })} className="bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs">
               <option value="">自動</option>{SPACINGS.map(v => <option key={v} value={v}>{v} eV</option>)}
             </select>
           </Row>
           <Row title="KK（Kramers–Kronig 一致的 B-spline）" hint={<>開啟：ε₂ 係數 ≥ 0，ε₁ 由 KK 算出，另加 ε∞、UV 與 IR 極點；自動試 0.05、0.06、0.07、0.1 eV 取 MSE 最低（指定間距時只用該間距）。{!kkUsed && <span className="text-amber-300">　只在「單層、模型自動」時使用。</span>}</>}>
             <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="KK" checked={s.kk} onChange={e => set({ kk: e.target.checked })} />開啟 KK</label>
           </Row>
-          <Row title="AOI shift" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 AOI shift" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 AOI shift</label></Row>
+          <Row title="入射角偏移（Angle Offset）" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 入射角偏移（Angle Offset）" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 入射角偏移（Angle Offset）</label></Row>
           <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。">
             <N value={oxide} label="氧化層 (nm)" onCommit={v => v !== undefined && v >= 0 && onChange(p => ({ ...p, substrate: { ...p.substrate, oxide: defaultOxide(v) } }))} />
           </Row>

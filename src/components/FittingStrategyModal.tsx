@@ -111,11 +111,11 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
                 {!stepwise && (                mode === 'aggressive' ? (
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-rose-500/20 text-rose-300 border border-rose-500/40 flex items-center space-x-1">
                     <Flame className="w-3 h-3 text-rose-400" />
-                    <span>AGGRESSIVE FIT</span>
+                    <span>積極擬合</span>
                   </span>
                 ) : (
                   <span className="px-2 py-0.5 rounded text-[10px] font-mono bg-slate-700 text-slate-300 border border-slate-600">
-                    STANDARD FIT
+                    標準擬合
                   </span>
                 ))}
               </h2>
@@ -222,8 +222,8 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
               </div>
               <p>留空＝自動。請選擇膜層透明的波段，例如有機膜常用 300–900 nm</p>
               {startingRange?.warning&&<p role="alert" className="text-amber-300">{startingRange.warning}</p>}
-              <label className="block">Assume Transparent Region 最小 nm（留空＝關）<input aria-label="透明區最小 nm" type="number" value={config.bsplineTransparentMin??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMin:e.target.value===''?undefined:Number(e.target.value)})}/></label>
-              <label className="block">Assume Transparent Region 最大 nm<input aria-label="透明區最大 nm" type="number" value={config.bsplineTransparentMax??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMax:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+              <label className="block">Assume Transparent Region 最小 nm（留空＝關）<input aria-label="透明波段最小 nm" type="number" value={config.bsplineTransparentMin??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMin:e.target.value===''?undefined:Number(e.target.value)})}/></label>
+              <label className="block">Assume Transparent Region 最大 nm<input aria-label="透明波段最大 nm" type="number" value={config.bsplineTransparentMax??''} onChange={e=>onUpdateConfig({...config,bsplineTransparentMax:e.target.value===''?undefined:Number(e.target.value)})}/></label>
               <div className="grid grid-cols-2 gap-3">
                 <label className="block">
                   <span className="text-slate-300 font-semibold flex items-center justify-between"><span>厚度搜尋下限 (Min d)</span><span className="text-slate-400 font-mono text-[11px]">{minThickness} nm</span></span>

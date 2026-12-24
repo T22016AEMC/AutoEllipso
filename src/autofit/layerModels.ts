@@ -11,7 +11,7 @@ import { HC } from './problem';
 import type { LayerSpec, ModelKey, OscKindName, ParamSpec } from './types';
 
 export const MODEL_LABEL: Record<ModelKey, string> = {
-  auto: '自動', cauchy: '柯西', sellmeier: 'Sellmeier', gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz',
+  auto: '自動', cauchy: 'Cauchy', sellmeier: 'Sellmeier', gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz',
   drude: 'Drude', multi_oscillator: '混合振子', custom: '自訂模型', nk: '已知 n/k 檔',
 };
 export const MODEL_KEYS = Object.keys(MODEL_LABEL) as ModelKey[];
@@ -123,7 +123,7 @@ export function modelOfLayer(l: LayerSpec): { model: EpsModel; ids: string[] } {
     return { model: genOscModel(m, count), ids: genOscIds(m, count) };
   }
   const reg = REGISTRY_ID[m];
-  if (!reg) throw new Error(`「${MODEL_LABEL[m]}」不能在使用我的設定時擬合。`);
+  if (!reg) throw new Error(`「${MODEL_LABEL[m]}」不能在自訂時擬合。`);
   const ids = (l.params ?? registryTable(m)).map(p => p.id);
   return { model: registryEpsModel(reg, ids), ids };
 }

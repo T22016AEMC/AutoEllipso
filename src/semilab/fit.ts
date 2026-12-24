@@ -66,7 +66,7 @@ export function listParams(model: SemilabModel): ParamRef[] {
   } else {
     out.push({ id: 'thickness', label: `${model.phase.description || 'Phase 1'} 厚度`, unit: 'nm', kind: 'thickness', fitted: model.phase.fitThickness, value: model.phase.thicknessNm });
   }
-  out.push({ id: 'aoiShift', label: 'AOI shift', unit: '°', kind: 'aoiShift', fitted: model.fitAoiShift, value: model.aoiShiftDeg });
+  out.push({ id: 'aoiShift', label: '入射角偏移（Angle Offset）', unit: '°', kind: 'aoiShift', fitted: model.fitAoiShift, value: model.aoiShiftDeg });
   return out;
 }
 

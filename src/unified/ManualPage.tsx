@@ -43,7 +43,7 @@ export default function ManualPage({ shared, active, autoResult }: { shared: Sha
   const has = !!st?.model && project.layers.length === 1;
   const downloads = has ? [
     { id: 'nk', label: 'n/k CSV', sub: '波長、n、k', onClick: () => doDownload('nk') },
-    { id: 'psi', label: 'Ψ/Δ 量測與計算 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi') },
+    { id: 'psi', label: 'Ψ/Δ 量測數據與模型擬合 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi') },
     { id: 'efitnk', label: 'E-FIT-NK（SEA）', sub: 'SEA 匯入格式', onClick: () => doDownload('efitnk') },
     { id: 'summary', label: '摘要 TXT', sub: '設定、膜厚、MSE、參數、警示', onClick: () => doDownload('summary') },
   ] : [];

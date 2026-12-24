@@ -11,7 +11,7 @@ export { unusableReason };
 /** Thickness undetermined: downloads stay available but are marked so they cannot be mistaken for a result; no SEA file. */
 export const UNDETERMINED_FILE_SUFFIX = '_不可當結果';
 export const UNDETERMINED_CSV_NOTE = '# 膜厚無法決定，此檔數值不可當成結果';
-export const UNDETERMINED_NO_SEA = '膜厚無法決定，不提供 SEA 檔';
+export const UNDETERMINED_NO_SEA = '膜厚無法唯一決定，僅供參考，不提供 SEA 檔';
 
 export const UNUSABLE_CSV_NOTE: Record<UnusableReason, string> = {
   undetermined: UNDETERMINED_CSV_NOTE, nonunique: '# 膜厚無法唯一決定，此檔數值不可當成結果', bound: '# 膜厚停在設定範圍邊界，此檔數值不可當成結果',
@@ -48,7 +48,7 @@ export function solutionView(r: AutofitResult, i: number): AutofitResult {
   return { ...r, mse: s.mse, points: s.points, peaks: s.peaks, n: m.n, k: m.k, thicknessNm: m.thicknessNm };
 }
 
-const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: '柯西（透明區，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
+const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: 'Cauchy（透明波段，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
 const OSC_TEXT = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
 /** 「A …、B …」with a fitted/fixed tag; layers with a model tag each value, older layers one tag for both. */
 export const cauchyText = (c: { A: number; B: number; fitted: boolean; aFitted?: boolean; bFitted?: boolean }) => {
@@ -67,9 +67,9 @@ const fnum = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(6)
 /** Layers of the main page (a model per layer): the setting in words. Old-style layers keep their old text. */
 const modelSetText = (l: LayerSpec) => {
   const osc = l.oscCount === undefined ? '' : l.oscCount === null ? '，振子數自動' : `，${l.oscCount} 個振子`;
-  if (l.start === 'user' && l.thickness) return `使用我的設定：膜厚 ${fnum(l.thickness.value)} nm（${fnum(l.thickness.min)}–${fnum(l.thickness.max)} nm，${l.thickness.fit ? '擬合' : '固定'}），${(l.params ?? []).filter(q => q.fit).length}／${(l.params ?? []).length} 個參數擬合`;
+  if (l.start === 'user' && l.thickness) return `自訂：膜厚 ${fnum(l.thickness.value)} nm（${fnum(l.thickness.min)}–${fnum(l.thickness.max)} nm，${l.thickness.fit ? '擬合' : '固定'}），${(l.params ?? []).filter(q => q.fit).length}／${(l.params ?? []).length} 個參數擬合`;
   const r = l.rangeNm;
-  return `起始值自動${osc}；膜厚：${!r ? '自動掃描' : r[0] === r[1] ? `固定 ${fnum(r[0])} nm` : `只在 ${fnum(r[0])}–${fnum(r[1])} nm 內搜尋`}`;
+  return `初始值自動${osc}；膜厚：${!r ? '膜厚自動搜尋' : r[0] === r[1] ? `固定 ${fnum(r[0])} nm` : `只在 ${fnum(r[0])}–${fnum(r[1])} nm 內搜尋`}`;
 };
 const layerSetText = (l: LayerSpec) => l.model ? modelSetText(l) : l.expectedNm === null ? '預計膜厚：自動' : l.tolPct === null ? `預計膜厚 ${l.expectedNm} nm（不限範圍）` : l.tolPct === 0 ? `膜厚固定 ${l.expectedNm} nm` : `預計膜厚 ${l.expectedNm} nm ± ${l.tolPct}%`;
 
@@ -100,7 +100,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${MODEL_LABEL[l.model]}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
   L.push(`結構：空氣 / ${layers.map(lname).join(' / ')} / ${o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : ''}${o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
   const model = r.model ?? 'bspline';
-  L.push(`目標模型：${model === 'stack' && r.stack && r.stack.solutions[0].layers.length === 1 ? '單層（依該層的模型）' : TARGET_TEXT[model]}${r.genosc ? `（${OSC_TEXT[r.genosc.kind]}，${r.genosc.count} 個振子，${r.genosc.auto ? '自動個數' : '使用者指定個數'}）` : ''}${r.cauchyRangeNm ? `；擬合波長 ${r.cauchyRangeNm[0].toFixed(1)}–${r.cauchyRangeNm[1].toFixed(1)} nm（透明區）` : ''}`);
+  L.push(`目標模型：${model === 'stack' && r.stack && r.stack.solutions[0].layers.length === 1 ? '單層（依該層的模型）' : TARGET_TEXT[model]}${r.genosc ? `（${OSC_TEXT[r.genosc.kind]}，${r.genosc.count} 個振子，${r.genosc.auto ? '自動個數' : '使用者指定個數'}）` : ''}${r.cauchyRangeNm ? `；擬合波長 ${r.cauchyRangeNm[0].toFixed(1)}–${r.cauchyRangeNm[1].toFixed(1)} nm（透明波段）` : ''}`);
   L.push(`層設定（由上到下）：${layers.map((l, i) => `第 ${i + 1} 層 ${lname(l)}：${layerSetText(l)}${l.kind === 'cauchy' && l.cauchy ? `，A ${l.cauchy.A}、B ${l.cauchy.B}${l.cauchy.fitIndex ? '（擬合，A 限 ± 0.2）' : '（固定）'}` : ''}`).join('；')}`);
   if (r.layerFits?.some(f => f.params.length)) {
     L.push('各層擬合後的參數（值 [下限, 上限]，擬合：開／關）：');
@@ -121,7 +121,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(`E-FIT-NK（SEA）只含一層：${efitLayerTag(r)!.label} 的 n/k（檔名含「${efitLayerTag(r)!.file.slice(1)}」）`);
   } else {
     const rangeText = r.thicknessRange ? `；預計範圍 ${r.thicknessRange.lo.toFixed(2)}–${r.thicknessRange.hi.toFixed(2)} nm${r.thicknessRange.atBound ? '（停在邊界）' : ''}` : '';
-    L.push(r.thicknessUndetermined && r.scan ? `膜厚：${UNDETERMINED_BY_SPECTRUM}（目前採用 ${r.thicknessNm.toFixed(2)} nm，是掃描中 MSE 最低的；不可當成唯一結果）${rangeText}` : r.thicknessUndetermined ? `膜厚：無法決定（數值 ${r.thicknessNm.toFixed(2)} nm 不可當成結果）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
+    L.push(r.thicknessUndetermined && r.scan ? `膜厚：${UNDETERMINED_BY_SPECTRUM}（目前採用 ${r.thicknessNm.toFixed(2)} nm，是掃描中 MSE 最低的；僅供參考）${rangeText}` : r.thicknessUndetermined ? `膜厚：無法唯一決定，僅供參考（數值 ${r.thicknessNm.toFixed(2)} nm 僅供參考）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
     L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
   }
   // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
@@ -140,19 +140,19 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   }
   if (r.genosc) {
     const g = r.genosc, tl = g.kind === 'tauc-lorentz';
-    L.push(`Gen-Osc 對照 B-spline：B-spline 膜厚 ${g.bspline.thicknessNm.toFixed(2)} nm、MSE ${g.bspline.mse.toFixed(3)}、主峰 ${g.bspline.mainPeak ? `${g.bspline.mainPeak.wavelengthNm.toFixed(1)} nm／k ${g.bspline.mainPeak.k.toFixed(4)}` : '無'}`);
+    L.push(`Gen-Osc 對照 B-spline：B-spline 膜厚 ${g.bspline.thicknessNm.toFixed(2)} nm、MSE ${g.bspline.mse.toFixed(3)}、主要吸收峰 ${g.bspline.mainPeak ? `${g.bspline.mainPeak.wavelengthNm.toFixed(1)} nm／k ${g.bspline.mainPeak.k.toFixed(4)}` : '無'}`);
     L.push(`Gen-Osc 每加一個振子的 MSE：${g.steps.map(s => `${s.count} 個 ${s.mse.toFixed(3)}`).join('、')}`);
     L.push(`ε∞ ${g.poles.epsInf.toFixed(4)}；UV 極點 振幅 ${g.poles.uvAmp.toFixed(4)}、能量 ${g.poles.uvEnergyEv.toFixed(4)} eV；IR 極點 振幅 ${g.poles.irAmp.toFixed(5)}`);
     L.push(`振子表（${OSC_TEXT[g.kind]}）：#, 振幅, 中心能量 (eV), 寬度 (eV)${tl ? ', Eg (eV)' : ''}`);
     g.oscillators.forEach((v, i) => L.push(`  ${i + 1}, ${v.amp.toFixed(5)}, ${v.energyEv.toFixed(4)}, ${v.widthEv.toFixed(4)}${tl ? `, ${(v.egEv ?? NaN).toFixed(4)}` : ''}`));
   }
-  if (o.fitAoiShift) L.push(`AOI shift：${r.aoiShiftDeg.toFixed(3)}°`);
-  L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主峰' : ''}）`).join('、') : '無'}`);
+  if (o.fitAoiShift) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°`);
+  L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主要吸收峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
-  if (r.cauchy && r.settings) L.push(`設定：透明區 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；AOI shift ${o.fitAoiShift ? '擬合' : '不擬合'}`);
-  if (r.cauchy) L.push(`柯西（透明區）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
+  if (r.cauchy && r.settings) L.push(`設定：透明波段 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；入射角偏移（Angle Offset） ${o.fitAoiShift ? '擬合' : '不擬合'}`);
+  if (r.cauchy) L.push(`初始值（Cauchy，透明波段）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
   if (model === 'bspline') L.push(`Kramers–Kronig 偏差（n）：${r.kk.checked ? `最大 ${r.kk.maxDevN.toFixed(4)}` : '未檢查（擬合波長範圍太窄）'}；n 相鄰跳動 ${r.maxJumpN.toFixed(4)} / 0.01 eV`);
-  else L.push('Kramers–Kronig：此模型本身滿足（柯西、振子模型），不另檢查');
+  else L.push('Kramers–Kronig：此模型本身滿足（Cauchy、振子模型），不另檢查');
   L.push(`警示：${r.warnings.length ? '' : '無'}`);
   for (const w of r.warnings) L.push(`  - ${w.message}${w.detail ? ` ${w.detail}` : ''}`);
   if (r.notes.length) { L.push('自動處理：'); for (const n of r.notes) L.push(`  - ${n}`); }

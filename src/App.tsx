@@ -153,7 +153,7 @@ function AppBody({ variant = 'full', shared, compute }: AppProps & { compute: Re
   };
   const handleAutoFit = async () => {
     if(automaticBusy.current || compute.busy)return;
-    if(!project.experimentData?.points.length){alert('請先匯入實驗數據');return;}
+    if(!project.experimentData?.points.length){alert('請先匯入量測數據');return;}
     automaticBusy.current=true;setIsFitting(true);setCurrentIter(0);setWorkflowProgress(null);setParamHistory({});
     try {
       const output=await compute.run('automatic',undefined,undefined,(progress:Progress)=>{

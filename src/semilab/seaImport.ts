@@ -155,8 +155,8 @@ export function parseSeaFitCsv(text: string): SeaFitFile {
         if (Number.isFinite(r2)) sites[k].r2 = r2;
         k++;
       }
-      if (k !== sites.length) warnings.push(`AOI Shift 表有 ${k} 列，與 ${sites.length} 個 site 不一致；多出的 site 未設定 AOI shift。`);
-    } else warnings.push('找不到 AOI Shift 表；AOI shift 設為 0。');
+      if (k !== sites.length) warnings.push(`入射角偏移表有 ${k} 列，與 ${sites.length} 個 site 不一致；多出的 site 未設定入射角偏移。`);
+    } else warnings.push('找不到入射角偏移表；入射角偏移設為 0。');
   } else {
     const cthick = header.findIndex(h => /^Ph1\s*-\s*.*-\s*Thickness \[nm\]$/.test(h));
     if (cthick < 0) throw new Error('找不到 Ph1 的 Thickness [nm] 欄位。');

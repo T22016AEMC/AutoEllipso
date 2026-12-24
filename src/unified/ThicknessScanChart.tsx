@@ -26,7 +26,7 @@ export function ThicknessScanChart({ scan, adoptedNm, pickedNm, stale, busy, onP
   const limit = scan.goodRatio * scan.minMse;
   return (
     <figure className="sl-chart uf-scan-chart" data-testid="af-scan-chart" aria-label="膜厚對 MSE">
-      <figcaption>膜厚對 MSE（每個膜厚固定，所有波長的 n、k 放開；縱軸為對數）{stale ? <span className="sl-chart-note" style={{ color: 'var(--warn)' }}>舊結果</span> : null}</figcaption>
+      <figcaption>膜厚對 MSE（每個膜厚固定，所有波長的 n、k 放開；縱軸為對數）{stale ? <span className="sl-chart-note" style={{ color: 'var(--warn)' }}>結果未更新，請重新擬合</span> : null}</figcaption>
       <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="膜厚對 MSE" preserveAspectRatio="xMidYMid meet">
         <rect x={M.l} y={M.t} width={pw} height={ph} fill="#fff" stroke="#c9d4d9" />
         {scan.intervals.map((v, i) => <rect key={i} data-testid="af-scan-interval" x={sx(v.loNm)} y={M.t} width={Math.max(2, sx(v.hiNm) - sx(v.loNm))} height={ph} fill="#bbf7d0" opacity={0.7} />)}

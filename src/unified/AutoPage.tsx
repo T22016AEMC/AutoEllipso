@@ -229,23 +229,23 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     const st = cur.stack, v = solutionView(cur, solShown), bad = unusableReason(cur);
     const cand = st?.nonUnique ? `（候選 ${solShown + 1}）` : '';
     const layers = st ? st.solutions[solShown].layers.map((l, i) => ({ name: `第 ${i + 1} 層 ${l.name}${cand}`, n: l.n, k: l.k })) : [{ name: 'n、k', n: v.n, k: v.k }];
-    const notes = [stale ? '舊結果：設定已改變，請重新擬合。' : '', bad ? '這個結果不可當結果（膜厚無法決定、不唯一或停在邊界），n、k 僅供參考。' : '', noRange ? '沒填膜厚範圍，膜厚與 n、k 僅供參考。' : ''].filter(Boolean);
+    const notes = [stale ? '結果未更新，請重新擬合。' : '', bad ? '這個結果不可當結果（膜厚無法唯一決定，僅供參考、不唯一或停在邊界），n、k 僅供參考。' : '', noRange ? '沒填膜厚範圍，膜厚與 n、k 僅供參考。' : ''].filter(Boolean);
     return { wavelengthNm: v.wavelengthNm, layers, ...(notes.length ? { note: notes.join('') } : {}) };
   }, [cur, solShown, stale, noRange]);
 
   // one line under the toolbar: the result in short (undetermined / non-unique / unusable are said, not only the numbers)
   const resultLine = cur && !busy ? (() => {
     const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
-    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚 無法決定') : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
-    const tags = [v.thicknessUndetermined ? '不可當成結果' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
-    return `${th}；MSE ${fmt(v.mse, 3)}；${pk ? `主峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主峰 無'}；警示 ${cur.warnings.length} 個${tags.length ? `；${tags.join('；')}` : ''}${stale ? '（舊結果）' : ''}`;
+    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考') : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
+    const tags = [v.thicknessUndetermined ? '僅供參考' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
+    return `${th}；MSE ${fmt(v.mse, 3)}；${pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無'}；警示 ${cur.warnings.length} 個${tags.length ? `；${tags.join('；')}` : ''}${stale ? '（結果未更新，請重新擬合）' : ''}`;
   })() : null;
 
-  // the thickness each layer card shows after a fit (and 舊結果 once a setting changed)
+  // the thickness each layer card shows after a fit (and 結果未更新，請重新擬合 once a setting changed)
   const cardFit: ({ nm: number; note?: string } | null)[] | undefined = cur && !busy ? project.layers.map((_, i) => {
     const v = solutionView(cur, solShown);
     if (cur.stack) { const l = cur.stack.solutions[solShown]?.layers[i]; return l && cur.stack.solutions[solShown].layers.length === project.layers.length ? { nm: l.thicknessNm, note: cur.stack.nonUnique ? '候選解' : undefined } : null; }
-    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法決定') : noRange ? '僅供參考（沒填膜厚範圍）' : undefined } : null;
+    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法唯一決定，僅供參考') : noRange ? '僅供參考（沒填膜厚範圍）' : undefined } : null;
   }) : undefined;
   const scanShown: ThicknessScan | null = cur && project.layers.length === 1 ? (cur.scan ?? pick?.scan ?? null) : null;
   const scanView: ScanView | null = scanShown ? { scan: scanShown, pickedNm: pick && !cur?.scan ? pick.nm : null, busy, onPick: nm => refitAt(nm, scanShown), onGoRange: () => goRange(scanShown) } : null;
@@ -254,7 +254,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
 
   const downloads = cur ? [
     { id: 'nk', label: 'n/k CSV', sub: '波長、n、k（多層：每層一組）', onClick: () => doDownload('nk', 0) },
-    { id: 'psi', label: 'Ψ/Δ 量測與計算 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi', 0) },
+    { id: 'psi', label: 'Ψ/Δ 量測數據與模型擬合 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi', 0) },
     { id: 'efitnk', label: 'E-FIT-NK（SEA）', sub: unusableReason(cur) ? '這個結果不可當結果，不提供' : 'SEA 匯入格式', disabled: !!unusableReason(cur), onClick: () => doDownload('efitnk', 0) },
     { id: 'summary', label: '摘要 TXT', sub: '設定、膜厚、MSE、參數、警示', onClick: () => doDownload('summary', 0) },
   ] : [];
@@ -278,7 +278,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         <span data-testid="af-project-name">專案：<b>{project.name}</b></span>
         {info ? <span data-testid="af-datainfo">資料：{siteData?.fileName ?? project.experimentData?.filename}；角度 {info.angles.map(a => `${a}°`).join('、')}；波長 {fmt(info.minNm, 1)}–{fmt(info.maxNm, 1)} nm；{info.count} 筆{multi ? `；${sites.length} 點` : ''}</span> : <span className="text-slate-400">尚未匯入資料（工具列「匯入」，或把檔案拖進來）</span>}
         <span data-testid="af-changed">{changed.length ? <>已改設定：{changed.join('；')} <button type="button" data-testid="af-reset" className="uf-linkbtn" onClick={() => setProject(resetSettings)} disabled={busy}>恢復預設</button></> : '擬合設定：預設'}</span>
-        {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明區起始波長低於資料最短波長：{transparentWarning(project)}</span>}
+        {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明波段下限低於資料最短波長：{transparentWarning(project)}</span>}
         {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
         {fixedLayers.map(({ l, i }) => <span key={l.id} className="uf-fixed-note" role="status" data-testid="af-fixed-note">
           {project.layers.length > 1 ? `第 ${i + 1} 層` : ''}{l.thicknessFit ? '折射率已固定，只會擬合膜厚' : '折射率與膜厚都已固定，沒有可擬合的參數'}
@@ -325,16 +325,16 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
               <table className="sl-table sl-sites-table" data-testid="af-sites"><thead><tr><th>#</th><th>點</th><th>膜厚 (nm)</th><th>MSE</th><th>k 峰</th><th>狀態</th></tr></thead>
                 <tbody>{runs.map((r, i) => <tr key={i} className={i === shownRun ? 'sl-row-active' : ''} onClick={() => r.result && setShownRun(i)} style={{ cursor: r.result ? 'pointer' : undefined }}>
                   <td>{i + 1}</td><td>{r.label}</td>
-                  <td>{r.result ? (r.result.thicknessUndetermined ? '無法決定' : r.result.stack ? `${r.result.stack.solutions[0].layers.map(l => fmt(l.thicknessNm)).join(' / ')}${r.result.stack.nonUnique ? '（候選）' : ''}` : fmt(r.result.thicknessNm)) : ''}</td>
+                  <td>{r.result ? (r.result.thicknessUndetermined ? '無法唯一決定，僅供參考' : r.result.stack ? `${r.result.stack.solutions[0].layers.map(l => fmt(l.thicknessNm)).join(' / ')}${r.result.stack.nonUnique ? '（候選）' : ''}` : fmt(r.result.thicknessNm)) : ''}</td>
                   <td>{r.result ? fmt(r.result.mse, 3) : ''}</td>
-                  <td>{r.result && peaksByHeight(r.result.peaks).map((p, j) => `${j === 0 ? '主峰 ' : ''}${fmt(p.wavelengthNm, 1)}/${fmt(p.k, 3)}`).join('　')}</td>
+                  <td>{r.result && peaksByHeight(r.result.peaks).map((p, j) => `${j === 0 ? '主要吸收峰 ' : ''}${fmt(p.wavelengthNm, 1)}/${fmt(p.k, 3)}`).join('　')}</td>
                   <td className={r.status === 'error' || r.result?.warnings.length ? 'sl-st-warn' : ''}>{r.status === 'done' ? (r.result!.warnings.length ? `⚠ ${r.result!.warnings.length} 個警示` : '完成') : r.status === 'running' ? `擬合中：${r.stage ?? ''}` : r.status === 'waiting' ? '等待' : r.status === 'stopped' ? '已停止' : r.error}</td>
                 </tr>)}</tbody></table>
             </div>
           </section>}
           {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView}
             onEditParams={() => setParamOpen(true)} toManual={onSendToManual ? (() => { const c = modelFromAuto(cur); return { disabled: !c.model || project.layers.length !== 1, reason: c.reason ?? (project.layers.length !== 1 ? '手動擬合目前支援單層，多層請用自動擬合' : ''), go: () => onSendToManual(cur) }; })() : undefined} />
-            : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
+            : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主要吸收峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
         </div>
       </div>
       <AutoParamModal open={paramOpen} layers={project.layers} layerId={project.layers.some(l => l.id === selected) ? selected : null} disabled={busy} onClose={() => setParamOpen(false)}

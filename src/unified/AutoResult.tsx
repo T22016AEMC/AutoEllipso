@@ -143,36 +143,36 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           {undetermined && r.scan ? <><div className="value" style={{ color: 'var(--warn)', fontSize: 15 }} data-testid="af-undetermined">{UNDETERMINED_BY_SPECTRUM}</div>
               <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）{refTag}</div>
               <div className="sub" data-testid="af-scan-intervals">合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
-            : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法決定</div><div className="sub">不可當成結果</div></>
-            : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm{refTag}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `柯西起點 ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+            : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法唯一決定，僅供參考</div><div className="sub">僅供參考</div></>
+            : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm{refTag}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `初始值（Cauchy） ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
           {peaks.length ? <>
-            <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
+            <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主要吸收峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
             {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
           </> : <div className="value">無</div>}</div>
-        {r.options.fitAoiShift && <div className="sl-stat"><div className="label">AOI shift</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
+        {r.options.fitAoiShift && <div className="sl-stat"><div className="label">入射角偏移（Angle Offset）</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
         {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
-          <div className="sub">主峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
+          <div className="sub">主要吸收峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
-          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `${st.solutions[0].layers.length > 1 ? '多層：' : ''}${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : st.solutions[0].layers.length > 1 ? '多層（各層類型）' : '單層（類型自動決定）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? '柯西（k = 0）' : '自動（B-spline）'}</div>
+          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `${st.solutions[0].layers.length > 1 ? '多層：' : ''}${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : st.solutions[0].layers.length > 1 ? '多層（各層類型）' : '單層（類型自動決定）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? 'Cauchy（k = 0）' : '自動（B-spline）'}</div>
           {r.cauchyRangeNm && <div className="sub" data-testid="af-cauchy-range">只用 {fmt(r.cauchyRangeNm[0], 1)}–{fmt(r.cauchyRangeNm[1], 1)} nm</div>}
           {r.scan && !go ? <div className="sub">KK B-spline（含 Drude 項），節點 {r.settings?.nodeSpacingEv ?? '—'} eV</div>
             : (!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}
-          {r.cauchy && <div className="sub">透明區 ≥ {r.cauchy.transparentMinNm} nm</div>}
+          {r.cauchy && <div className="sub">透明波段 ≥ {r.cauchy.transparentMinNm} nm</div>}
           <div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
       {st && st.solutions.length > 1 && <div style={{ marginTop: 10 }}>
         <div className="sl-step-title">候選解（點選查看曲線與 n/k）</div>
-        <table className="sl-table" data-testid="af-candidates"><thead><tr><th>#</th>{st.solutions[0].layers.map((l, i) => <th key={i}>第 {i + 1} 層 {l.name} (nm)</th>)}<th>MSE</th><th>主峰</th></tr></thead>
+        <table className="sl-table" data-testid="af-candidates"><thead><tr><th>#</th>{st.solutions[0].layers.map((l, i) => <th key={i}>第 {i + 1} 層 {l.name} (nm)</th>)}<th>MSE</th><th>主要吸收峰</th></tr></thead>
           <tbody>{st.solutions.map((c, i) => { const p = peaksByHeight(c.peaks)[0]; return <tr key={i} className={i === sol ? 'sl-row-active' : ''} style={{ cursor: 'pointer' }} onClick={() => setSol(i)} data-testid="af-candidate">
             <td>{i + 1}</td>{c.layers.map((l, j) => <td key={j}>{fmt(l.thicknessNm, 2)}</td>)}<td>{fmt(c.mse, 3)}</td><td>{p ? `${fmt(p.wavelengthNm, 1)} nm／${fmt(p.k, 4)}` : '無'}</td></tr>; })}</tbody></table>
       </div>}
       {full.layerFits?.some(f => f.params.length) && <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} />}
       <details className="uf-explain" data-testid="af-explain"><summary>計算說明</summary>
       {go && <div className="sl-muted" style={{ fontSize: 12, marginTop: 4 }} data-testid="af-genosc-steps">每加一個振子的 MSE：{go.steps.map(s => `${s.count} 個 ${fmt(s.mse, 2)}`).join('、')}</div>}
-      {full.kkSpline && <div className="sl-muted" style={{ marginTop: 8, fontSize: 12 }} data-testid="af-kk">B-spline（KK 開）：{full.kkSpline.userSpacing ? `你指定的節點間距 ${full.kkSpline.chosenEv} eV` : `試了 ${full.kkSpline.tried.map(t => `${t.nodeSpacingEv} eV（MSE ${fmt(t.mse, 2)}）`).join('、')}，採用 ${full.kkSpline.chosenEv} eV（MSE 最低）`}；不開 KK 的 B-spline：膜厚 {fmt(full.kkSpline.plain.thicknessNm, 2)} nm、MSE {fmt(full.kkSpline.plain.mse, 2)}。</div>}
-      {full.options.nodeSpacingEv != null && full.warnings.some(w => w.code === 'mse') && <div className="sl-warnbox" role="alert" data-testid="af-spacing-hint">你指定了 B-spline 節點間距 {full.options.nodeSpacingEv} eV，MSE 偏高。建議在「擬合設定」把節點間距改回「自動」再試。</div>}
+      {full.kkSpline && <div className="sl-muted" style={{ marginTop: 8, fontSize: 12 }} data-testid="af-kk">B-spline（KK 開）：{full.kkSpline.userSpacing ? `你指定的B-Spline 解析度 ${full.kkSpline.chosenEv} eV` : `試了 ${full.kkSpline.tried.map(t => `${t.nodeSpacingEv} eV（MSE ${fmt(t.mse, 2)}）`).join('、')}，採用 ${full.kkSpline.chosenEv} eV（MSE 最低）`}；不開 KK 的 B-spline：膜厚 {fmt(full.kkSpline.plain.thicknessNm, 2)} nm、MSE {fmt(full.kkSpline.plain.mse, 2)}。</div>}
+      {full.options.nodeSpacingEv != null && full.warnings.some(w => w.code === 'mse') && <div className="sl-warnbox" role="alert" data-testid="af-spacing-hint">你指定了 B-Spline 解析度（eV） {full.options.nodeSpacingEv} eV，MSE 偏高。建議在「擬合設定」把B-Spline 解析度改回「自動」再試。</div>}
       {r.notes.length > 0 && <ul className="sl-notes">{r.notes.map((n, i) => <li key={i} className="sl-muted">ℹ {n}</li>)}</ul>}
       </details>
       {st && <div className="sl-buttons" style={{ marginTop: 8 }} role="group" aria-label="n、k 顯示哪一層">n、k 顯示：
@@ -190,9 +190,9 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
         <ThicknessScanChart scan={scanView.scan} adoptedNm={r.thicknessNm} pickedNm={scanView.pickedNm} stale={stale} busy={scanView.busy} onPick={scanView.onPick} />
       </div>}
       <div className="sl-charts3" style={{ marginTop: 10 }}>
-        <SemilabChart title="Ψ（點：量測，線：計算）" testId="af-chart-psi" series={series('psi')} xDomain={xd} yLabel="Ψ (°)" height={260} />
-        <SemilabChart title="Δ（點：量測，線：計算）" testId="af-chart-delta" series={series('delta')} xDomain={xd} yLabel="Δ (°)" height={260} />
-        <SemilabChart title={undetermined ? (r.scan ? `n、k（膜厚${UNDETERMINED_BY_SPECTRUM}，這是目前採用膜厚的結果）` : 'n、k（膜厚無法決定，僅供參考）') : shownLayer ? `n、k：第 ${layerShown + 1} 層 ${shownLayer.name}${cand}` : 'n、k'} testId="af-chart-nk" xDomain={xd} yLabel="n" yRightLabel="k" height={260}
+        <SemilabChart title="Ψ（點：量測數據，線：模型擬合）" testId="af-chart-psi" series={series('psi')} xDomain={xd} yLabel="Ψ (°)" height={260} />
+        <SemilabChart title="Δ（點：量測數據，線：模型擬合）" testId="af-chart-delta" series={series('delta')} xDomain={xd} yLabel="Δ (°)" height={260} />
+        <SemilabChart title={undetermined ? (r.scan ? `n、k（膜厚${UNDETERMINED_BY_SPECTRUM}，這是目前採用膜厚的結果）` : 'n、k（膜厚無法唯一決定，僅供參考，僅供參考）') : shownLayer ? `n、k：第 ${layerShown + 1} 層 ${shownLayer.name}${cand}` : 'n、k'} testId="af-chart-nk" xDomain={xd} yLabel="n" yRightLabel="k" height={260}
           series={[{ name: 'n', color: '#0f766e', kind: 'line', x: nk.w, y: nk.n }, { name: 'k', color: '#6d28d9', kind: 'line', x: nk.w, y: nk.k, axis: 'right' }]} />
       </div>
     </section>

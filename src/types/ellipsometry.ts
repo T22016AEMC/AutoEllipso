@@ -110,7 +110,7 @@ export interface Layer {
 export interface AutoLayerSettings {
   /** The target model of the layer (the model menu). The layer's own modelId/parameters stay valid registry data for the manual tab. */
   model: import('../autofit/types').ModelKey;
-  /** 自動: the engine finds the start values (the table shows the result). 使用我的設定: table value / min / max / fit switch are used. */
+  /** 自動: the engine finds the start values (the table shows the result). 自訂: table value / min / max / fit switch are used. */
   start: 'auto' | 'user';
   /** Gaussian / Lorentz / Tauc-Lorentz: oscillator count (null = automatic, 1–10). */
   oscCount: number | null;

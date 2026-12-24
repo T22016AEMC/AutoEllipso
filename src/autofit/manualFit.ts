@@ -2,14 +2,14 @@
  * The step-by-step manual fit on the engine of the auto-fit page (src/autofit). Manual and automatic are one calculation; the manual
  * page only gives more freedom in the last two steps:
  *
- *   資料檢查 → 粗掃 → Cauchy → B-Spline → Gen-Osc → 物理模型最佳化
+ *   資料檢查 → 粗掃 → Cauchy → B-Spline → Gen-Osc → 最終擬合（Final Fit）
  *
  * - 粗掃 / Cauchy: the thickness × index scan and the Cauchy fits of engine.ts step 1 (cauchy.ts), unchanged.
  * - B-Spline: engine.autofit (thickness scan for a film that absorbs over the whole range), or the KK B-spline when it is switched on.
  * - Gen-Osc: oscillators matched to the ε of the B-spline's n, k. "自動建立" is the engine's own add-one-at-a-time loop (genosc.ts /
  *   genoscAbsorb.ts copied step for step), but it keeps the table *before* the last Ψ/Δ refit, so that the last step can run that
  *   refit itself. "依目前表格擬合 ε" fits the table the user edited (any mix of types, locks and bounds, free corrections).
- * - 物理模型最佳化: the measured Ψ/Δ fitted with the table (thickness inside its limits).
+ * - 最終擬合（Final Fit）: the measured Ψ/Δ fitted with the table (thickness inside its limits).
  *
  * With the defaults (same type and count as the auto page) every step does what the auto-fit does, so the end result is the same
  * numbers (scripts/manual-checks.ts compares the CSV bit for bit).
@@ -185,7 +185,7 @@ export interface CoarseOut {
 export function runCoarse(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>): CoarseOut {
   const { P, opt, fixedD } = contextOf(points, options);
   const tr = opt.transparentMinNm, T = P.obsWhere(w => P.wl[w] >= tr);
-  if (T.length < 12) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做粗掃。請在「擬合設定」調整透明區起始波長或擬合波長。`);
+  if (T.length < 12) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做粗掃。請在「擬合設定」調整透明波段下限或擬合波長。`);
   const x2 = Float64Array.from(T, o => (1000 / P.wl[P.obsW[o]]) ** 2), out = new Float64Array(3), coef = new Float64Array(10 * T.length);
   const curves: CoarseOut['curves'] = [];
   let best = { thicknessNm: NaN, n0: NaN, mse: Infinity };
@@ -227,7 +227,7 @@ export function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<Aut
   const bad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || atBound(c);
   const fit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, dBounds);
   let tr = opt.transparentMinNm, c = fit(tr), noTransparent = false;
-  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
+  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做初始值（Cauchy）擬合。請在「擬合設定」調整透明波段下限或擬合波長。`);
   if (bad(c)) {
     const first = c;
     let ok = false;
@@ -239,13 +239,13 @@ export function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<Aut
       if (!c2 || c2.nObs < 40) break;
       if (!bad(c2)) { c = c2; tr = t2; ok = true; break; }
     }
-    const why = `≥ ${opt.transparentMinNm} nm 的柯西 MSE ${first.mse.toFixed(1)}${atBound(first) ? `、A = ${first.A.toFixed(3)} 停在範圍邊界` : ''}`;
-    if (ok) notes.push(`${why}，透明區已自動改為 ≥ ${tr} nm（柯西 MSE ${c.mse.toFixed(1)}）。`);
+    const why = `≥ ${opt.transparentMinNm} nm 的初始值（Cauchy）MSE ${first.mse.toFixed(1)}${atBound(first) ? `、A = ${first.A.toFixed(3)} 停在範圍邊界` : ''}`;
+    if (ok) notes.push(`${why}，透明波段已自動改為 ≥ ${tr} nm（初始值（Cauchy）MSE ${c.mse.toFixed(1)}）。`);
     else {
       c = first; noTransparent = true;
       notes.push(`${why}，改用更長波長（最多 +500 nm）仍不成立。`);
       if (fixedD) notes.push(`已固定膜厚 ${+fixedD.toFixed(3)} nm：B-spline 步驟用它，所有波長的 k 都放開。`);
-      else warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: 'B-spline 步驟會改用膜厚掃描（吸收膜）。這個步驟的膜厚與 n 只是柯西在此假設下的數值，不要當成結果。' });
+      else warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: 'B-spline 步驟會改用膜厚掃描（吸收膜）。這個步驟的膜厚與 n 只是Cauchy在此假設下的數值，不要當成結果。' });
     }
   }
   const calc = new Float64Array(3), res = c;
@@ -292,7 +292,7 @@ export function epsTargetOf(ctx: Ctx, base: AutofitResult, hooks: Hooks = {}): {
   if (base.fullBandAbsorbing && !base.scan) {
     hooks.onProgress?.({ stage: 'KK B-spline（固定膜厚，所有波長）', fraction: 0.15 });
     const kk = new AbsorbingFitter(ctx.P, ctx.opt, hooks).fitFixed(ctx.fixedD!).best;
-    return { n: kk.n, k: kk.k, d: ctx.fixedD!, mse: kk.mse, notes: [`固定膜厚 ${ctx.fixedD} nm、找不到透明區：起點改用 KK 一致的 B-spline（所有波長的 n、k 放開，MSE ${kk.mse.toFixed(3)}），不用 k = 0 的結果。`] };
+    return { n: kk.n, k: kk.k, d: ctx.fixedD!, mse: kk.mse, notes: [`固定膜厚 ${ctx.fixedD} nm、找不到透明波段：起點改用 KK 一致的 B-spline（所有波長的 n、k 放開，MSE ${kk.mse.toFixed(3)}），不用 k = 0 的結果。`] };
   }
   return { n: base.n, k: base.k, d: base.thicknessNm, mse: base.mse, notes: [] };
 }
@@ -353,7 +353,7 @@ export function fitEps(ctx: Ctx, m: MModel, target: { n: ArrayLike<number>; k: A
   return { model: out, rms: epsMisfit(P, out, target) };
 }
 
-/** 物理模型最佳化: the measured Ψ/Δ fitted with the table; thickness inside its limits. */
+/** 最終擬合（Final Fit）: the measured Ψ/Δ fitted with the table; thickness inside its limits. */
 export function fitFinal(ctx: Ctx, m: MModel, hooks: Hooks = {}): { model: MModel; mse: number; nFree: number } {
   const { P } = ctx, pk = pack(m), model = modelOf(m);
   const layered = new Layered(P, [{ model, dIdx: 0, pOff: 1 }]);
@@ -429,10 +429,10 @@ void cauchyModel; void ncsFromPsiDelta;
 export const MANUAL_STAGES = [
   { id: 'data', name: '資料檢查', description: '確認這次擬合用的資料、角度、波長範圍和基板。' },
   { id: 'coarse', name: '粗掃', description: '在膜厚範圍內逐點掃描，看各起始折射率下 MSE 對膜厚的曲線。' },
-  { id: 'cauchy', name: 'Cauchy', description: '用透明區（k = 0）的柯西模型擬合膜厚與 n；不成立時改用更長波長。' },
+  { id: 'cauchy', name: 'Cauchy', description: '用透明波段（k = 0）的Cauchy 模型擬合膜厚與 n；不成立時改用更長波長。' },
   { id: 'bspline', name: 'B-Spline', description: '自由形式的 n、k（與自動擬合頁同一個計算）；整段都吸收的膜用膜厚掃描。' },
   { id: 'genosc', name: 'Gen-Osc', description: '用振子逼近 B-spline 的 n、k：可混用 Gaussian、Lorentz、Tauc-Lorentz、Drude 與自由 B-spline 修正。' },
-  { id: 'final', name: '物理模型最佳化', description: '混合模型直接擬合量測的 Ψ/Δ。' },
+  { id: 'final', name: '最終擬合（Final Fit）', description: '混合模型直接擬合量測的 Ψ/Δ。' },
 ] as const;
 export type ManualStageId = (typeof MANUAL_STAGES)[number]['id'];
 export const STAGE_IDS = MANUAL_STAGES.map(s => s.id) as ManualStageId[];

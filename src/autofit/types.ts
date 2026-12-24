@@ -58,13 +58,13 @@ export interface LayerSpec {
   nk?: { wavelengthNm: number[]; n: number[]; k: number[] };
   /** ── Layers of the main page (a model per layer). When `model` is absent the layer is an old-style one and `kind` decides. ── */
   model?: ModelKey;
-  /** 自動 (default): the engine finds the start values. 使用我的設定: start value, bounds and fit switch of every parameter. */
+  /** 自動 (default): the engine finds the start values. 自訂: start value, bounds and fit switch of every parameter. */
   start?: 'auto' | 'user';
   /** Gaussian / Lorentz / Tauc-Lorentz: oscillators (null = automatic, 1–10). */
   oscCount?: number | null;
   /** Thickness range in nm (lo = hi: fixed). With start 自動: null = scan. */
   rangeNm?: [number, number] | null;
-  /** Start 使用我的設定: thickness and parameter table. */
+  /** Start 自訂: thickness and parameter table. */
   /** search: the bounds are the engine's own search limits, not a range the user set (hitting them does not make the result unusable). */
   thickness?: { value: number; min: number; max: number; fit: boolean; search?: boolean };
   params?: ParamSpec[];

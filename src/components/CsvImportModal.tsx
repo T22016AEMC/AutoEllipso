@@ -219,7 +219,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
             <FileSpreadsheet className="w-5 h-5 text-cyan-400" />
             <div>
               <h2 className="text-sm font-semibold text-slate-100">
-                匯入光譜橢圓儀實驗數據 (CSV / TXT)
+                匯入光譜橢圓儀量測數據 (CSV / TXT)
               </h2>
               <p className="text-[11px] text-slate-400">
                 將原始光譜表格欄位映射至波長 (λ)、入射角 (AOI)、Ψ (Psi) 與 Δ (Delta)
@@ -250,7 +250,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
                   {filename !== 'measurement_data.csv' ? filename : '選取本機 CSV 或 TXT 數據檔案'}
                 </span>
                 <span className="text-[11px] text-slate-500 block">
-                  點擊瀏覽電腦中的實驗數據檔案
+                  點擊瀏覽電腦中的量測數據檔案
                 </span>
               </div>
               <input

@@ -551,8 +551,8 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
               )}
 
               <div className="sl-fields" style={{ marginTop: 10 }}>
-                <label>AOI shift (°) <NumInput label="AOI shift (°)" value={model.aoiShiftDeg} onCommit={v => edit(mm => { mm.aoiShiftDeg = v; })} width={80} />
-                  <input type="checkbox" aria-label="擬合 AOI shift" checked={model.fitAoiShift} onChange={e => edit(mm => { mm.fitAoiShift = e.target.checked; })} /> 擬合</label>
+                <label>入射角偏移（Angle Offset）(°) <NumInput label="入射角偏移 (°)" value={model.aoiShiftDeg} onCommit={v => edit(mm => { mm.aoiShiftDeg = v; })} width={80} />
+                  <input type="checkbox" aria-label="擬合入射角偏移" checked={model.fitAoiShift} onChange={e => edit(mm => { mm.fitAoiShift = e.target.checked; })} /> 擬合</label>
                 <span>擬合波長 (nm)</span>
                 <NumInput label="擬合下限 (nm)" value={state.fitRange.minNm} onCommit={v => update(d => { d.fitRange.minNm = v; })} width={70} />
                 <span>到</span>
@@ -564,7 +564,7 @@ export default function PsiDeltaTab({ onSites }: { onSites?: (sites: SemilabStat
                 <span>到 ×</span><NumInput label="掃描上限倍數" value={state.scan.maxFrac} onCommit={v => update(d => { d.scan.maxFrac = v; })} width={50} />
                 <span className="sl-muted">起始膜厚；步距 {step.toFixed(3)} nm（「其他模型」、「從 E-FIT 帶入」與套用到其他點時使用）</span>
               </div>
-              <div className="sl-muted" style={{ fontSize: 11, marginTop: 4 }}>模型 AOI = AOI + AOI shift（推論：SE-2000 手冊只說 shift 為使用者修正量，未寫正負號）。</div>
+              <div className="sl-muted" style={{ fontSize: 11, marginTop: 4 }}>模型 AOI = AOI + 入射角偏移（推論：SE-2000 手冊只說 shift 為使用者修正量，未寫正負號）。</div>
 
               <details style={{ marginTop: 8 }} data-testid="sl-advanced">
                 <summary>進階</summary>

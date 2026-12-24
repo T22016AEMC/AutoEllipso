@@ -5,7 +5,7 @@
  * Order of work
  *  1. Cauchy (transparent region; if its MSE is clearly too large, the region is moved to longer wavelengths).
  *  2. B-spline with window 10 nm / 0.05 eV; while MSE ≥ 3 also 5 nm, 20 nm, 0.07 eV, 0.1 eV — lowest MSE wins.
- *  3. Optional AOI shift: 1-D search over a common offset.
+ *  3. Optional 入射角偏移（Angle Offset）: 1-D search over a common offset.
  *  4. Reliability: Kramers–Kronig consistency (candidates from other settings, a global start from the Cauchy curve and
  *     refits on the finest grid are compared; the KK-consistent one with the lowest MSE is kept), n jumps, thickness
  *     alternatives, MSE level, transparent-region assumption.
@@ -32,7 +32,7 @@ export const LIMITS = {
   closeMseRatio: 1.25, // an alternative within this MSE ratio is "close"
 };
 
-export const NO_TRANSPARENT_MESSAGE = '找不到透明區，此膜可能全波段吸收，膜厚無法只靠這份光譜決定。';
+export const NO_TRANSPARENT_MESSAGE = '找不到透明波段，此膜可能全波段吸收，膜厚無法只靠這份光譜決定。';
 const atBound = (c: CauchyResult) => c.A <= CAUCHY_A_BOUNDS[0] + 1e-3 || c.A >= CAUCHY_A_BOUNDS[1] - 1e-3;
 const cauchyBad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || atBound(c);
 
@@ -55,13 +55,13 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   const wMax = P.wl[P.wl.length - 1], wMin = P.wl[0];
 
   // ── 1. Cauchy, transparent region check ──
-  progress('柯西（透明區）', 0.02);
+  progress('初始值（Cauchy，透明波段）', 0.02);
   let tr = opt.transparentMinNm;
   const fixedD = opt.fixedThicknessNm && opt.fixedThicknessNm > 0 ? opt.fixedThicknessNm : null;
   const dBounds = opt.thicknessBoundsNm ?? undefined;
   const cauchyFit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, dBounds);
   let cauchy0 = cauchyFit(tr);
-  if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
+  if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做初始值（Cauchy）擬合。請在「擬合設定」調整透明波段下限或擬合波長。`);
   let thicknessUndetermined = false, fullBand = false;
   if (cauchyBad(cauchy0)) {
     const first = cauchy0;
@@ -74,8 +74,8 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
       if (!c || c.nObs < 40) break;
       if (!cauchyBad(c)) { cauchy0 = c; tr = t2; fixed = true; break; }
     }
-    const why = `≥ ${opt.transparentMinNm} nm 的柯西 MSE ${first.mse.toFixed(1)}${atBound(first) ? `、A = ${first.A.toFixed(3)} 停在範圍邊界` : ''}`;
-    if (fixed) notes.push(`${why}，透明區已自動改為 ≥ ${tr} nm（柯西 MSE ${cauchy0.mse.toFixed(1)}）。`);
+    const why = `≥ ${opt.transparentMinNm} nm 的初始值（Cauchy）MSE ${first.mse.toFixed(1)}${atBound(first) ? `、A = ${first.A.toFixed(3)} 停在範圍邊界` : ''}`;
+    if (fixed) notes.push(`${why}，透明波段已自動改為 ≥ ${tr} nm（初始值（Cauchy）MSE ${cauchy0.mse.toFixed(1)}）。`);
     else if (fixedD) {
       // known thickness: no transparent region is needed, k is free at every wavelength
       cauchy0 = first; tr = wMax + 1; fullBand = !!hooks.absorbingScan;
@@ -119,9 +119,9 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   let best = bestOf(0, true, runs);
   let shift = 0;
 
-  // ── 3. AOI shift ──
+  // ── 3. 入射角偏移（Angle Offset） ──
   if (opt.fitAoiShift && best.mse >= 1.5) {
-    progress('AOI shift', 0.3);
+    progress('入射角偏移（Angle Offset）', 0.3);
     let g = 0, gm = Infinity;
     for (let x = -0.6; x <= 0.6 + 1e-9; x += 0.2) { const m = bestOf(x, false).mse; if (m < gm) { gm = m; g = x; } }
     const x = fminbound(s => bestOf(s, false).mse, g - 0.2, g + 0.2, 0.01, 10);
@@ -146,7 +146,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     // more starting points: every setting, a global start from the Cauchy curve, refits on the finest grid
     for (const [win, dE] of settings) if (!cands.some(c => c.run.window === win && c.run.dE === dE && c.source.startsWith('視窗'))) addCandidate(run(shift, win, dE), `視窗 ${win} nm／節點 ${dE} eV`);
     const cauchyCurve = { n: (E: number) => { const x2 = (1000 / (HC / E)) ** 2; return cauchy.A + cauchy.B * x2 + cauchy.C * x2 * x2; }, k: () => 0, d: cauchy.thicknessNm };
-    addCandidate(run(shift, 10, dE0, cauchyCurve), '柯西曲線直接全域擬合');
+    addCandidate(run(shift, 10, dE0, cauchyCurve), '初始值（Cauchy）曲線直接全域擬合');
     for (const c of [...cands]) if (consistent(c) && c.run.dE !== dE0) addCandidate(run(shift, 10, dE0, fromRun(c.run)), `${c.source} → 節點 ${dE0} eV 重擬合`);
   }
   // thickness alternatives from the Cauchy step
@@ -158,7 +158,7 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     seenD.push(f.x[0]);
     if (seenD.length > 4) break;
     const c2: CauchyResult = { ...cauchy, thicknessNm: f.x[0], A: f.x[1], B: f.x[2], C: f.x[3] };
-    addCandidate(run(shift, settings[0][0], dE0, undefined, c2), `柯西候選膜厚 ${f.x[0].toFixed(1)} nm`);
+    addCandidate(run(shift, settings[0][0], dE0, undefined, c2), `初始值（Cauchy）候選膜厚 ${f.x[0].toFixed(1)} nm`);
   }
   progress('選擇結果', 0.85);
   const mseMin = Math.min(...cands.map(c => c.run.mse));

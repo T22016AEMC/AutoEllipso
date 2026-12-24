@@ -225,7 +225,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200"
                   >
                     <div className="font-medium text-slate-100">100 nm SiO₂ / 矽晶圓 (單角度 70°)</div>
-                    <div className="text-[11px] text-slate-400">柯西透明氧化層標樣</div>
+                    <div className="text-[11px] text-slate-400">Cauchy透明氧化層標樣</div>
                   </button>
                   <button
                     onClick={() => {
@@ -246,7 +246,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     className="w-full text-left px-3 py-2 hover:bg-slate-700 text-slate-200"
                   >
                     <div className="font-medium text-slate-100">空白自訂專案</div>
-                    <div className="text-[11px] text-slate-400">自定義膜層與實驗數據</div>
+                    <div className="text-[11px] text-slate-400">自定義膜層與量測數據</div>
                   </button>
                 </div>
               </>
@@ -317,7 +317,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               isAggressive ? 'bg-rose-500/20 text-rose-300' : 'bg-slate-700 text-slate-300'
             }`}
           >
-            {isAggressive ? 'AGGRESSIVE' : 'STD'}
+            {isAggressive ? '積極' : '標準'}
           </span>)}
         </button>
 

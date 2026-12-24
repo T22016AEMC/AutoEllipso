@@ -1,7 +1,7 @@
 /**
  * Middle panel of the auto-fit page (original layout): the model menu of the selected layer, material library, thickness and bounds,
  * and the parameter table with current / initial / min / max / fit. Editing anything in the table switches the layer to
- * 「使用我的設定」 (the engine then uses the table as it is); 自動 lets the engine find the start and the table shows the result.
+ * 「自訂」 (the engine then uses the table as it is); 自動 lets the engine find the start and the table shows the result.
  */
 import React from 'react';
 import { Check, ChevronDown, ChevronUp, Info, Sliders } from 'lucide-react';

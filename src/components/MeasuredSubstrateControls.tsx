@@ -14,7 +14,7 @@ export function MeasuredSubstrateControls({substrate,ambient,points,onChange}:{s
   }}/>
   {substrate.measured&&<><p>使用中：{substrate.measured.source}；固定 n/k 表；不另加氧化層。</p>
    <button onClick={()=>onChange({...substrate,measured:undefined})}>停用實測基板，回到原光學模型</button></>}
-  <p>薄膜角度偏移：關閉（0°）。pseudo 僅適用無覆蓋層，已移除該基板選項（手冊 p18）。</p>
+  <p>薄膜入射角偏移（Angle Offset）：關閉（0°）。pseudo 僅適用無覆蓋層，已移除該基板選項（手冊 p18）。</p>
   {materialRangeWarnings(substrate,points).map(w=><p role="alert" key={w}>{w}</p>)}
   {error&&<p role="alert">{error}</p>}
  </fieldset>;

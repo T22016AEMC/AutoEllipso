@@ -86,7 +86,7 @@ function runLegacy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
 function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, range: { lo: number; hi: number } | null, hooks: Hooks): AutofitResult {
   const t0 = Date.now();
   const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
-  hooks.onProgress?.({ stage: '柯西（透明區）', fraction: 0.1 });
+  hooks.onProgress?.({ stage: '初始值（Cauchy，透明波段）', fraction: 0.1 });
   const P = new Problem(points, opt);
   const fixedD = opt.fixedThicknessNm && opt.fixedThicknessNm > 0 ? opt.fixedThicknessNm : null;
   const fit = (t: number) => fitCauchy(P, t, opt.thicknessMinNm, opt.thicknessMaxNm, fixedD, opt.thicknessBoundsNm ?? undefined);
@@ -94,7 +94,7 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const warnings: AutofitWarning[] = [], notes: string[] = [];
   const bad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || c.A <= CAUCHY_A_BOUNDS[0] + 1e-3 || c.A >= CAUCHY_A_BOUNDS[1] - 1e-3;
   let tr = opt.transparentMinNm, c = fit(tr);
-  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做柯西擬合。請在「擬合設定」調整透明區起始波長或擬合波長。`);
+  if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做初始值（Cauchy）擬合。請在「擬合設定」調整透明波段下限或擬合波長。`);
   let undetermined = false;
   if (bad(c)) {
     const first = c;
@@ -107,10 +107,10 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
       if (!c2 || c2.nObs < 40) break;
       if (!bad(c2)) { c = c2; tr = t2; ok = true; break; }
     }
-    if (ok) notes.push(`≥ ${opt.transparentMinNm} nm 的柯西 MSE ${first.mse.toFixed(1)}，透明區已自動改為 ≥ ${tr} nm。`);
+    if (ok) notes.push(`≥ ${opt.transparentMinNm} nm 的初始值（Cauchy）MSE ${first.mse.toFixed(1)}，透明波段已自動改為 ≥ ${tr} nm。`);
     else {
       c = first;
-      if (!fixedD) { undetermined = true; warnings.push({ code: 'transparent', message: CAUCHY_ABSORBS_MESSAGE, detail: `柯西 MSE ${first.mse.toFixed(1)}，改用更長波長仍不成立；柯西只描述透明區（k = 0），不適合這片膜。` }); }
+      if (!fixedD) { undetermined = true; warnings.push({ code: 'transparent', message: CAUCHY_ABSORBS_MESSAGE, detail: `初始值（Cauchy）MSE ${first.mse.toFixed(1)}，改用更長波長仍不成立；Cauchy只描述透明波段（k = 0），不適合這片膜。` }); }
     }
   }
   if (c.mse > LIMITS.poorMse && !undetermined) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${c.mse.toFixed(1)}），結果不可直接使用。` });
@@ -127,9 +127,9 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     wavelengthNm: sel.map(([w]) => w), n: sel.map(([w]) => cauchyN(c!, w)), k: sel.map(() => 0), peaks: [],
     cauchy: { thicknessNm: c.thicknessNm, A: c.A, B: c.B, C: c.C, mse: c.mse, transparentMinNm: tr },
     cauchyRangeNm: [sel[0][0], sel[sel.length - 1][0]],
-    points: pts, candidates: c.fits.slice(0, 8).map(f => ({ thicknessNm: f.x[0], mse: 1000 * Math.sqrt(f.S / Math.max(1, 3 * c!.nObs - 4)), kkDev: 0, peakK: 0, source: '柯西候選' })),
+    points: pts, candidates: c.fits.slice(0, 8).map(f => ({ thicknessNm: f.x[0], mse: 1000 * Math.sqrt(f.S / Math.max(1, 3 * c!.nObs - 4)), kkDev: 0, peakK: 0, source: '初始值（Cauchy）候選' })),
     kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,
-    warnings, notes: [...notes, `只用 ${sel[0][0].toFixed(1)}–${sel[sel.length - 1][0].toFixed(1)} nm（透明區）擬合，k 固定為 0；其他波長不在結果內。`],
+    warnings, notes: [...notes, `只用 ${sel[0][0].toFixed(1)}–${sel[sel.length - 1][0].toFixed(1)} nm（透明波段）擬合，k 固定為 0；其他波長不在結果內。`],
     seconds: (Date.now() - t0) / 1000, options: { ...opt, ...options },
   };
   res.thicknessRange = range ? { ...range, atBound: onBound(c.thicknessNm, range.lo, range.hi) } : null;
@@ -157,7 +157,7 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     const kk = new AbsorbingFitter(P, opt, hooks).fitFixed(fixedD!).best;
     ref = { thicknessNm: fixedD!, mse: kk.mse, peaks: findPeaksFn(kk.kAt, P.wl[0], P.wl[P.wl.length - 1]) };
     startNk = kk;
-    absorbNotes.push(`固定膜厚 ${fixedD} nm、找不到透明區：Gen-Osc 的起點改用 KK 一致的 B-spline（所有波長的 n、k 放開，MSE ${kk.mse.toFixed(3)}），不用 k = 0 的結果。`);
+    absorbNotes.push(`固定膜厚 ${fixedD} nm、找不到透明波段：Gen-Osc 的起點改用 KK 一致的 B-spline（所有波長的 n、k 放開，MSE ${kk.mse.toFixed(3)}），不用 k = 0 的結果。`);
   }
   if (absorbing) absorbNotes.push('Gen-Osc 先在固定膜厚下只對 KK B-spline 的 ε 逐個加振子（每次試多組中心與寬度，取最好的），再擬合 Ψ/Δ；振子與極點的界線比一般 Gen-Osc 寬。');
   const onStep = (k: number, mse: number) => hooks.onProgress?.({ stage: `Gen-Osc（${OSC_LABEL[go.kind]}）${k} 個振子，MSE ${mse.toFixed(2)}`, fraction: Math.min(0.95, 0.4 + 0.055 * k) });
@@ -176,9 +176,9 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   if (bMain || gMain) {
     const dev = bMain && gMain ? gMain.k / bMain.k - 1 : Infinity;
     if (!(Math.abs(dev) <= PEAK_DIFF_LIMIT)) warnings.push({ code: 'peak', message: bMain && gMain
-      ? `Gen-Osc 主峰高度與 B-spline 差 ${(dev * 100).toFixed(1)}%，可能有吸收峰被吃掉或多出，請比對兩者的 n/k。`
-      : `Gen-Osc 與 B-spline 的吸收峰不一致（${bMain ? 'B-spline 有主峰、Gen-Osc 沒有' : 'Gen-Osc 有主峰、B-spline 沒有'}），請比對兩者的 n/k。`,
-    detail: `Gen-Osc ${gMain ? `${gMain.wavelengthNm.toFixed(1)} nm／k ${gMain.k.toFixed(4)}` : '無主峰'}；B-spline ${bMain ? `${bMain.wavelengthNm.toFixed(1)} nm／k ${bMain.k.toFixed(4)}` : '無主峰'}；門檻 ${PEAK_DIFF_LIMIT * 100}%。` });
+      ? `Gen-Osc 主要吸收峰高度與 B-spline 差 ${(dev * 100).toFixed(1)}%，可能有吸收峰被吃掉或多出，請比對兩者的 n/k。`
+      : `Gen-Osc 與 B-spline 的吸收峰不一致（${bMain ? 'B-spline 有主要吸收峰、Gen-Osc 沒有' : 'Gen-Osc 有主要吸收峰、B-spline 沒有'}），請比對兩者的 n/k。`,
+    detail: `Gen-Osc ${gMain ? `${gMain.wavelengthNm.toFixed(1)} nm／k ${gMain.k.toFixed(4)}` : '無主要吸收峰'}；B-spline ${bMain ? `${bMain.wavelengthNm.toFixed(1)} nm／k ${bMain.k.toFixed(4)}` : '無主要吸收峰'}；門檻 ${PEAK_DIFF_LIMIT * 100}%。` });
   }
   if (s.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${s.mse.toFixed(1)}），結果不可直接使用。` });
   if (!fixedD && !range) {
@@ -345,7 +345,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     if (osc && !p.fixed && !onBound(l.thicknessNm, p.lo, p.hi) && onBound(l.thicknessNm, q.lo, q.hi))
       warnings.push({ code: 'bound', message: `${label(i)}膜厚停在振子階段的限制邊界（${l.thicknessNm.toFixed(2)} nm，限制 ${q.lo.toFixed(2)}–${q.hi.toFixed(2)} nm，即該起點的 0.5–2 倍），實際值可能更遠。` });
     if (l.cauchy?.fitted && p.A0 !== undefined && onBound(l.cauchy.A, p.A0 - 0.2, p.A0 + 0.2))
-      warnings.push({ code: 'bound', message: `${label(i)}折射率停在範圍邊界（A = ${l.cauchy.A.toFixed(3)}，允許起始值 ${p.A0} ± 0.2），實際折射率可能在範圍外。` });
+      warnings.push({ code: 'bound', message: `${label(i)}折射率停在範圍邊界（A = ${l.cauchy.A.toFixed(3)}，允許初始值 ${p.A0} ± 0.2），實際折射率可能在範圍外。` });
   });
   if (attach) warnings.push(...paramBoundWarnings(bestItem, layers, label));
   if (b.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${b.mse.toFixed(1)}），結果不可直接使用。` });
@@ -394,8 +394,8 @@ function runKk(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions
   const kkc = kkDeviation(P.E, r.n, r.k);
   const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
   const notes = [...base.notes];
-  notes.push(`KK 開啟：ε2 用非負的 B-spline 係數，ε1 由 Kramers–Kronig 算出（另加 ε∞、UV 極點、IR 極點）。${user ? `節點間距 ${r.dE} eV（你指定）` : `試了節點間距 ${tried.map(t => `${t.dE} eV（MSE ${t.mse.toFixed(2)}）`).join('、')}，用 MSE 最低的 ${r.dE} eV`}。`);
-  if (user && r.mse > LIMITS.poorMse) notes.push(`節點間距 ${r.dE} eV 的 MSE ${r.mse.toFixed(1)} 明顯偏高；建議把解析度改成「自動」（會試 ${KK_SPACINGS_EV.join('、')} eV，取 MSE 最低者）。`);
+  notes.push(`KK 開啟：ε2 用非負的 B-spline 係數，ε1 由 Kramers–Kronig 算出（另加 ε∞、UV 極點、IR 極點）。${user ? `B-Spline 解析度 ${r.dE} eV（你指定）` : `試了B-Spline 解析度 ${tried.map(t => `${t.dE} eV（MSE ${t.mse.toFixed(2)}）`).join('、')}，用 MSE 最低的 ${r.dE} eV`}。`);
+  if (user && r.mse > LIMITS.poorMse) notes.push(`B-Spline 解析度 ${r.dE} eV 的 MSE ${r.mse.toFixed(1)} 明顯偏高；建議把解析度改成「自動」（會試 ${KK_SPACINGS_EV.join('、')} eV，取 MSE 最低者）。`);
   if (r.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${r.mse.toFixed(1)}），結果不可直接使用。` });
   for (const b of r.atBounds) warnings.push({ code: 'bound', message: `KK B-spline 的「${b.name}」停在${b.side === 'lower' ? '下限' : '上限'}，實際值可能在範圍外。` });
   hooks.onProgress?.({ stage: '完成', fraction: 1 });
@@ -468,7 +468,7 @@ function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial
     res.notes.unshift(...base.notes);
     if (range) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最合的膜厚）。`);
   }
-  res.notes.unshift(`自動起始值：先用 B-spline 求這份資料的 n、k（膜厚 ${base.thicknessNm.toFixed(2)} nm、MSE ${base.mse.toFixed(2)}），把「${MODEL_LABEL[l.model!]}」開著擬合的參數擬合到該 n、k，再擬合量測的 Ψ/Δ（膜厚限制在 B-spline 膜厚的 0.7–1.3 倍）。`);
+  res.notes.unshift(`自動初始值：先用 B-spline 求這份資料的 n、k（膜厚 ${base.thicknessNm.toFixed(2)} nm、MSE ${base.mse.toFixed(2)}），把「${MODEL_LABEL[l.model!]}」開著擬合的參數擬合到該 n、k，再擬合量測的 Ψ/Δ（膜厚限制在 B-spline 膜厚的 0.7–1.3 倍）。`);
   res.seconds += base.seconds;
   return res;
 }

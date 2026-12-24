@@ -220,7 +220,7 @@ export function runAbsorbingScan(P: Problem, opt: AutofitOptions, hooks: ScanHoo
   const notes = [...ctx.notes, SCAN_NOTE];
   notes.push(`膜厚掃描範圍 ${lo.toFixed(1)}–${hi.toFixed(1)} nm（${userRange ? '使用該層填的範圍' : '沒有填範圍，用預設範圍'}），共 ${curve.length} 個膜厚；每個膜厚固定、所有波長的 n、k 放開，用 KK 一致的 B-spline（另加 Drude 項）擬合；掃描時每 ${F.step} 個波長取 1 個、節點 ${SCAN_NODE_EV} eV；最後用全部波長重算，節點 ${tried.map(t => t.dE).join('、')} eV，取 MSE 最低的 ${r.dE} eV${opt.nodeSpacingEv ? '（你指定）' : ''}。`);
   notes.push(`MSE ≤ 最低值 ${SCAN_GOOD_RATIO} 倍（${(SCAN_GOOD_RATIO * minMse).toFixed(2)}）的膜厚區間：${scan.intervals.map(v => `${v.loNm.toFixed(1)}–${v.hiNm.toFixed(1)} nm`).join('、')}。`);
-  if (opt.fitAoiShift) notes.push('膜厚掃描時沒有擬合 AOI shift。');
+  if (opt.fitAoiShift) notes.push('膜厚掃描時沒有擬合 入射角偏移（Angle Offset）。');
   notes.push(EQUIVALENT_NK_NOTE);
   progress('完成', 1);
   return {

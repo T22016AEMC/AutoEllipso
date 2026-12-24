@@ -288,7 +288,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 </div>
               );
             })}
-            {angleColors && (dataKind === 'psi' || dataKind === 'delta') && <span className="plot-key text-slate-400" data-testid="plot-key"><span className="plot-key-dot" aria-hidden="true" />量測<span className="plot-key-line" aria-hidden="true" />計算</span>}
+            {angleColors && (dataKind === 'psi' || dataKind === 'delta') && <span className="plot-key text-slate-400" data-testid="plot-key"><span className="plot-key-dot" aria-hidden="true" />量測數據<span className="plot-key-line" aria-hidden="true" />模型擬合</span>}
           </div>
         </div>
 
@@ -589,7 +589,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
             </g>
           </svg>
           {noResidual&&<div className="plot-note plot-note-empty" role="status" data-testid="plot-not-fitted">尚未擬合</div>}
-          {calcState==='stale'&&hasCalc&&<div className="plot-note plot-note-stale" data-testid="plot-stale">舊結果</div>}
+          {calcState==='stale'&&hasCalc&&<div className="plot-note plot-note-stale" data-testid="plot-stale">結果未更新，請重新擬合</div>}
         </div>
       </div>
     );

@@ -32,11 +32,11 @@ export type ImportResult = ImportOk | ImportNeedsMapping;
 
 /** Where a wrongly dropped file belongs. */
 const WHERE: Partial<Record<Classified['kind'], string>> = {
-  efit: '請到「Semilab 換算」分頁使用',
-  prefit: '請到「Semilab 換算」分頁的「匯入『前』」',
+  efit: '請到「Semilab 膜厚校正」分頁使用',
+  prefit: '請到「Semilab 膜厚校正」分頁的「機台量測值（Recipe CSV）」',
   efitNk: '這是 n/k，不是 Ψ/Δ；可在「擬合設定」的實測基板當基板 n/k 使用',
   nkTable: '這是 n/k，不是 Ψ/Δ；可在「擬合設定」的實測基板當基板 n/k 使用',
-  materialJson: '請到「Semilab 換算」分頁的材料管理匯入',
+  materialJson: '請到「Semilab 膜厚校正」分頁的「校正模型管理」匯入',
   stateJson: '這裡只接受 Ψ/Δ 量測檔',
   image: '這是畫面截圖，不是量測檔；請匯入 Ψ/Δ 數值檔',
 };
@@ -121,7 +121,7 @@ export function importBytes(name: string, buf: ArrayBuffer, columns?: PsiColumns
   if (looksLikeSe(buf)) {
     const se = readSeFile(buf);
     return { status: 'ok', fileName: name, format: 'se', sites: [{ label: name, points: se.points }], needsAoi: false, se,
-      notes: ['CompleteEASE .SE：檔內存的先前擬合參數未匯入，也不當起始值。'] };
+      notes: ['CompleteEASE .SE：檔內存的先前擬合參數未匯入，也不當初始值。'] };
   }
   if (/\.se$/i.test(name)) throw new SeFormatError('內容不是 CompleteEASE .SE 檔（可能是改了副檔名的其他檔案）');
   const text = new TextDecoder('utf-8').decode(buf);

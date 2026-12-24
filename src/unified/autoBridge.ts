@@ -159,11 +159,11 @@ export function changedSettings(p: EllipsometryProject): string[] {
   const s = settingsOf(p), o = optionsOf(p), d = p.experimentData, out: string[] = [];
   if (o.fitMinNm !== null || o.fitMaxNm !== null) out.push(`波長 ${o.fitMinNm ?? d?.wavelengthMin ?? '—'}–${o.fitMaxNm ?? d?.wavelengthMax ?? '—'} nm`);
   if (o.aois) out.push(`角度 ${o.aois.map(a => `${a}°`).join('、')}`);
-  if (s.transparentMinNm !== AUTO_DEFAULTS.transparentMinNm) out.push(`透明區起始 ${s.transparentMinNm} nm`);
+  if (s.transparentMinNm !== AUTO_DEFAULTS.transparentMinNm) out.push(`透明波段下限 ${s.transparentMinNm} nm`);
   if (s.thicknessMinNm !== AUTO_DEFAULTS.thicknessMinNm || s.thicknessMaxNm !== AUTO_DEFAULTS.thicknessMaxNm) out.push(`膜厚搜尋 ${s.thicknessMinNm}–${s.thicknessMaxNm} nm`);
   if (s.nodeSpacingEv !== null) out.push(`B-spline 間距 ${s.nodeSpacingEv} eV`);
   if (s.kk) out.push('KK 開');
-  if (s.fitAoiShift) out.push('擬合 AOI shift');
+  if (s.fitAoiShift) out.push('擬合入射角偏移（Angle Offset）');
   if (o.oxideNm > 0) out.push(`氧化層 ${o.oxideNm} nm`);
   if (o.substrate.kind === 'nk') out.push(`實測基板「${o.substrate.name}」`);
   return out;
@@ -231,12 +231,12 @@ export function adoptProject(p: EllipsometryProject, blank: EllipsometryProject[
   const notes: string[] = [];
   const multi = p.layers.length > 1;
   const layers = p.layers.map(l => l.auto ? l : { ...l, auto: (multi && l.modelId === 'cauchy' ? { ...DEFAULT_AUTO_LAYER, model: 'cauchy', start: 'user' } : { ...DEFAULT_AUTO_LAYER }) as AutoLayerSettings });
-  if (p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：柯西層用你存的數值當起點，其他層用「自動」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「自動」（引擎自己找起點）；原本存的參數仍留在檔內供手動擬合使用。');
+  if (p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：Cauchy 層用你存的數值當起點，其他層用「自動」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「自動」（引擎自己找起點）；原本存的參數仍留在檔內供手動擬合使用。');
   const cfg = p.fittingConfig as unknown as Record<string, unknown>, ref = blank as unknown as Record<string, unknown>;
   const skipped = OLD_ONLY.filter(o => cfg[o.key as string] !== undefined && JSON.stringify(cfg[o.key as string]) !== JSON.stringify(ref[o.key as string])).map(o => o.label);
   if (skipped.length) notes.push(`這個專案有只適用舊計算的設定，新的自動擬合不使用它們：${[...new Set(skipped)].join('、')}。`);
   const t = p.fittingConfig.bsplineTransparentMin;
   const autoFit = t !== undefined && t > 0 ? { ...p.autoFit, transparentMinNm: t } : p.autoFit;
-  if (t !== undefined && t > 0) notes.push(`透明區起始波長沿用專案裡的 ${t} nm。`);
+  if (t !== undefined && t > 0) notes.push(`透明波段下限沿用專案裡的 ${t} nm。`);
   return { project: { ...p, layers, autoFit }, notes };
 }
