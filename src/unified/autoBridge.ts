@@ -156,7 +156,7 @@ export function inputSignature(p: EllipsometryProject): string {
 
 // ── settings that differ from the defaults (the one-line summary) ──
 export function changedSettings(p: EllipsometryProject): string[] {
-  const s = settingsOf(p), o = optionsOf(p), d = p.experimentData, out: string[] = [];
+  const s = settingsOf(p), o = engineOptionsOf(p), d = p.experimentData, out: string[] = [];
   if (o.fitMinNm !== null || o.fitMaxNm !== null) out.push(`波長 ${o.fitMinNm ?? d?.wavelengthMin ?? '—'}–${o.fitMaxNm ?? d?.wavelengthMax ?? '—'} nm`);
   if (o.aois) out.push(`角度 ${o.aois.map(a => `${a}°`).join('、')}`);
   if (s.transparentMinNm !== AUTO_DEFAULTS.transparentMinNm) out.push(`透明波段下限 ${s.transparentMinNm} nm`);

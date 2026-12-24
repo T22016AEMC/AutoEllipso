@@ -60,6 +60,10 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   useEffect(() => {
     if (project.layers.some(l => !l.auto)) setProject(p => ({ ...p, layers: p.layers.map(l => (l.auto ? l : { ...l, auto: autoOf(l) })) }));
     // 「混合振子」 is no longer a model of the auto page (any mix of oscillators is the manual page's table): an old project's layer goes back to 自動
+    if (project.layers.some(l => autoOf(l).model === 'nk')) {
+      setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'nk' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
+      setNotices([...notices, '「已知 n/k 檔」暫時不提供；那一層改回「自動」。']);
+    }
     if (project.layers.some(l => autoOf(l).model === 'multi_oscillator')) {
       setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'multi_oscillator' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
       setNotices([...notices, '這個專案用了「混合振子」，自動擬合已不提供；那一層改回「自動」。要混合多種振子，請到「手動擬合」建立模型。']);

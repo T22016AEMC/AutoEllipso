@@ -126,7 +126,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           <div className="flex items-end gap-2">
             <label className="flex-1 min-w-0 text-[11px] font-bold text-slate-200">這一層的模型
               <select aria-label="這一層的模型" data-testid="layer-model" value={m} onChange={e => changeModel(e.target.value as ModelKey)} className="mt-1 w-full bg-slate-900 border border-cyan-700/70 text-cyan-200 font-medium rounded px-2 py-1 text-xs">
-                {MODEL_KEYS.filter(k => k !== 'multi_oscillator').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
+                {MODEL_KEYS.filter(k => k !== 'multi_oscillator' && k !== 'nk').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
               </select></label>
             {isOscModel(m) && <label className="text-[11px] font-bold text-slate-200">振子數
               <select aria-label="振子數" data-testid="osc-count" value={user ? count : (a.oscCount ?? '')} onChange={e => changeCount(e.target.value === '' ? null : Number(e.target.value))} className="mt-1 block bg-slate-900 border border-slate-700 text-slate-100 rounded px-2 py-1 text-xs">
