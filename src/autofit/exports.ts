@@ -3,7 +3,8 @@ import { g15 } from '../semilab/exportSea';
 import { MODEL_LABEL } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
-import { AutofitResult, LayerSpec, Peak, StackSolution, unusableReason, UnusableReason } from './types';
+import { EQUIVALENT_NK_NOTE, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from './scanText';
+import { AutofitResult, LayerSpec, Peak, StackSolution, ThicknessScan, unusableReason, UnusableReason } from './types';
 
 export { unusableReason };
 
@@ -89,7 +90,7 @@ export function efitNkCsv(r: AutofitResult): string {
 }
 
 /** Summary of a result; multi-layer: `sol` is the solution shown (default the best), all candidates are listed. */
-export function summaryText(r: AutofitResult, source: { fileName: string; site?: string; measuredAt?: string | null }, sol = 0): string {
+export function summaryText(r: AutofitResult, source: { fileName: string; site?: string; measuredAt?: string | null; pick?: { nm: number; scan: ThicknessScan } | null }, sol = 0): string {
   const o = r.options, L: string[] = [];
   const layers: LayerSpec[] = o.layers?.length ? o.layers : [{ kind: 'film', expectedNm: null, tolPct: 20 }];
   const why = unusableReason(r);
@@ -120,8 +121,22 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(`E-FIT-NK（SEA）只含一層：${efitLayerTag(r)!.label} 的 n/k（檔名含「${efitLayerTag(r)!.file.slice(1)}」）`);
   } else {
     const rangeText = r.thicknessRange ? `；預計範圍 ${r.thicknessRange.lo.toFixed(2)}–${r.thicknessRange.hi.toFixed(2)} nm${r.thicknessRange.atBound ? '（停在邊界）' : ''}` : '';
-    L.push(r.thicknessUndetermined ? `膜厚：無法決定（數值 ${r.thicknessNm.toFixed(2)} nm 不可當成結果）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
+    L.push(r.thicknessUndetermined && r.scan ? `膜厚：${UNDETERMINED_BY_SPECTRUM}（目前採用 ${r.thicknessNm.toFixed(2)} nm，是掃描中 MSE 最低的；不可當成唯一結果）${rangeText}` : r.thicknessUndetermined ? `膜厚：無法決定（數值 ${r.thicknessNm.toFixed(2)} nm 不可當成結果）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
     L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
+  }
+  // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
+  const scanLines = (s: ThicknessScan) => {
+    L.push(`膜厚掃描：有。範圍 ${s.rangeNm[0].toFixed(1)}–${s.rangeNm[1].toFixed(1)} nm（來源：${s.rangeSource === 'user' ? '使用者在該層填的範圍' : '沒有填範圍，用預設範圍'}）；${s.curve.length} 個膜厚，每個膜厚固定、所有波長的 n、k 放開，用 KK 一致的 B-spline（另加 Drude 項）；掃描時每 ${s.subsample} 個波長取 1 個、節點 ${s.nodeSpacingEv} eV；採用 ${s.adoptedNm.toFixed(2)} nm（MSE 最低 ${s.minMse.toFixed(3)}）`);
+    L.push(`合的膜厚區間（MSE ≤ 最低值的 ${s.goodRatio} 倍，${(s.goodRatio * s.minMse).toFixed(3)}）：${s.intervals.map(v => `${v.loNm.toFixed(1)}–${v.hiNm.toFixed(1)} nm`).join('、')}`);
+  };
+  if (r.scan) {
+    scanLines(r.scan);
+    L.push(`※ ${r.scan.rangeSource === 'user' ? RANGE_DECIDES : `膜厚${UNDETERMINED_BY_SPECTRUM}，上面的區間都有可能；SEA 檔不提供`}`);
+    L.push(`※ ${EQUIVALENT_NK_NOTE}`);
+  } else if (source.pick) {
+    L.push(`膜厚是使用者從膜厚掃描曲線選的：${source.pick.nm.toFixed(2)} nm，已固定這個膜厚重新擬合（下面是原來的掃描）。`);
+    scanLines(source.pick.scan);
+    L.push(`※ ${EQUIVALENT_NK_NOTE}`);
   }
   if (r.genosc) {
     const g = r.genosc, tl = g.kind === 'tauc-lorentz';

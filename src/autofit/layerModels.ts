@@ -25,8 +25,13 @@ export const OSC_MAX = 10;
 // ── Gen-Osc parameter table ──
 export interface GenOscBounds { lb0: number[]; ub0: number[]; oscLb: number[]; oscUb: number[] }
 /** Bounds of the Gen-Osc fits. single: one film (B-spline start); stack: an oscillator layer inside a stack. */
-export function genOscBounds(kind: OscKindName, emax: number, variant: 'single' | 'stack'): GenOscBounds {
+export function genOscBounds(kind: OscKindName, emax: number, variant: 'single' | 'stack' | 'absorbing'): GenOscBounds {
   const tl = kind === 'tauc-lorentz';
+  // absorbing: a film that absorbs over the whole range (thickness scan / fixed thickness without transparent region): wider limits
+  if (variant === 'absorbing') return {
+    lb0: [0.5, 0, emax + 0.3, 0], ub0: [10, 1000, Math.max(20, emax + 5), 20],
+    oscLb: tl ? [0, 0.05, 0.05, 0] : [0, 0, 0.05], oscUb: tl ? [1000, emax + 2, 15, emax + 2] : [200, emax + 3, 15],
+  };
   if (variant === 'single') return {
     lb0: [0.5, 0, emax + 0.3, 0], ub0: [5, 1000, Math.max(20, emax + 5), 5],
     oscLb: tl ? [0, 0.3, 0.05, 0] : [0, 0.3, 0.05], oscUb: tl ? [1000, emax + 2, 5, emax + 2] : [30, emax + 2, 5],
@@ -58,7 +63,7 @@ export function defaultOsc(kind: OscKindName): number[] { return kind === 'tauc-
 export const GEN_DEFAULTS = [1.5, 60, 11, 0.01];
 
 /** The table of a Gen-Osc layer. values: x without the thickness; missing values take the defaults. */
-export function genOscTable(kind: OscKindName, count: number, emax: number, values?: ArrayLike<number>, variant: 'single' | 'stack' = 'single', fit: boolean | boolean[] = true): ParamSpec[] {
+export function genOscTable(kind: OscKindName, count: number, emax: number, values?: ArrayLike<number>, variant: 'single' | 'stack' | 'absorbing' = 'single', fit: boolean | boolean[] = true): ParamSpec[] {
   const b = genOscBounds(kind, emax, variant), ids = genOscIds(kind, count), out: ParamSpec[] = [];
   const np = OSC_PARAMS[kind];
   ids.forEach((id, j) => {

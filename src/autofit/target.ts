@@ -10,7 +10,9 @@
 import { CAUCHY_A_BOUNDS, cauchyN, CauchyResult, fitCauchy } from './cauchy';
 import { nkOfEps, OSC_LABEL } from './dispersion';
 import { autofit, Hooks, LIMITS, NO_TRANSPARENT_MESSAGE } from './engine';
+import { AbsorbingFitter, RANGE_DECIDES } from './absorbScan';
 import { fitGenOsc, GENOSC_LOOKAHEAD, GENOSC_MAX, GENOSC_MIN_GAIN, oscillatorTable } from './genosc';
+import { fitGenOscAbsorbing } from './genoscAbsorb';
 import { psiDeltaFromNcs } from './kernel';
 import { findPeaksFn } from './peaks';
 import { HC, Problem } from './problem';
@@ -28,6 +30,7 @@ import {
 export const BOUND_MESSAGE = '膜厚停在你設定的範圍邊界，實際值可能在範圍外。';
 export const NONUNIQUE_MESSAGE = '膜厚無法唯一決定，請提供其中一層的膜厚或折射率。';
 export const PEAK_DIFF_LIMIT = 0.05;
+export const CAUCHY_ABSORBS_MESSAGE = '這片膜在這段波長有吸收，請改選自動或 Gaussian 等模型。';
 
 const LAYER_KIND_LABEL = { cauchy: '透明', absorbing: '有吸收', nk: '已知 n/k' } as const;
 const mainPeak = (p: Peak[]): Peak | null => (p.length ? p.reduce((a, b) => (b.k > a.k ? b : a)) : null);
@@ -48,10 +51,12 @@ function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: { lo: nu
   return { thicknessMinNm: lo, thicknessMaxNm: hi, thicknessBoundsNm: [lo, hi], range: { lo, hi } };
 }
 
-export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooks: Hooks = {}): AutofitResult {
+export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
   const layers = options.layers?.length ? options.layers : [DEFAULT_LAYER];
-  if (layers.some(l => l.model !== undefined)) return runMain(points, options, layers, hooks);
-  return runLegacy(points, options, layers, hooks);
+  // a film that absorbs over the whole range gets the thickness scan (absorbScan.ts) on the main page's layers (a model is chosen);
+  // the old layer description (no model) keeps its old behaviour
+  if (layers.some(l => l.model !== undefined)) return runMain(points, options, layers, { ...hooksIn, absorbingScan: true });
+  return runLegacy(points, options, layers, hooksIn);
 }
 
 function runLegacy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks, attach = false): AutofitResult {
@@ -65,12 +70,13 @@ function runLegacy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const opts: Partial<AutofitOptions> = { ...options, ...ro };
   if (target === 'cauchy') return runCauchy(points, opts, range, hooks);
   const base = autofit(points, opts, hooks);
-  const res: AutofitResult = target === 'genosc' ? runGenOsc(points, opts, base, range, hooks, attach) : options.kkSpline ? runKk(points, opts, base, range, hooks) : { ...base, model: 'bspline' };
+  const res: AutofitResult = target === 'genosc' ? runGenOsc(points, opts, base, range, hooks, attach) : options.kkSpline && !base.scan ? runKk(points, opts, base, range, hooks) : { ...base, model: 'bspline' };
   res.options = { ...base.options, ...options };
   if (attach && !res.layerFits) res.layerFits = [{ model: 'auto', thicknessNm: res.thicknessNm, thicknessFixed: res.thicknessFixed, thicknessRange: range ? [range.lo, range.hi] : [opts.thicknessMinNm ?? DEFAULT_OPTIONS.thicknessMinNm, opts.thicknessMaxNm ?? DEFAULT_OPTIONS.thicknessMaxNm], params: [] }];
   if (range) {
     const atBound = onBound(res.thicknessNm, range.lo, range.hi);
     res.thicknessRange = { ...range, atBound };
+    if (res.scan) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最合的膜厚）；這是在你填的範圍內的結果，不是只靠光譜決定的。`);
     if (atBound) res.warnings.push({ code: 'bound', message: BOUND_MESSAGE, detail: `範圍 ${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm，結果 ${res.thicknessNm.toFixed(2)} nm。` });
   } else res.thicknessRange = null;
   return res;
@@ -104,7 +110,7 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     if (ok) notes.push(`≥ ${opt.transparentMinNm} nm 的柯西 MSE ${first.mse.toFixed(1)}，透明區已自動改為 ≥ ${tr} nm。`);
     else {
       c = first;
-      if (!fixedD) { undetermined = true; warnings.push({ code: 'transparent', message: NO_TRANSPARENT_MESSAGE, detail: `柯西 MSE ${first.mse.toFixed(1)}，改用更長波長仍不成立；此膜在這段波長可能有吸收，不適合用柯西。可改用「自動（B-spline）」或 Gen-Osc。若有兩層以上，請在上方加入層。` }); }
+      if (!fixedD) { undetermined = true; warnings.push({ code: 'transparent', message: CAUCHY_ABSORBS_MESSAGE, detail: `柯西 MSE ${first.mse.toFixed(1)}，改用更長波長仍不成立；柯西只描述透明區（k = 0），不適合這片膜。` }); }
     }
   }
   if (c.mse > LIMITS.poorMse && !undetermined) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${c.mse.toFixed(1)}），結果不可直接使用。` });
@@ -140,10 +146,24 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const P = new Problem(points, opt);
   P.setShift(base.aoiShiftDeg);
   const fixedD = opt.fixedThicknessNm && opt.fixedThicknessNm > 0 ? opt.fixedThicknessNm : null;
-  const run = fitGenOsc(P, { n: base.n, k: base.k, d: base.thicknessNm }, {
-    kind: go.kind, count: go.count, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop,
-    onStep: (k, mse) => hooks.onProgress?.({ stage: `Gen-Osc（${OSC_LABEL[go.kind]}）${k} 個振子，MSE ${mse.toFixed(2)}`, fraction: Math.min(0.95, 0.4 + 0.055 * k) }),
-  });
+  // A film that absorbs over the whole range (thickness scanned, or fixed with no transparent region): start from the KK B-spline
+  // with Drude terms and use the wider Gen-Osc fit (genoscAbsorb.ts). Every other film: genosc.ts, unchanged.
+  const absorbing = !!(base.scan || base.fullBandAbsorbing);
+  let ref = { thicknessNm: base.thicknessNm, mse: base.mse, peaks: base.peaks };
+  let startNk: { n: ArrayLike<number>; k: ArrayLike<number> } = base;
+  const absorbNotes: string[] = [];
+  if (base.fullBandAbsorbing && !base.scan) {
+    hooks.onProgress?.({ stage: 'KK B-spline（固定膜厚，所有波長）', fraction: 0.15 });
+    const kk = new AbsorbingFitter(P, opt, hooks).fitFixed(fixedD!).best;
+    ref = { thicknessNm: fixedD!, mse: kk.mse, peaks: findPeaksFn(kk.kAt, P.wl[0], P.wl[P.wl.length - 1]) };
+    startNk = kk;
+    absorbNotes.push(`固定膜厚 ${fixedD} nm、找不到透明區：Gen-Osc 的起點改用 KK 一致的 B-spline（所有波長的 n、k 放開，MSE ${kk.mse.toFixed(3)}），不用 k = 0 的結果。`);
+  }
+  if (absorbing) absorbNotes.push('Gen-Osc 先在固定膜厚下只對 KK B-spline 的 ε 逐個加振子（每次試多組中心與寬度，取最好的），再擬合 Ψ/Δ；振子與極點的界線比一般 Gen-Osc 寬。');
+  const onStep = (k: number, mse: number) => hooks.onProgress?.({ stage: `Gen-Osc（${OSC_LABEL[go.kind]}）${k} 個振子，MSE ${mse.toFixed(2)}`, fraction: Math.min(0.95, 0.4 + 0.055 * k) });
+  const run = absorbing
+    ? fitGenOscAbsorbing(P, { n: startNk.n, k: startNk.k, d: ref.thicknessNm, mse: ref.mse }, { kind: go.kind, count: go.count, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop, onStep })
+    : fitGenOsc(P, { n: base.n, k: base.k, d: base.thicknessNm }, { kind: go.kind, count: go.count, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop, onStep });
   const kAtOf = (L: Layered, x: Float64Array) => (wl: number) => { const re = new Float64Array(1), im = new Float64Array(1); L.layers[0].model.eval([HC / wl], x.subarray(1), re, im); return nkOfEps(re[0], im[0])[1]; };
   const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
   const steps = run.steps.map(s => ({ count: s.count, thicknessNm: s.d, mse: s.mse, peak: mainPeak(findPeaksFn(kAtOf(s.layered, s.x), wMin, wMax)) }));
@@ -151,8 +171,8 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const nk = s.layered.nkOf(s.x, 0);
   const peaks = findPeaksFn(kAtOf(s.layered, s.x), wMin, wMax);
   const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
-  const notes: string[] = [...base.notes];
-  const bMain = mainPeak(base.peaks), gMain = mainPeak(peaks);
+  const notes: string[] = [...base.notes, ...absorbNotes];
+  const bMain = mainPeak(ref.peaks), gMain = mainPeak(peaks);
   if (bMain || gMain) {
     const dev = bMain && gMain ? gMain.k / bMain.k - 1 : Infinity;
     if (!(Math.abs(dev) <= PEAK_DIFF_LIMIT)) warnings.push({ code: 'peak', message: bMain && gMain
@@ -162,7 +182,7 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   }
   if (s.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${s.mse.toFixed(1)}），結果不可直接使用。` });
   if (!fixedD && !range) {
-    const lo = 0.7 * base.thicknessNm, hi = 1.3 * base.thicknessNm;
+    const lo = 0.7 * ref.thicknessNm, hi = 1.3 * ref.thicknessNm;
     if (onBound(s.d, lo, hi)) warnings.push({ code: 'bound', message: `Gen-Osc 膜厚停在 B-spline 膜厚 ±30% 的邊界（${s.d.toFixed(2)} nm），兩個模型差太多，結果不可靠。` });
   }
   if (run.reachedMax) {
@@ -173,8 +193,8 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   }
   const x = s.x;
   const layerFits: LayerFit[] | undefined = attach ? [{
-    model: go.kind, thicknessNm: s.d, thicknessFixed: !!fixedD, thicknessRange: fixedD ? [fixedD, fixedD] : range ? [range.lo, range.hi] : [0.7 * base.thicknessNm, 1.3 * base.thicknessNm],
-    oscCount: s.count, params: genOscTable(go.kind, s.count, Math.max(...P.E), x.subarray(1), 'single'),
+    model: go.kind, thicknessNm: s.d, thicknessFixed: !!fixedD, thicknessRange: fixedD ? [fixedD, fixedD] : range ? [range.lo, range.hi] : [0.7 * ref.thicknessNm, 1.3 * ref.thicknessNm],
+    oscCount: s.count, params: genOscTable(go.kind, s.count, Math.max(...P.E), x.subarray(1), absorbing ? 'absorbing' : 'single'),
   }] : undefined;
   return {
     ...base, model: 'genosc', ...(layerFits ? { layerFits } : {}), thicknessNm: s.d, thicknessFixed: !!fixedD, mse: s.mse,
@@ -185,7 +205,7 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
       kind: go.kind, auto: go.count === null, steps, count: s.count, reachedMax: run.reachedMax,
       poles: { epsInf: x[1], uvAmp: x[2], uvEnergyEv: x[3], irAmp: x[4] },
       oscillators: oscillatorTable(go.kind, x, s.count),
-      bspline: { thicknessNm: base.thicknessNm, mse: base.mse, mainPeak: bMain },
+      bspline: { thicknessNm: ref.thicknessNm, mse: ref.mse, mainPeak: bMain },
     },
     seconds: base.seconds + (Date.now() - t0) / 1000,
   };
@@ -399,11 +419,13 @@ function genOscDRange(base: AutofitResult, range: { lo: number; hi: number } | n
   return [lo, hi];
 }
 
-function fitBoundWarnings(f: LayerFit, label: string): AutofitWarning[] {
+function fitBoundWarnings(f: LayerFit, label: string, absorbing = false): AutofitWarning[] {
   const out: AutofitWarning[] = [];
   for (const p of f.params) {
     if (!p.fit || !(p.max > p.min)) continue;
     const side = atLower(p.value, p.min, p.max) ? '下限' : atUpper(p.value, p.min, p.max) ? '上限' : null;
+    // film absorbing over the whole range: an amplitude (IR pole, oscillator) or an Eg of 0 is a natural limit
+    if (absorbing && side === '下限' && p.min === 0 && (p.id === 'ir_amp' || /^(A|Eg)\d+$/.test(p.id))) continue;
     if (side) out.push({ code: 'bound', message: `${label}的參數「${p.name ?? p.id}」停在${side}（${p.value.toPrecision(5)}），實際值可能在範圍外。`, detail: `範圍 ${p.min.toPrecision(5)} … ${p.max.toPrecision(5)}。放寬這個參數的${side}後再擬合。` });
   }
   return out;
@@ -440,6 +462,12 @@ function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial
   const res = runStack(points, opts, [user], hooks, true);
   res.options = { ...res.options, layers: [l] };
   res.warnings.unshift(...base.warnings.filter(w => w.code === 'transparent'));
+  if (base.scan) {
+    // the start (n, k and thickness) came from the thickness scan of a film that absorbs over the whole range
+    res.scan = base.scan; res.fullBandAbsorbing = true; res.thicknessUndetermined = base.thicknessUndetermined;
+    res.notes.unshift(...base.notes);
+    if (range) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最合的膜厚）。`);
+  }
   res.notes.unshift(`自動起始值：先用 B-spline 求這份資料的 n、k（膜厚 ${base.thicknessNm.toFixed(2)} nm、MSE ${base.mse.toFixed(2)}），把「${MODEL_LABEL[l.model!]}」開著擬合的參數擬合到該 n、k，再擬合量測的 Ψ/Δ（膜厚限制在 B-spline 膜厚的 0.7–1.3 倍）。`);
   res.seconds += base.seconds;
   return res;
@@ -468,7 +496,7 @@ function runMain(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptio
     const fixedD = o.fixedThicknessNm && o.fixedThicknessNm > 0 ? o.fixedThicknessNm : null;
     const f = res.layerFits[0];
     f.thicknessRange = genOscDRange({ ...res, thicknessNm: res.genosc!.bspline.thicknessNm } as AutofitResult, res.thicknessRange ? { lo: res.thicknessRange.lo, hi: res.thicknessRange.hi } : null, fixedD);
-    res.warnings.push(...fitBoundWarnings(f, `第 1 層（${MODEL_LABEL[l.model!]}）`));
+    res.warnings.push(...fitBoundWarnings(f, `第 1 層（${MODEL_LABEL[l.model!]}）`, !!(res.scan || res.fullBandAbsorbing)));
   }
   return res;
 }
