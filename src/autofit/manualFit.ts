@@ -722,3 +722,9 @@ export function summarize(ctx: Ctx, m: MModel): CandidateSummary {
   const peaks = findPeaksFn(kAt, ctx.P.wl[0], ctx.P.wl[ctx.P.wl.length - 1]).sort((a, b) => b.k - a.k);
   return { thicknessNm: m.thickness.value, mse: ev.mse, peak: peaks[0] ? { wavelengthNm: peaks[0].wavelengthNm, k: peaks[0].k } : null };
 }
+
+/** The manual state with a model put in (opened file, auto result, built): earlier steps no longer apply, candidates stay. */
+export function withModel(prev: ManualFitState | undefined, model: MModel, source: NonNullable<ManualFitState['source']>): ManualFitState {
+  const keep = prev ?? newManualFit();
+  return { ...newManualFit(keep.settings), candidates: keep.candidates, model: plain(model), restore: null, fitted: false, source, stage: 4 };
+}

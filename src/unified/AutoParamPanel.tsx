@@ -39,9 +39,11 @@ interface Props {
   disabled?: boolean;
   onUpdateLayer: (l: Layer) => void;
   onUpdateSubstrate: (s: Substrate) => void;
+  /** 「進階參數…」: opens the parameter window (initial values, limits, fit switches). */
+  onOpenParams: () => void;
 }
 
-export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax, disabled, onUpdateLayer, onUpdateSubstrate }) => {
+export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax, disabled, onUpdateLayer, onUpdateSubstrate, onOpenParams }) => {
   const [open, setOpen] = React.useState(false);
   const [nkError, setNkError] = React.useState<string | null>(null);
   const aside = 'ui1-surface parameter-panel auto-param-panel w-[22rem] bg-slate-900 border-l border-slate-800 flex flex-col h-full select-none shrink-0 overflow-y-auto';
@@ -73,11 +75,10 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
   const lock = !!disabled;
   const setAuto = (patch: Partial<AutoLayerSettings>, l: Layer = layer): Layer => ({ ...l, auto: { ...autoOf(l), ...patch } });
   const params = Object.values(layer.parameters);
-  const edit = (next: Layer) => onUpdateLayer(table ? setAuto({ start: 'user' }, next) : next);   // any edit of a value = 使用我的設定
-  const setParam = (id: string, patch: Partial<ParameterValue>) => edit({ ...layer, parameters: { ...layer.parameters, [id]: { ...layer.parameters[id], ...patch } } });
   // the thickness range of an automatic start is the range of the search, not a model value: typing it keeps the start 自動
   const setThickness = (patch: Partial<Layer>) => onUpdateLayer({ ...layer, ...patch });
   const count = isOscModel(m) ? oscCountOf(m, params) : 0;
+  const bound = onBound(layer.thickness, layer.thicknessMin, layer.thicknessMax);
 
   const changeModel = (key: ModelKey) => onUpdateLayer(layerWithModel(layer, key, a.oscCount, emax));
   const changeCount = (v: number | null) => {
@@ -86,7 +87,6 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
     const t = resizeGenOsc(m, params.map(q => ({ id: q.id, name: q.name, value: q.current, min: q.min, max: q.max, fit: q.fit })), v, emax);
     onUpdateLayer(setAuto({ oscCount: v }, { ...layer, parameters: toParamValues(t, layer.parameters) }));
   };
-  const restore = () => onUpdateLayer(setAuto({ start: 'user' }, { ...layer, thickness: layer.thicknessInitial, parameters: Object.fromEntries(params.map(q => [q.id, { ...q, current: q.initial }])) }));
   const loadMaterial = (id: string) => {
     const mat = materialRegistry.get(id);
     if (!mat) return;
@@ -111,26 +111,22 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
     } catch (e) { setNkError(e instanceof Error ? e.message : String(e)); }
   };
 
-  const th = { v: layer.thickness, bound: onBound(layer.thickness, layer.thicknessMin, layer.thicknessMax) };
   return (
     <aside id="parameter-panel" className={aside}>
-      <div className="p-3 border-b border-slate-800 flex items-center space-x-2"><Sliders className="w-4 h-4 text-cyan-400" /><span className="text-xs font-semibold text-slate-200 uppercase tracking-wider">薄膜層參數設定 (Parameters)</span></div>
+      <div className="p-3 border-b border-slate-800 flex items-center space-x-2"><Sliders className="w-4 h-4 text-cyan-400" /><span className="text-xs font-semibold text-slate-200 tracking-wider">這一層的設定</span></div>
       <fieldset disabled={lock} className="p-3 space-y-3 text-xs border-0 min-w-0">
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block text-slate-400 font-medium">薄膜層名稱<input type="text" aria-label="薄膜層名稱" value={layer.name} onChange={e => onUpdateLayer({ ...layer, name: e.target.value })} className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs" /></label>
-          <label className="block text-slate-400 font-medium">材料種類<input type="text" aria-label="材料種類" value={layer.materialName} onChange={e => onUpdateLayer({ ...layer, materialName: e.target.value })} className="w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 text-xs" /></label>
-        </div>
+        <label className="block text-slate-400 font-medium">薄膜層名稱<input type="text" aria-label="薄膜層名稱" value={layer.name} onChange={e => onUpdateLayer({ ...layer, name: e.target.value })} style={{ width: '100%' }} className="block w-full bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 mt-1" /></label>
         <label className="block text-slate-400 font-medium">從材料庫載入（選填）
-          <select aria-label="從材料庫載入" value="" onChange={e => e.target.value && loadMaterial(e.target.value)} className="w-full bg-slate-800/80 border border-slate-700 rounded px-2 py-1 text-slate-300 text-xs">
+          <select aria-label="從材料庫載入" value="" onChange={e => e.target.value && loadMaterial(e.target.value)} className="w-full bg-slate-800/80 border border-slate-700 rounded px-2 py-1 text-slate-300 text-xs mt-1">
             <option value="">-- 套用標準材料基準值 --</option>
             {materialRegistry.getAll().map(x => <option key={x.id} value={x.id}>{x.name}</option>)}
           </select></label>
 
         <div className="p-2.5 bg-slate-800/60 rounded-lg border border-slate-700 space-y-2">
-          <div className="flex items-center gap-2">
+          <div className="flex items-end gap-2">
             <label className="flex-1 min-w-0 text-[11px] font-bold text-slate-200">這一層的模型
               <select aria-label="這一層的模型" data-testid="layer-model" value={m} onChange={e => changeModel(e.target.value as ModelKey)} className="mt-1 w-full bg-slate-900 border border-cyan-700/70 text-cyan-200 font-medium rounded px-2 py-1 text-xs">
-                {MODEL_KEYS.map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
+                {MODEL_KEYS.filter(k => k !== 'multi_oscillator').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
               </select></label>
             {isOscModel(m) && <label className="text-[11px] font-bold text-slate-200">振子數
               <select aria-label="振子數" data-testid="osc-count" value={user ? count : (a.oscCount ?? '')} onChange={e => changeCount(e.target.value === '' ? null : Number(e.target.value))} className="mt-1 block bg-slate-900 border border-slate-700 text-slate-100 rounded px-2 py-1 text-xs">
@@ -140,70 +136,33 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           </div>
           <div className="flex items-start gap-1.5 text-[11px] text-slate-400"><Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" /><span>{MODEL_HINT[m]}</span></div>
           {m === 'nk' && <div className="text-[11px] space-y-1">
-            <input type="file" accept=".csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="text-slate-300" />
+            <label className="block text-slate-300">匯入已知 n/k 檔<input type="file" accept=".csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="mt-1 block w-full text-slate-300" /></label>
             {a.nk ? <div className="text-slate-300">已匯入「{a.nk.name}」：{a.nk.wavelengthNm.length} 列，{Math.min(...a.nk.wavelengthNm)}–{Math.max(...a.nk.wavelengthNm)} nm</div> : <div className="text-amber-300">尚未匯入 n/k 檔。</div>}
             {nkError && <div className="text-rose-300" role="alert">{nkError}</div>}
-          </div>}
-          {table && <div role="radiogroup" aria-label="起始值" className="flex items-center gap-3 text-[11px] text-slate-200 pt-1">
-            <span className="font-bold">起始值</span>
-            <label className="flex items-center gap-1"><input type="radio" name="start" checked={a.start === 'auto'} onChange={() => onUpdateLayer(setAuto({ start: 'auto' }))} />自動</label>
-            <label className="flex items-center gap-1"><input type="radio" name="start" data-testid="start-user" checked={a.start === 'user'} onChange={() => onUpdateLayer(setAuto({ start: 'user' }))} />使用我的設定</label>
-          </div>}
-          {table && <div className={`text-[11px] rounded px-2 py-1 ${user ? 'bg-amber-950/50 text-amber-200 border border-amber-800/60' : 'bg-slate-900/60 text-slate-400'}`} data-testid="start-note">
-            {user ? '使用我的設定：引擎照下表的數值、上下限與擬合開關擬合（膜厚也是）；關掉擬合的參數不會動，結果不會超出上下限。改任何數值都會自動切到這裡。' : '自動：引擎自己找起點，擬合後這裡會顯示結果（振子個數不固定）。'}
           </div>}
         </div>
 
         {opticalFixed(layer) && <div className="uf-fixed-note" role="status" data-testid="optical-fixed-note">
           <span>{layer.thicknessFit ? '折射率已固定，只會擬合膜厚' : '折射率與膜厚都已固定，沒有可擬合的參數'}</span>
-          <button type="button" data-testid="release-fit" onClick={() => onUpdateLayer(releaseOptical(layer))} className="rounded border border-amber-700 bg-white text-amber-900" title={layer.parameters.A ? '把 A、B 的擬合開關打開' : '把這一層所有參數的擬合開關打開'}>放開擬合</button>
+          <button type="button" data-testid="release-fit" onClick={() => onUpdateLayer(releaseOptical(layer))} className="rounded border border-amber-700 bg-white text-amber-900" title={layer.parameters.A ? '把 A、B 的擬合開關打開' : '把這一層的擬合開關打開'}>放開擬合</button>
         </div>}
 
-        {/* thickness */}
+        {/* thickness: only the range; the starting value is part of 編輯參數 */}
         <div className="p-2.5 bg-slate-800/80 rounded-lg border border-slate-700 space-y-2" data-testid="thickness-box">
-          <div className="flex items-center justify-between"><span className="font-semibold text-slate-100">薄膜厚度 (d) <span className="text-slate-400 font-mono text-[11px]">nm</span></span>
-            {user && <label className="flex items-center gap-1 cursor-pointer"><input type="checkbox" aria-label="擬合膜厚" checked={layer.thicknessFit} onChange={e => setThickness({ thicknessFit: e.target.checked })} /><span className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${layer.thicknessFit ? 'bg-emerald-950 text-emerald-400 border-emerald-800' : 'bg-slate-900 text-slate-500 border-slate-800'}`}>擬合 {layer.thicknessFit ? '開' : '關'}</span></label>}
-          </div>
-          {!user && <label className="flex items-center gap-1.5 text-slate-200"><input type="checkbox" aria-label="自動掃描膜厚" data-testid="thickness-scan" checked={a.scan} onChange={e => onUpdateLayer(setAuto({ scan: e.target.checked }))} />自動掃描（預設）</label>}
-          {user && <div className="flex items-center gap-2"><span className="text-[11px] text-slate-400 w-14">當前膜厚</span><Num value={layer.thickness} label="當前膜厚" onChange={v => setThickness({ thickness: v })} /></div>}
+          <div className="font-semibold text-slate-100">膜厚範圍 <span className="text-slate-400 font-mono text-[11px]">nm</span></div>
+          {!user && <label className="flex items-center gap-1.5 text-slate-200"><input type="checkbox" aria-label="膜厚自動搜尋" data-testid="thickness-scan" checked={a.scan} onChange={e => onUpdateLayer(setAuto({ scan: e.target.checked }))} /><span>膜厚自動搜尋（不知道大約多厚時）</span></label>}
           {!user && !a.scan && <div className="text-[11px] text-slate-400">輸入預計膜厚的下限與上限；只在範圍內搜尋，下限＝上限就是固定膜厚。</div>}
-          {(user || !a.scan) && <div className={`grid ${user ? 'grid-cols-3' : 'grid-cols-2'} gap-1.5 text-[11px]`}>
-            {user && <div><span className="text-slate-500 block">初始值</span><Num value={layer.thicknessInitial} label="膜厚初始值" onChange={v => setThickness({ thicknessInitial: v })} /></div>}
-            <div><span className="text-slate-500 block">下限 Min</span><Num value={layer.thicknessMin} label="膜厚下限" onChange={v => setThickness({ thicknessMin: v })} /></div>
-            <div><span className="text-slate-500 block">上限 Max</span><Num value={layer.thicknessMax} label="膜厚上限" onChange={v => setThickness({ thicknessMax: v })} /></div>
+          {(user || !a.scan) && <div className="grid grid-cols-2 gap-1.5 text-[11px]">
+            <div><span className="text-slate-500 block">下限</span><Num value={layer.thicknessMin} label="膜厚下限" onChange={v => setThickness({ thicknessMin: v })} /></div>
+            <div><span className="text-slate-500 block">上限</span><Num value={layer.thicknessMax} label="膜厚上限" onChange={v => setThickness({ thicknessMax: v })} /></div>
           </div>}
-          {user && layer.thicknessFit && th.bound && <div className="text-[11px] text-amber-300" data-testid="thickness-bound">⚠ 膜厚停在{th.bound === 'min' ? '下限' : '上限'}（{th.v.toFixed(2)} nm）：真值可能在範圍外。</div>}
+          {user && layer.thicknessFit && bound && <div className="text-[11px] text-amber-300" data-testid="thickness-bound">⚠ 膜厚停在{bound === 'min' ? '下限' : '上限'}（{layer.thickness.toFixed(2)} nm）：真值可能在範圍外。</div>}
         </div>
 
-        {table && <div className="model-parameters space-y-2">
-          <button type="button" className="parameter-disclosure w-full flex items-center justify-between text-slate-100 font-semibold" aria-expanded={open} aria-controls="model-parameter-fields" onClick={() => setOpen(v => !v)}>
-            <span>色散模型參數 (Model Parameters)</span><span className="font-mono text-[11px]">{params.length} 個參數{isOscModel(m) ? `、${count} 個振子` : ''}</span>{open ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
-          </button>
-          <div id="model-parameter-fields" hidden={!open} className="space-y-2">
-            {/* one block per parameter: the full name (with its unit) and the bound tag on top, the five entries under it, so nothing covers the name */}
-            <div className="param-list text-[11px]" data-testid="param-table">
-              {params.map(q => { const b = q.fit ? onBound(q.current, q.min, q.max) : null; return (
-                <div key={q.id} data-testid="param-row" data-param={q.id} className={`param-item${b ? ' at-bound' : ''}`}>
-                  <div className="param-name text-slate-200"><span title={q.name}>{q.name}</span>{b && <span className="bound-tag" data-testid="param-bound">（停在{b === 'min' ? '下限' : '上限'}）</span>}</div>
-                  <div className="param-fields">
-                    <div><span className="cap">當前值</span><Num value={q.current} label={`${q.id} 當前值`} onChange={v => setParam(q.id, { current: v })} /></div>
-                    <div><span className="cap">初始值</span><Num value={q.initial} label={`${q.id} 初始值`} onChange={v => setParam(q.id, { initial: v })} /></div>
-                    <div><span className="cap">下限</span><Num value={q.min} label={`${q.id} 下限`} onChange={v => setParam(q.id, { min: v })} /></div>
-                    <div><span className="cap">上限</span><Num value={q.max} label={`${q.id} 上限`} onChange={v => setParam(q.id, { max: v })} /></div>
-                    <div className="fit-cell"><input type="checkbox" aria-label={`${q.id} 擬合`} checked={q.fit} onChange={e => setParam(q.id, { fit: e.target.checked })} /><span className="cap">擬合</span></div>
-                  </div>
-                </div>); })}
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={restore} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px]" title="把當前值與膜厚改回「初始值」欄的數值">還原為初始值</button>
-              {user && isOscModel(m) && <>
-                <button type="button" disabled={count >= OSC_MAX} onClick={() => changeCount(count + 1)} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px] disabled:opacity-40">＋ 增加振子</button>
-                <button type="button" disabled={count <= 1} onClick={() => changeCount(count - 1)} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-100 text-[11px] disabled:opacity-40">－ 刪除最後一個</button>
-              </>}
-            </div>
-          </div>
+        {table && <div className="text-[11px] rounded px-2 py-1 bg-slate-900/60 text-slate-300" data-testid="start-note">
+          初始值：<b>{user ? '自訂' : '自動'}</b>{user ? <>（照「進階參數」表的數值、上下限與擬合開關）　<button type="button" data-testid="start-auto" className="uf-linkbtn" onClick={() => onUpdateLayer(setAuto({ start: 'auto' }))}>恢復自動</button></> : '（引擎自己找起點）'}
         </div>}
-        {!table && <div className="flex items-center gap-1 text-[11px] text-slate-500"><Check className="w-3 h-3" />此模型沒有參數表。</div>}
+        <button type="button" data-testid="open-params" className="uf-linkbtn" onClick={onOpenParams}>進階參數…</button>
       </fieldset>
     </aside>
   );

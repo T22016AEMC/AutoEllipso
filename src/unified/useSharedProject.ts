@@ -16,7 +16,7 @@ import type { ImportedData } from './ImportModal';
 /** The empty project of the auto-fit page: one layer on 自動, Si substrate, no oxide, no data. */
 export function createAutoProject(): EllipsometryProject {
   const p = createBlankProject();
-  return { ...p, layers: p.layers.map(l => ({ ...l, auto: { ...DEFAULT_AUTO_LAYER } })), fittingConfig: { ...p.fittingConfig, fitWavelengthMin: undefined, fitWavelengthMax: undefined } };
+  return { ...p, name: '未命名專案', layers: p.layers.map(l => ({ ...l, auto: { ...DEFAULT_AUTO_LAYER } })), fittingConfig: { ...p.fittingConfig, fitWavelengthMin: undefined, fitWavelengthMax: undefined } };
 }
 
 export type Template = 'sio2_multi' | 'sio2' | 'tio2' | 'blank';

@@ -19,6 +19,8 @@ import { applyFit, autoOf, changedSettings, transparentWarning, emaxOfProject, i
 import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
+import { AutoParamModal } from './AutoParamModal';
+import { modelFromAuto } from '../autofit/manualFit';
 import { ImportModal } from './ImportModal';
 import type { SharedProject } from './useSharedProject';
 
@@ -26,7 +28,7 @@ interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'err
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
-export default function AutoPage({ shared, active, onResult }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null) => void }) {
+export default function AutoPage({ shared, active, onResult, onSendToManual }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null) => void; onSendToManual?: (r: AutofitResult) => void }) {
   const { compute, siteData, notices, setNotices } = shared;
   const { project, setProject } = compute;
   const [selected, setSelected] = useState<string>(() => project.layers[0]?.id ?? 'ambient');
@@ -34,6 +36,11 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
   const [dropFile, setDropFile] = useState<File | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [paramOpen, setParamOpen] = useState(false);
+  const [pendingRefit, setPendingRefit] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [tick, setTick] = useState(0);
+  const t0 = useRef(0);
   const [runs, setRuns] = useState<SiteRun[]>([]);
   const [shownRun, setShownRun] = useState(0);
   const [solIdx, setSolIdx] = useState(0);   // the candidate shown in the result (the charts on the right follow it)
@@ -52,6 +59,11 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
   // project files of the old version (or of the manual page) have layers without the auto-fit settings
   useEffect(() => {
     if (project.layers.some(l => !l.auto)) setProject(p => ({ ...p, layers: p.layers.map(l => (l.auto ? l : { ...l, auto: autoOf(l) })) }));
+    // 「混合振子」 is no longer a model of the auto page (any mix of oscillators is the manual page's table): an old project's layer goes back to 自動
+    if (project.layers.some(l => autoOf(l).model === 'multi_oscillator')) {
+      setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'multi_oscillator' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
+      setNotices([...notices, '這個專案用了「混合振子」，自動擬合已不提供；那一層改回「自動」。要混合多種振子，請到「手動擬合」建立模型。']);
+    }
     if (selected !== 'ambient' && selected !== 'substrate' && !project.layers.some(l => l.id === selected)) setSelected(project.layers[0]?.id ?? 'ambient');
   }, [project.layers, selected, setProject]);
 
@@ -103,7 +115,7 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
     const seq = ++runSeq.current, live = () => seq === runSeq.current;
     setPick(picked);
     const p = project, options = optionsOf(p), list = sites;
-    setBusy(true);
+    setBusy(true); t0.current = Date.now();
     const ctl = { stop: () => {}, stopped: false };
     stopRef.current = ctl;
     const next: SiteRun[] = list.map(s => ({ label: s.label, status: 'waiting' }));
@@ -129,8 +141,7 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
       setRuns(next.map(x => ({ ...x })));
     }
     if (!live()) return;
-    setBusy(false); stopRef.current = null;
-    setTimeout(goResult, 50);
+    setBusy(false); stopRef.current = null;   // the screen stays where it is (no scrolling to the result)
   };
   const stop = () => { const c = stopRef.current; if (c) { c.stopped = true; c.stop(); } };
 
@@ -141,6 +152,12 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
     updateLayer({ ...l0, thicknessMin: nm, thicknessMax: nm, auto: { ...autoOf(l0), scan: false } });   // range lower = upper: the engine fixes the thickness
     setPendingPick({ nm, scan });
   };
+  useEffect(() => { if (!busy) return; const id = setInterval(() => setTick(t => t + 1), 500); return () => clearInterval(id); }, [busy]);
+  useEffect(() => {
+    if (!pendingRefit || busy) return;
+    setPendingRefit(false);
+    void fit();
+  }, [pendingRefit]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!pendingPick || busy) return;
     const p = pendingPick;
@@ -266,19 +283,37 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
         {fixedLayers.map(({ l, i }) => <span key={l.id} className="uf-fixed-note" role="status" data-testid="af-fixed-note">
           {project.layers.length > 1 ? `第 ${i + 1} 層` : ''}{l.thicknessFit ? '折射率已固定，只會擬合膜厚' : '折射率與膜厚都已固定，沒有可擬合的參數'}
           <button type="button" data-testid="af-release-fit" disabled={busy} onClick={() => updateLayer(releaseOptical(l))} className="rounded border border-amber-700 bg-white text-amber-900">放開擬合</button></span>)}
-        {busy && <span className="text-cyan-300" data-testid="af-progress">{progressText(runs)}</span>}
-        {resultLine && <button type="button" className="uf-linkbtn uf-resline" data-testid="af-result-line" title="跳到結果區" onClick={goResult}>結果：{resultLine}</button>}
-        {stale && <span className="text-amber-300 font-semibold" data-testid="af-stale-bar">設定已改變，請重新擬合</span>}
+        {stale && <span className="text-amber-300 font-semibold" data-testid="af-stale-bar">結果未更新，請重新擬合</span>}
         <span className="uf-privacy">資料只在本分頁記憶體；未儲存、不上傳。</span>
       </div>
       {notices.length > 0 && <div className="uf-notices ui1-surface" role="status" data-testid="af-notices">{notices.map((n, i) => <span key={i}>ℹ {n}</span>)}<button type="button" className="uf-linkbtn" onClick={() => setNotices([])}>知道了</button></div>}
       {compute.error && <div role="alert" className="uf-notices ui1-surface text-red-400">{compute.error}</div>}
+      {(busy || resultLine) && <div className="uf-resultrow ui1-surface" role="status" data-testid="af-result-row">
+        {busy ? <span className="text-cyan-300" data-testid="af-progress">擬合中：{progressText(runs)}　已用 {Math.floor((Date.now() - t0.current) / 1000)} 秒</span>
+          : <>
+            {resultLine!.split('；').map((t, i) => <span key={i} className="uf-chip" data-testid={i === 0 ? 'af-result-line' : undefined}>{t}</span>)}
+            <span className="uf-menu">
+              <button type="button" data-testid="af-row-download" aria-expanded={menuOpen} onClick={() => setMenuOpen(v => !v)}>下載 ▾</button>
+              {menuOpen && <div className="uf-menu-list" role="menu">{downloads.map(d => <button key={d.id} type="button" role="menuitem" data-testid={`af-row-${d.id}`} disabled={d.disabled} onClick={() => { d.onClick(); setMenuOpen(false); }}>{d.label}</button>)}</div>}
+            </span>
+            <button type="button" className="uf-linkbtn" data-testid="af-goto-result" onClick={goResult}>看詳細結果</button>
+          </>}
+      </div>}
       <div className="uf-scroll" ref={scrollRef}>
-        <div className="workspace uf-workspace flex overflow-hidden min-h-0">
+        {!info && <div className="uf-welcome ui1-surface" data-testid="af-welcome">
+          <h2>開始自動擬合</h2>
+          <ol><li>1　匯入 Ψ/Δ 檔</li><li>2　選模型與膜厚範圍</li><li>3　按自動擬合</li></ol>
+          <div className="uf-welcome-actions">
+            <button type="button" className="primary" data-testid="welcome-import" onClick={() => { setDropFile(null); setImportOpen(true); }}>匯入</button>
+            <button type="button" data-testid="welcome-sample" onClick={() => { shared.newProject('sio2_multi'); resetRun(); setSelected(''); }}>用範例試試</button>
+          </div>
+          <p className="sl-muted">也可以把檔案直接拖進這個視窗。支援 CompleteEASE .SE、直式／橫式 CSV。</p>
+        </div>}
+        <div className="workspace uf-workspace flex overflow-hidden min-h-0" hidden={!info}>
           <SampleStackPanel autoPage onUpdateSubstrate={updateSubstrate} ambient={project.ambient} layers={project.layers} substrate={project.substrate}
             selectedLayerId={selected} onSelectLayer={setSelected} onAddLayer={addLayer} onDeleteLayer={deleteLayer} onDuplicateLayer={duplicateLayer}
             onMoveLayerUp={i => move(i, -1)} onMoveLayerDown={i => move(i, 1)} fitInfo={cardFit} fitStale={stale} />
-          <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} />
+          <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} onOpenParams={() => setParamOpen(true)} />
           <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={busy || compute.busy} points={points} angles={project.experimentData?.angles || [70]}
             settings={project.visualizationSettings} onUpdateSettings={updateViz} activeFitAois={project.fittingConfig.activeFitAois}
             calcState={cur ? (stale ? 'stale' : 'fresh') : 'none'} angleColors autoNk={autoNk} onToggleFitAoi={toggleAoi} onSelectAllFitAois={all => setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} perAoiMetrics={{}} />
@@ -297,10 +332,13 @@ export default function AutoPage({ shared, active, onResult }: { shared: SharedP
                 </tr>)}</tbody></table>
             </div>
           </section>}
-          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView} />
+          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView}
+            onEditParams={() => setParamOpen(true)} toManual={onSendToManual ? (() => { const c = modelFromAuto(cur); return { disabled: !c.model || project.layers.length !== 1, reason: c.reason ?? (project.layers.length !== 1 ? '手動擬合目前支援單層，多層請用自動擬合' : ''), go: () => onSendToManual(cur) }; })() : undefined} />
             : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
         </div>
       </div>
+      <AutoParamModal open={paramOpen} layers={project.layers} layerId={project.layers.some(l => l.id === selected) ? selected : null} disabled={busy} onClose={() => setParamOpen(false)}
+        onApply={(l, refit) => { updateLayer(l); setSelected(l.id); setParamOpen(false); if (refit) setPendingRefit(true); }} />
       <AutoSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} project={project} onChange={setProject} busy={busy} />
       <ImportModal open={importOpen} initialFile={dropFile} onClose={() => { setImportOpen(false); setDropFile(null); }} onImported={d => { shared.importData(d); resetRun(); }} />
       <ModelLibraryModal isOpen={libraryOpen} onClose={() => setLibraryOpen(false)} />

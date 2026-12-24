@@ -428,7 +428,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                       <path
                         d={calcPath}
                         fill="none"
-                        stroke={color.calc} strokeDasharray={angleColors ? undefined : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
+                        stroke={angleColors ? '#111827' : color.calc} strokeDasharray={angleColors ? '6 3' : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
                         strokeWidth={angleColors ? '1.6' : '2.0'}
                       />
                     )}
@@ -469,7 +469,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                       <path
                         d={calcPath}
                         fill="none"
-                        stroke={color.calc} strokeDasharray={angleColors ? undefined : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
+                        stroke={angleColors ? '#111827' : color.calc} strokeDasharray={angleColors ? '6 3' : [undefined, "6 3", "2 3", "8 3 2 3"][distinctAngles.indexOf(aoi) % 4]}
                         strokeWidth={angleColors ? '1.6' : '2.0'}
                       />
                     )}
@@ -643,7 +643,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
           )}
 
           {/* Fit Targets Multi-AOI Selection */}
-          {angles.length > 1 && onToggleFitAoi && (
+          {angles.length > 1 && onToggleFitAoi && !angleColors && (
             <fieldset disabled={opticalTab} aria-disabled={opticalTab} className="view-control-group fit-target-controls flex items-center space-x-1.5 bg-slate-900/90 border border-slate-800 rounded px-2 py-1">
               <span className="text-[11px] text-slate-400 font-medium">參與擬合:</span>
               {angles.map((a) => {
@@ -681,17 +681,6 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 );
               })}
 
-              {onSelectAllFitAois && (
-                <button
-                  onClick={() => {
-                    const allSelected = !activeFitAois || activeFitAois.length === angles.length;
-                    onSelectAllFitAois(!allSelected);
-                  }}
-                  className="text-[10px] text-cyan-400 hover:text-cyan-300 ml-1 underline"
-                >
-                  {!activeFitAois || activeFitAois.length === angles.length ? '單選首個' : '全選'}
-                </button>
-              )}
             </fieldset>
           )}
 
@@ -710,7 +699,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   : 'text-slate-500 line-through'
               }`}
             >
-              <span>實驗數據 (Exp)</span>
+              <span>量測數據（Exp. Data）</span>
             </button>
             <button
               onClick={() =>
@@ -725,7 +714,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                   : 'text-slate-500 line-through'
               }`}
             >
-              <span>理論曲線 (Calc)</span>
+              <span>模型擬合（Model Fit）</span>
             </button>
           </div>
         </div>
@@ -741,7 +730,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            Ψ & Δ 總覽圖
+            {angleColors ? '總覽' : 'Ψ & Δ 總覽圖'}
           </button>
           <button
             aria-pressed={!opticalTab && settings.activeTab === 'psi'}
@@ -752,7 +741,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            僅檢視 Ψ
+            {angleColors ? 'Ψ' : '僅檢視 Ψ'}
           </button>
           <button
             aria-pressed={!opticalTab && settings.activeTab === 'delta'}
@@ -763,7 +752,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            僅檢視 Δ
+            {angleColors ? 'Δ' : '僅檢視 Δ'}
           </button>
           <button
             aria-pressed={!opticalTab && settings.activeTab === 'residuals'}
@@ -774,17 +763,17 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
                 : 'text-slate-400 hover:text-slate-200'
             }`}
           >
-            殘差分佈 (R_Ψ, R_Δ)
+            {angleColors ? '殘差' : '殘差分佈 (R_Ψ, R_Δ)'}
           </button>
           <button aria-pressed={opticalTab} onClick={()=>setOpticalTab(true)}
             className={`px-3 py-1 rounded font-medium transition-colors ${opticalTab?'bg-cyan-600 text-white shadow-sm':'text-slate-400 hover:text-slate-200'}`}>
-            n/k 曲線
+            {angleColors ? 'n/k' : 'n/k 曲線'}
           </button>
         </div>
 
 
       <div className="plot-zoom flex flex-wrap items-center gap-2 text-xs mb-2">
-        <span>波長範圍 (nm)</span>
+        <span>{angleColors ? '波長 (nm)' : '波長範圍 (nm)'}</span>
         <label className="range-input"><span className="range-field-label">起始 λ</span><input type="number" step="any" aria-label="起始 λ" value={start} onChange={e=>setStart(e.target.value,true)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
         <label className="range-input"><span className="range-field-label">結束 λ</span><input type="number" step="any" aria-label="結束 λ" value={end} onChange={e=>setEnd(e.target.value,true)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();applyRange();}}} aria-invalid={!!rangeError} aria-describedby={rangeError?'plot-range-error':undefined}/><span className="range-unit">nm</span></label>
         <button onClick={applyRange}>套用</button>

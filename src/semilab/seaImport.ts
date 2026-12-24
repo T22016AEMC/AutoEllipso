@@ -176,7 +176,7 @@ export function parseSeaFitCsv(text: string): SeaFitFile {
       if (Number.isFinite(shift) && Math.abs(shift) > 0.9 && Math.abs(shift) <= 1 && gof === 0) {
         aoiShift = 0;
         flagged = true;
-        siteWarnings.push(`前的 AOI Shift 接近 1°（${shift.toPrecision(6)}），可能卡在上限，不是有效結果；Ψ/Δ 擬合頁仍把 AOI shift 起點設為 0°，原始值另存供「前 → 後」換算使用。`);
+        siteWarnings.push(`機台量測值的入射角偏移（Angle Offset）接近 1°（${shift.toPrecision(6)}），可能卡在上限，不是有效結果；Ψ/Δ 擬合頁仍把 AOI shift 起點設為 0°，原始值另存供「膜厚校正」膜厚校正使用。`);
       }
       sites.push({
         index: sites.length + 1,
@@ -190,7 +190,7 @@ export function parseSeaFitCsv(text: string): SeaFitFile {
         oscillators: oscillatorsFromRow(map, row, false), warnings: siteWarnings,
       });
     }
-    if (flagged) warnings.push('前的 AOI Shift 接近 1°，可能卡在上限，不是有效結果（Ψ/Δ 擬合頁的 AOI shift 起點仍為 0°；原始值已保留）。');
+    if (flagged) warnings.push('機台量測值的入射角偏移（Angle Offset）接近 1°，可能卡在上限，不是有效結果（Ψ/Δ 擬合頁的 AOI shift 起點仍為 0°；原始值已保留）。');
   }
   if (sites.length === 0) throw new Error('SEA 檔案中沒有可用的 site 資料列。');
   return { format: isEFit ? 'E-FIT' : 'prefit', sites, warnings, ...(isEFit ? { header: rows[0], aoiHeader } : {}) };

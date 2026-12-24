@@ -7,33 +7,33 @@ export const fmt = (v: number | null | undefined, digits = 6) => v === null || v
 export const nm1 = (v: number | null | undefined) => v === null || v === undefined || !Number.isFinite(v) ? '—' : v.toFixed(1);
 
 export function statusText(r: EstimateRow, view: 'estimate' | 'after'): string {
-  if (view === 'after') return '後（E-FIT 的值）';
+  if (view === 'after') return 'SEA 重新擬合值（-E-FIT 的值）';
   if (r.status === 'machine') return '機台已擬合（檔案的值）';
   if (r.status === 'estimated') return '完成';
-  if (r.status === 'out-of-range') return '超出範圍，需用 SEA 擬合';
+  if (r.status === 'out-of-range') return '超出校正範圍，需以 SEA 重新擬合';
   return '只有 n/k';
 }
 
-/** One sentence per status, points merged: "超出範圍：10～13、15（共 5 點）". */
+/** One sentence per status, points merged: "超出校正範圍：10～13、15（共 5 點）". */
 export function summaryLines(rows: readonly EstimateRow[]): string[] {
   const by = (s: EstimateRow['status']) => rows.filter(r => r.status === s).map(r => r.no);
   const line = (label: string, nums: number[]) => (nums.length ? `${label}：${compactRanges(nums)}（共 ${nums.length} 點）` : '');
-  return [line('完成', by('estimated')), line('超出範圍，需用 SEA 擬合（不輸出）', by('out-of-range')), line('機台已擬合（直接用檔案的值）', by('machine')), line('只有 n/k，不換算膜厚', by('nk-only'))].filter(Boolean);
+  return [line('完成', by('estimated')), line('超出校正範圍，需以 SEA 重新擬合（不輸出）', by('out-of-range')), line('機台已擬合（直接用檔案的值）', by('machine')), line('只有 n/k，不校正膜厚', by('nk-only'))].filter(Boolean);
 }
 
 export function AccuracyBanner({ acc, name, compact }: { acc: Accuracy; name: string; compact?: boolean }) {
   const p = acc.point;
   return (
     <div data-testid="sl-accuracy" className="sl-acc">
-      {acc.sets === 1 && <div className="sl-warnbox" data-testid="sl-one-sheet">只有一片資料，換片是否準確尚未驗證。下面的誤差只是「同一片內，拿掉一點再換算」的結果。</div>}
+      {acc.sets === 1 && <div className="sl-warnbox" data-testid="sl-one-sheet">只有一片資料，逐片交叉驗證需要兩片以上，尚未做。下面的誤差只是「同一片內，拿掉一點再校正」的結果。</div>}
       <div>
-        材料「{name}」：{acc.sets} 組、{acc.points} 點
+        校正模型「{name}」：{acc.sets} 組、{acc.points} 點
         {acc.thicknessRangeNm && <>；膜厚涵蓋 {nm1(acc.thicknessRangeNm[0])}～{nm1(acc.thicknessRangeNm[1])} nm</>}
         {acc.sheets
-          ? <>；<strong>換片（每次拿掉一整片）RMSE {nm1(acc.sheets.rmse)} nm、最大 {nm1(acc.sheets.max)} nm</strong>（直接猜其他片平均：{nm1(acc.sheets.baselineRmse)} nm）</>
-          : p && <>；留一點法 RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm（直接猜平均：{nm1(p.baselineRmse)} nm）</>}
+          ? <>；<strong>逐片交叉驗證RMSE {nm1(acc.sheets.rmse)} nm、最大 {nm1(acc.sheets.max)} nm</strong>（基準誤差（以其他片平均預測）：{nm1(acc.sheets.baselineRmse)} nm）</>
+          : p && <>；逐點交叉驗證 RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm（基準誤差（以平均值預測）：{nm1(p.baselineRmse)} nm）</>}
       </div>
-      {!compact && acc.sheets && p && <div className="sl-muted">同片留一點法（參考）：RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm。</div>}
+      {!compact && acc.sheets && p && <div className="sl-muted">同片逐點交叉驗證（參考）：RMSE {nm1(p.rmse)} nm、最大 {nm1(p.max)} nm。</div>}
       {!acc.thicknessEnabled && <div className="sl-errbox" data-testid="sl-thickness-disabled">{acc.reason}</div>}
     </div>
   );
@@ -49,7 +49,7 @@ export function EstimateTable({ rows, view, selected, onSelect }: TableProps) {
       <div className="sl-fields" style={{ marginBottom: 6 }}>
         <label>篩選 <select aria-label="依狀態篩選" value={filter} onChange={e => setFilter(e.target.value as typeof filter)}>
           <option value="all">全部（{rows.length}）</option>
-          {(['estimated', 'out-of-range', 'machine', 'nk-only'] as const).filter(s => rows.some(r => r.status === s)).map(s => <option key={s} value={s}>{{ estimated: '完成', 'out-of-range': '超出範圍', machine: view === 'after' ? '後' : '機台已擬合', 'nk-only': '只有 n/k' }[s]}（{rows.filter(r => r.status === s).length}）</option>)}
+          {(['estimated', 'out-of-range', 'machine', 'nk-only'] as const).filter(s => rows.some(r => r.status === s)).map(s => <option key={s} value={s}>{{ estimated: '完成', 'out-of-range': '超出校正範圍', machine: view === 'after' ? 'SEA 重新擬合值' : '機台已擬合', 'nk-only': '只有 n/k' }[s]}（{rows.filter(r => r.status === s).length}）</option>)}
         </select></label>
       </div>
       <div className="sl-scroll" data-testid="sl-est-scroll">
@@ -87,5 +87,5 @@ export function NkChart({ row }: { row: EstimateRow | undefined }) {
     { name: 'k（右軸）', color: '#6d28d9', x: data.wl, y: data.k, kind: 'line', axis: 'right' },
   ];
   if (row.peak) series.push({ name: `k 峰 ${row.peak.wavelengthNm.toFixed(1)} nm／${row.peak.k.toFixed(4)}`, color: '#dc2626', x: [row.peak.wavelengthNm], y: [row.peak.k], kind: 'points', axis: 'right' });
-  return <SemilabChart title={`n / k — 點 ${row.no}${row.status === 'estimated' || row.status === 'out-of-range' || row.status === 'nk-only' ? '（Lorentz[2] E0、Γ、Eps_inf 為材料平均，不是該點的值）' : ''}`} testId="chart-est-nk" series={series} xDomain={[206.64, 950]} yLabel="n" yRightLabel="k" height={260} />;
+  return <SemilabChart title={`n / k — 點 ${row.no}${row.status === 'estimated' || row.status === 'out-of-range' || row.status === 'nk-only' ? '（Lorentz[2] E0、Γ、Eps_inf 為校正模型平均，不是該點的值）' : ''}`} testId="chart-est-nk" series={series} xDomain={[206.64, 950]} yLabel="n" yRightLabel="k" height={260} />;
 }

@@ -17,6 +17,15 @@ function N({ value, onCommit, label, w = 'w-24', allowBlank, disabled }: { value
   return <input type="number" step="any" aria-label={label} disabled={disabled} className={`${field} ${w}${disabled ? ' opacity-50' : ''}`} value={value === undefined || !Number.isFinite(value) ? '' : Number(value.toPrecision(9))}
     onChange={e => { if (e.target.value === '') { if (allowBlank) onCommit(undefined); return; } const v = e.target.valueAsNumber; if (Number.isFinite(v)) onCommit(v); }} />;
 }
+/** A wavelength box: shows 1 decimal while idle; clicking in shows the exact stored number; only typing changes it. */
+function NWl({ value, onCommit, label, allowBlank, disabled }: { value: number | undefined; onCommit: (v: number | undefined) => void; label: string; allowBlank?: boolean; disabled?: boolean }) {
+  const [draft, setDraft] = React.useState<string | null>(null);
+  const ok = value !== undefined && Number.isFinite(value);
+  return <input type="text" inputMode="decimal" aria-label={label} disabled={disabled} className={`${field} w-24`} value={draft ?? (ok ? value!.toFixed(1) : '')}
+    onFocus={e => { setDraft(ok ? String(Number(value!.toPrecision(12))) : ''); requestAnimationFrame(() => e.target.select()); }}
+    onBlur={() => setDraft(null)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
+    onChange={e => { setDraft(e.target.value); const t = e.target.value.trim(); if (t === '') { if (allowBlank) onCommit(undefined); return; } const v = Number(t); if (Number.isFinite(v)) onCommit(v); }} />;
+}
 const Row = ({ title, hint, children }: { title: string; hint?: React.ReactNode; children: React.ReactNode }) =>
   <div className="space-y-1 border-b border-slate-800 pb-3"><div className="font-semibold text-slate-100">{title}</div><div className="flex flex-wrap items-center gap-2 text-slate-300">{children}</div>{hint && <div className="text-[11px] text-slate-400">{hint}</div>}</div>;
 
@@ -53,19 +62,19 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
         </div>
         <div className="overflow-y-auto min-h-0 flex-1" data-testid="settings-scroll"><fieldset disabled={busy} className="p-5 space-y-3 text-xs text-slate-200 border-0 min-w-0">
           <Row title="擬合波長範圍 (nm)" hint={d ? `資料：${d.wavelengthMin.toFixed(1)}–${d.wavelengthMax.toFixed(1)} nm。範圍外的點不參與擬合。` : '先匯入資料。'}>
-            <N value={cfg.fitWavelengthMin ?? d?.wavelengthMin} label="擬合波長下限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: v ?? p.experimentData?.wavelengthMin } }))} allowBlank />
+            <NWl value={cfg.fitWavelengthMin ?? d?.wavelengthMin} label="擬合波長下限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: v ?? p.experimentData?.wavelengthMin } }))} allowBlank />
             <span>–</span>
-            <N value={cfg.fitWavelengthMax ?? d?.wavelengthMax} label="擬合波長上限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMax: v ?? p.experimentData?.wavelengthMax } }))} allowBlank />
+            <NWl value={cfg.fitWavelengthMax ?? d?.wavelengthMax} label="擬合波長上限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMax: v ?? p.experimentData?.wavelengthMax } }))} allowBlank />
             {badRange && <span role="alert" data-testid="fit-range-problem" className="text-amber-300">⚠ {WAVELENGTH_RANGE_PROBLEM}，目前不能按擬合</span>}
           </Row>
-          {angles.length > 1 && <Row title="使用的入射角" hint="至少選一個。">
+          {angles.length > 1 && <Row title="參與擬合的入射角" hint="至少選一個。">
             {angles.map(a => <label key={a} className="flex items-center gap-1"><input type="checkbox" aria-label={`使用 ${a}°`} checked={active.includes(a)} onChange={e => {
               const next = e.target.checked ? [...active, a].sort((x, y) => x - y) : active.filter(x => x !== a);
               if (next.length) onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: next } }));
             }} />{a}°</label>)}
           </Row>}
           <Row title="透明區起始波長 (nm)" hint="從這個波長往長波長的部分當成不吸收（k = 0），用來先決定膜厚與起點。預設 430。">
-            <N value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
+            <NWl value={s.transparentMinNm} label="透明區起始波長 (nm)" onCommit={v => v !== undefined && v > 0 && set({ transparentMinNm: v })} />
             {tw && <span role="alert" data-testid="transparent-warning" className="text-amber-300">⚠ {tw}</span>}
           </Row>
           <Row title="膜厚搜尋範圍 (nm)" hint={rangeLocked ? '要改範圍，請到該層的膜厚欄位（下限與上限）。' : '只決定「自動掃描」找起點的範圍，之後的細擬合可以走出這個範圍；要把最終膜厚限制在某區間，請在該層設膜厚下限與上限。只對選「自動掃描」的層有用。'}>

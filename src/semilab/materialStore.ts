@@ -46,8 +46,8 @@ export function materialFromJson(text: string): Material {
   let j: unknown;
   try { j = JSON.parse(text); } catch { throw new Error('不是有效的 JSON 檔。'); }
   const o = j as { format?: string; version?: number; material?: unknown };
-  if (o?.format !== MATERIAL_FILE_FORMAT) throw new Error('這不是本頁匯出的材料檔（format 不符）。');
-  if (o.version !== 1) throw new Error(`不支援的材料檔版本 ${String(o.version)}。`);
-  if (!isMaterial(o.material)) throw new Error('材料檔內容不完整或數值無效。');
+  if (o?.format !== MATERIAL_FILE_FORMAT) throw new Error('這不是本頁匯出的模型檔（format 不符）。');
+  if (o.version !== 1) throw new Error(`不支援的模型檔版本 ${String(o.version)}。`);
+  if (!isMaterial(o.material)) throw new Error('模型檔內容不完整或數值無效。');
   return { ...o.material, id: newId() };
 }

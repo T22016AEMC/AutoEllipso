@@ -3,7 +3,7 @@ import {createBlankProject} from './defaultProjects';
 import {withSubstrateOxide} from '../solver/substrateOxide';
 import {NATIVE_OXIDE_MATERIAL} from '../optics/oxideMaterials';
 const userSubstrate=(substrate:EllipsometryProject['substrate'])=>({...withSubstrateOxide(substrate,1,true,NATIVE_OXIDE_MATERIAL),oxide:{enabled:true,thicknessNm:1,material:NATIVE_OXIDE_MATERIAL,fit:false,minNm:0,maxNm:10}});
-const templateProjectNames=new Set(['新增橢偏擬合專案','100 nm SiO2 / Si 晶圓 (70° 入射角)','100 nm SiO2 / Si 晶圓 (多角度 65°/70°/75° 全域擬合)','35 nm TiO2 / Si 晶圓 (Tauc-Lorentz, 雙角度 65°/75°)']);
+const templateProjectNames=new Set(['新增橢偏擬合專案','未命名專案','100 nm SiO2 / Si 晶圓 (70° 入射角)','100 nm SiO2 / Si 晶圓 (多角度 65°/70°/75° 全域擬合)','35 nm TiO2 / Si 晶圓 (Tauc-Lorentz, 雙角度 65°/75°)']);
 const filenameStem=(filename:string)=>filename.split(/[\\/]/).pop()!.replace(/\.[^.]+$/,'');
 
 /** UI-only defaults; engine, benchmarks and imported JSON keep their existing semantics. */

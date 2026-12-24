@@ -9,7 +9,7 @@ import { SemilabState } from './state';
 import { PhaseType } from './types';
 
 type TabId = 'ba' | 'fit' | 'material';
-const TABS: { id: TabId; label: string }[] = [{ id: 'ba', label: '前 → 後' }, { id: 'fit', label: 'Ψ/Δ 擬合' }, { id: 'material', label: '材料管理' }];
+const TABS: { id: TabId; label: string }[] = [{ id: 'ba', label: '膜厚校正' }, { id: 'fit', label: 'Ψ/Δ 擬合' }, { id: 'material', label: '校正模型管理' }];
 const ACTIVE_KEY = 'autoellipso.semilab.activeMaterial';
 
 export default function SemilabPage() {
@@ -39,9 +39,9 @@ export default function SemilabPage() {
       <div className="sl-tabs" role="tablist" aria-label="功能">
         {TABS.map(t => <button key={t.id} role="tab" id={`sl-tab-${t.id}`} aria-selected={tab === t.id} onClick={() => setTab(t.id)}>{t.label}</button>)}
       </div>
-      <div hidden={tab !== 'ba'} role="tabpanel" aria-label="前 → 後"><BeforeAfterTab materials={materials} activeId={active?.id ?? null} onActive={setActiveId} onChange={change} /></div>
+      <div hidden={tab !== 'ba'} role="tabpanel" aria-label="膜厚校正"><BeforeAfterTab materials={materials} activeId={active?.id ?? null} onActive={setActiveId} onChange={change} /></div>
       <div hidden={tab !== 'fit'} role="tabpanel" aria-label="Ψ/Δ 擬合"><PsiDeltaTab onSites={(sites, shared) => setFit({ sites, phaseType: shared.phase.type })} /></div>
-      <div hidden={tab !== 'material'} role="tabpanel" aria-label="材料管理"><MaterialTab materials={materials} activeId={active?.id ?? null} storageFailed={storageFailed} onActive={setActiveId} onChange={change} fitSites={fit.sites} fitPhaseType={fit.phaseType} /></div>
+      <div hidden={tab !== 'material'} role="tabpanel" aria-label="校正模型管理"><MaterialTab materials={materials} activeId={active?.id ?? null} storageFailed={storageFailed} onActive={setActiveId} onChange={change} fitSites={fit.sites} fitPhaseType={fit.phaseType} /></div>
     </div>
   );
 }

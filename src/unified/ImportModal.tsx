@@ -41,7 +41,7 @@ export function ImportModal({ open, onClose, onImported, initialFile }: { open: 
   return (
     <div className="ui1-surface ui1-modal fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4" role="dialog" aria-label="匯入量測資料" data-testid="import-modal">
       <div className="sl-card" style={{ width: 'min(760px, 100%)', maxHeight: '92vh', overflow: 'auto', margin: 0 }}>
-        <div className="sl-result-head"><h2>匯入 Ψ/Δ 量測資料</h2><button onClick={onClose} aria-label="關閉">✕</button></div>
+        <div className="sl-result-head" style={{ flexWrap: 'nowrap' }}><h2>匯入 Ψ/Δ 量測資料</h2><button onClick={onClose} aria-label="關閉" data-testid="import-close" style={{ marginLeft: 'auto' }}>✕</button></div>
         <DropZone title="拖放 Ψ/Δ 檔到這裡，或點選" hint="CompleteEASE .SE、直式 CSV（波長、AOI、Ψ、Δ）、橫式 CSV（Psi 65.00、Delta 65.00…）；nm、µm 或 eV" testId="af-drop" accept=".se,.SE,.csv,.txt,.dat" onFiles={onFiles} />
         {data && info && <div className="uf-fileinfo" data-testid="af-fileinfo">
           <b>{data.fileName}</b>：{data.format === 'se' ? 'CompleteEASE .SE' : data.format === 'horizontal' ? '橫式表格' : '直式表格'}；

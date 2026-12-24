@@ -1,7 +1,8 @@
 @import "tailwindcss";
 
-:root {color-scheme:dark;}
+:root {color-scheme:light;}
 html,body,#root{margin:0;min-height:100%;width:100%;}
+html,body{background:#F3F6F7;}
 *{box-sizing:border-box;}
 .app-shell{height:100dvh;}
 .workspace,.visualizer-panel{min-width:0;}

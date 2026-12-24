@@ -7,8 +7,8 @@ import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { ImportNeedsMapping } from '../autofit/importData';
 import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
-import { MODEL_LABEL } from '../autofit/layerModels';
-import { AutofitResult, ThicknessScan } from '../autofit/types';
+import { MODEL_LABEL, isOscModel, oscCountOf } from '../autofit/layerModels';
+import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
 import { angleColor } from './anglePalette';
@@ -49,7 +49,50 @@ export interface ScanView {
   onGoRange: () => void;
 }
 
-export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null }) {
+/** 「擬合參數」: read-only table of the fitted parameters, one oscillator per row; values on a limit are marked. 編輯參數 / 到手動擬合調整 sit here. */
+function FitParams({ r, onEdit, toManual, stale }: { r: AutofitResult; onEdit?: () => void; toManual?: ToManual; stale?: boolean }) {
+  const fits = (r.layerFits ?? []).filter(f => f.params.length);
+  const cell = (q: { value: number; min: number; max: number; fit: boolean } | undefined, d = 4) => {
+    if (!q) return <td />;
+    const b = q.fit ? onBound(q.value, q.min, q.max) : null;
+    return <td className={`${b ? 'uf-atbound' : ''}${q.fit ? '' : ' uf-notfit'}`} title={b ? `停在${b === 'min' ? '下限' : '上限'}` : q.fit ? undefined : '固定（不擬合）'}>{fmt(q.value, d)}{b ? (b === 'min' ? ' ↓' : ' ↑') : ''}</td>;
+  };
+  return (
+    <div className="uf-fitparams" data-testid="af-param-tables">
+      <div className="uf-fitparams-head">
+        <div className="sl-step-title" style={{ margin: 0 }}>擬合參數{stale ? '（結果未更新，請重新擬合）' : ''}</div>
+        <span className="uf-fitparams-actions">
+          {onEdit && <button type="button" data-testid="af-edit-params" onClick={onEdit}>編輯參數</button>}
+          {toManual && <button type="button" data-testid="af-to-manual" disabled={toManual.disabled} title={toManual.disabled ? toManual.reason : '把這個結果送到手動擬合頁，接著手動調整'} onClick={toManual.go}>到手動擬合調整</button>}
+        </span>
+      </div>
+      {toManual?.disabled && <div className="sl-muted" style={{ fontSize: 11 }} data-testid="af-to-manual-why">「到手動擬合調整」不能用：{toManual.reason}</div>}
+      {fits.map((f, i) => {
+        const osc = isOscModel(f.model), kind = f.model;
+        const get = (id: string) => f.params.find(q => q.id === id);
+        const n = osc ? oscCountOf(kind as OscKindName, f.params) : 0;
+        const tc = kind === 'tauc-lorentz';
+        return (
+          <details key={i} open={i === 0} className="uf-fitparams-layer">
+            <summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {fmt(f.thicknessNm, 2)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
+            {osc ? <>
+              <table className="sl-table uf-fitparams-table" data-testid="af-param-common"><thead><tr><th>ε∞</th><th>UV 極點 振幅</th><th>UV 極點 能量 (eV)</th><th>IR 極點 振幅</th></tr></thead>
+                <tbody><tr>{cell(get('eps_inf'))}{cell(get('uv_amp'))}{cell(get('uv_e'))}{cell(get('ir_amp'))}</tr></tbody></table>
+              <table className="sl-table uf-fitparams-table" data-testid="af-osc-table"><thead><tr><th>#</th><th>振幅</th><th>中心能量 (eV)</th><th>寬度 (eV)</th>{tc && <th>Eg (eV)</th>}</tr></thead>
+                <tbody>{Array.from({ length: n }, (_, j) => <tr key={j} data-testid="af-osc-row"><td>{j + 1}</td>{cell(get(`A${j + 1}`))}{cell(get(`E${j + 1}`))}{cell(get(tc ? `C${j + 1}` : `W${j + 1}`))}{tc && cell(get(`Eg${j + 1}`))}</tr>)}</tbody></table>
+            </> : <table className="sl-table uf-fitparams-table"><thead><tr><th>參數</th><th>值</th><th>下限</th><th>上限</th><th>擬合</th></tr></thead>
+              <tbody>{f.params.map(q => { const b = q.fit ? onBound(q.value, q.min, q.max) : null; return <tr key={q.id} data-testid="af-param-row"><td>{q.name ?? q.id}</td>{cell(q, 5)}<td>{fmt(q.min, 4)}</td><td>{fmt(q.max, 4)}</td><td>{q.fit ? '開' : '關'}{b ? `（停在${b === 'min' ? '下限' : '上限'}）` : ''}</td></tr>; })}</tbody></table>}
+          </details>
+        );
+      })}
+      <div className="sl-muted" style={{ fontSize: 11 }}>↓ ↑ ＝ 停在下限／上限，數值可能受限制；灰字＝固定、沒有擬合。</div>
+    </div>
+  );
+}
+
+export interface ToManual { disabled: boolean; reason: string; go: () => void }
+
+export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView, onEditParams, toManual }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null; onEditParams?: () => void; toManual?: ToManual }) {
   const st = full.stack;
   const [solLocal, setSolLocal] = useState(0);
   const sol = solProp ?? solLocal;   // AutoPage keeps the candidate so the right-hand charts follow it
@@ -125,21 +168,13 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           <tbody>{st.solutions.map((c, i) => { const p = peaksByHeight(c.peaks)[0]; return <tr key={i} className={i === sol ? 'sl-row-active' : ''} style={{ cursor: 'pointer' }} onClick={() => setSol(i)} data-testid="af-candidate">
             <td>{i + 1}</td>{c.layers.map((l, j) => <td key={j}>{fmt(l.thicknessNm, 2)}</td>)}<td>{fmt(c.mse, 3)}</td><td>{p ? `${fmt(p.wavelengthNm, 1)} nm／${fmt(p.k, 4)}` : '無'}</td></tr>; })}</tbody></table>
       </div>}
-      {go && <div style={{ marginTop: 10 }} data-testid="af-oscillators">
-        <div className="sl-step-title">振子表（{OSC_KIND_LABEL[go.kind]}）</div>
-        <table className="sl-table"><thead><tr><th>#</th><th>振幅</th><th>中心能量 (eV)</th><th>寬度 (eV)</th>{go.kind === 'tauc-lorentz' && <th>Eg (eV)</th>}</tr></thead>
-          <tbody>{go.oscillators.map((o, i) => <tr key={i}><td>{i + 1}</td><td>{fmt(o.amp, 4)}</td><td>{fmt(o.energyEv, 3)}</td><td>{fmt(o.widthEv, 3)}</td>{go.kind === 'tauc-lorentz' && <td>{fmt(o.egEv ?? NaN, 3)}</td>}</tr>)}</tbody></table>
-        <div className="sl-muted" style={{ fontSize: 12, marginTop: 4 }}>ε∞ {fmt(go.poles.epsInf, 3)}；UV 極點 {fmt(go.poles.uvAmp, 3)} @ {fmt(go.poles.uvEnergyEv, 3)} eV；IR 極點 {fmt(go.poles.irAmp, 4)}。每加一個振子的 MSE：{go.steps.map(s => `${s.count} 個 ${fmt(s.mse, 2)}`).join('、')}</div>
-      </div>}
+      {full.layerFits?.some(f => f.params.length) && <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} />}
+      <details className="uf-explain" data-testid="af-explain"><summary>計算說明</summary>
+      {go && <div className="sl-muted" style={{ fontSize: 12, marginTop: 4 }} data-testid="af-genosc-steps">每加一個振子的 MSE：{go.steps.map(s => `${s.count} 個 ${fmt(s.mse, 2)}`).join('、')}</div>}
       {full.kkSpline && <div className="sl-muted" style={{ marginTop: 8, fontSize: 12 }} data-testid="af-kk">B-spline（KK 開）：{full.kkSpline.userSpacing ? `你指定的節點間距 ${full.kkSpline.chosenEv} eV` : `試了 ${full.kkSpline.tried.map(t => `${t.nodeSpacingEv} eV（MSE ${fmt(t.mse, 2)}）`).join('、')}，採用 ${full.kkSpline.chosenEv} eV（MSE 最低）`}；不開 KK 的 B-spline：膜厚 {fmt(full.kkSpline.plain.thicknessNm, 2)} nm、MSE {fmt(full.kkSpline.plain.mse, 2)}。</div>}
       {full.options.nodeSpacingEv != null && full.warnings.some(w => w.code === 'mse') && <div className="sl-warnbox" role="alert" data-testid="af-spacing-hint">你指定了 B-spline 節點間距 {full.options.nodeSpacingEv} eV，MSE 偏高。建議在「擬合設定」把節點間距改回「自動」再試。</div>}
-      {full.layerFits?.some(f => f.params.length) && !go && <div style={{ marginTop: 10 }} data-testid="af-param-tables">
-        <div className="sl-step-title">擬合後的參數（已寫回左邊的參數表）</div>
-        {full.layerFits.map((f, i) => f.params.length ? <details key={i} open={i === 0}><summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {fmt(f.thicknessNm, 2)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
-          <table className="sl-table"><thead><tr><th>參數</th><th>值</th><th>下限</th><th>上限</th><th>擬合</th><th></th></tr></thead>
-            <tbody>{f.params.map(q => { const b = q.fit ? onBound(q.value, q.min, q.max) : null; return <tr key={q.id} data-testid="af-param-row"><td>{q.name ?? q.id}</td><td>{fmt(q.value, 5)}</td><td>{fmt(q.min, 4)}</td><td>{fmt(q.max, 4)}</td><td>{q.fit ? '開' : '關'}</td><td style={b ? { color: 'var(--warn)' } : undefined}>{b ? (b === 'min' ? '停在下限' : '停在上限') : ''}</td></tr>; })}</tbody></table></details> : null)}
-      </div>}
       {r.notes.length > 0 && <ul className="sl-notes">{r.notes.map((n, i) => <li key={i} className="sl-muted">ℹ {n}</li>)}</ul>}
+      </details>
       {st && <div className="sl-buttons" style={{ marginTop: 8 }} role="group" aria-label="n、k 顯示哪一層">n、k 顯示：
         {st.solutions[sol].layers.map((l, i) => <button key={i} data-testid="af-nk-layer" aria-pressed={i === layerShown} className={i === layerShown ? 'primary' : ''} onClick={() => setLayerShown(i)}>第 {i + 1} 層 {l.name}</button>)}</div>}
       {scanView && <div style={{ marginTop: 10 }} data-testid="af-scan">

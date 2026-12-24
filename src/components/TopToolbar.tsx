@@ -74,6 +74,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const downloadList = autoPage?.downloads ?? manualPage?.downloads;
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
+  const [showAbout, setShowAbout] = React.useState(false);
   const [showAdvancedMenu, setShowAdvancedMenu] = React.useState(false);
   const isAggressive = (project.fittingConfig.fittingStrategy ?? 'aggressive') === 'aggressive';
 
@@ -84,7 +85,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         <div className="flex items-center space-x-2">
           <div className="brand">
             {!manualOnly && !autoPage && !manualPage && <h1><img src="/logo/autoellipso-logo.png" alt="AutoEllipso" className="brand-logo" /></h1>}
-            <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>
+            {!autoPage && !manualPage && <p className="brand-version">V{APP_VERSION} · {BUILD_COMMIT.slice(0,7)}</p>}
             <div className="brand-transfer-actions flex items-center space-x-1">
           <button
             id="btn-import-csv"
@@ -360,6 +361,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <BookOpen className="w-3.5 h-3.5 text-slate-400" />
           <span>光學資料庫</span>
         </button>
+        {(autoPage || manualPage) && <button id="btn-about" type="button" onClick={() => setShowAbout(true)} className="px-2.5 py-1.5 rounded text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700/80 flex items-center space-x-1 transition-colors" title="版本與說明"><span>關於</span></button>}
+        {showAbout && <div className="ui1-surface ui1-modal fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="關於" data-testid="about-modal">
+          <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-sm overflow-hidden">
+            <div className="px-5 py-3 border-b border-slate-700 flex items-center justify-between"><h2 className="text-sm font-bold text-slate-100">關於 AutoEllipso</h2>
+              <button type="button" onClick={() => setShowAbout(false)} aria-label="關閉" className="text-slate-400 hover:text-white p-1 rounded text-sm">✕</button></div>
+            <div className="p-5 text-xs text-slate-200 space-y-2">
+              <div data-testid="about-version">版本：V{APP_VERSION}（{BUILD_COMMIT.slice(0, 7)}）</div>
+              <div className="text-slate-400">橢偏光譜（Ψ/Δ）的自動擬合、手動擬合，以及 Semilab 膜厚校正。資料只在本分頁記憶體；未儲存、不上傳。</div>
+            </div>
+            <div className="px-5 py-3 border-t border-slate-700 flex justify-end"><button type="button" onClick={() => setShowAbout(false)} className="px-4 py-1.5 rounded bg-cyan-600 text-white text-xs font-semibold">關閉</button></div>
+          </div>
+        </div>}
 
         {/* 進階 menu: the unit-test entry lives here (function unchanged).
             The trigger keeps the id "btn-unit-tests" (last toolbar item) so toolbar layout checks still find it. */}

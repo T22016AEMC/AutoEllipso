@@ -14,14 +14,14 @@ import { MeasuredData, MeasuredPoint } from './types';
 export type FileKind = 'efit' | 'prefit' | 'efitNk' | 'nkTable' | 'psiDelta' | 'numeric' | 'materialJson' | 'stateJson' | 'image' | 'unknown';
 
 export const FILE_KIND_LABEL: Record<FileKind, string> = {
-  efit: 'SEA 擬合結果 E-FIT（「後」）',
-  prefit: '機台匯出的「前」CSV',
+  efit: 'SEA 擬合結果 E-FIT（SEA 重新擬合值（Refit））',
+  prefit: '機台匯出的機台量測值（Recipe）CSV',
   efitNk: 'E-FIT-NK（n/k）檔',
   nkTable: 'n/k 檔（波長、n、k）',
   psiDelta: 'Ψ/Δ 量測檔',
   numeric: '沒有可辨識標題的數值表',
-  materialJson: '本頁匯出的材料檔',
-  stateJson: 'JSON 檔（不是本頁的材料檔）',
+  materialJson: '本頁匯出的模型檔',
+  stateJson: 'JSON 檔（不是本頁的模型檔）',
   image: '圖片',
   unknown: '無法辨識的檔案',
 };
@@ -29,12 +29,12 @@ export const FILE_KIND_LABEL: Record<FileKind, string> = {
 /** What each import expects, as said in the wrong-file message ("請改用 …"). */
 export const EXPECTED_LABEL: Record<'efit' | 'prefit' | 'psiDelta' | 'nk' | 'materialJson' | 'image' | 'beforeAfter', string> = {
   efit: 'E-FIT.csv（SEA 擬合結果，檔名通常以 -E-FIT.csv 結尾）',
-  prefit: '機台匯出的「前」CSV（含 Thickness [nm]、Goodness Of Fit 欄）',
+  prefit: '機台匯出的機台量測值（Recipe）CSV（含 Thickness [nm]、Goodness Of Fit 欄）',
   psiDelta: 'Ψ/Δ 量測檔（CSV：波長或能量、Ψ、Δ，可有 AOI、site 欄）',
   nk: 'n/k 檔（波長、n、k）',
-  materialJson: '本頁「匯出材料檔」存下的 .json',
+  materialJson: '本頁「匯出模型檔」存下的 .json',
   image: 'SEA 畫面截圖（PNG／JPG）',
-  beforeAfter: '「前」（機台 CSV）與「後」（-E-FIT.csv）兩個檔',
+  beforeAfter: '機台量測值（Recipe）（機台 CSV）與 SEA 重新擬合值（Refit）（-E-FIT.csv）兩個檔',
 };
 
 export interface Classified { kind: FileKind; detail: string; sea?: SeaFitFile; seaError?: string }
@@ -201,9 +201,9 @@ export const describeColumns = (c: PsiColumns, header: string[]): string => {
 // ───────────── material wizard: 前 / 後 in any order ─────────────
 export interface BeforeAfterPair { pre: { name: string; file: SeaFitFile }; post: { name: string; file: SeaFitFile } }
 
-/** Two files dropped together: whichever is the machine pre-fit is 「前」, whichever is the E-FIT is 「後」, whatever the order. */
+/** Two files dropped together: whichever is the machine pre-fit is 機台量測值（Recipe）, whichever is the E-FIT is SEA 重新擬合值（Refit）, whatever the order. */
 export function pairBeforeAfter(files: readonly { name: string; text: string }[]): BeforeAfterPair {
-  if (files.length !== 2) throw new Error(`需要 2 個檔（「前」與「後」），目前是 ${files.length} 個。`);
+  if (files.length !== 2) throw new Error(`需要 2 個檔（機台量測值（Recipe）與 SEA 重新擬合值（Refit）），目前是 ${files.length} 個。`);
   const c = files.map(f => ({ f, c: classifyFile(f.name, f.text) }));
   for (const x of c) {
     const wrong = wrongFileMessage(x.c, 'beforeAfter');
@@ -213,12 +213,12 @@ export function pairBeforeAfter(files: readonly { name: string; text: string }[]
   const pre = c.filter(x => x.c.kind === 'prefit'), post = c.filter(x => x.c.kind === 'efit');
   if (pre.length !== 1 || post.length !== 1) {
     const both = c[0].c.kind;
-    throw new Error(`兩個檔都是${FILE_KIND_LABEL[both]}；需要一個「前」（${EXPECTED_LABEL.prefit}）和一個「後」（${EXPECTED_LABEL.efit}）。`);
+    throw new Error(`兩個檔都是${FILE_KIND_LABEL[both]}；需要一個機台量測值（Recipe）（${EXPECTED_LABEL.prefit}）和一個SEA 重新擬合值（Refit）（${EXPECTED_LABEL.efit}）。`);
   }
   return { pre: { name: pre[0].f.name, file: pre[0].c.sea! }, post: { name: post[0].f.name, file: post[0].c.sea! } };
 }
 
-/** Default set name when the optional name is left empty: the shared part of the two file names (or the 「後」 file name). */
+/** Default set name when the optional name is left empty: the shared part of the two file names (or the SEA 重新擬合值（Refit） file name). */
 export function defaultSetName(preName: string, postName: string): string {
   const strip = (s: string) => s.replace(/\.(csv|txt)$/i, '').replace(/[-_ ]?E-FIT$/i, '');
   const a = strip(preName), b = strip(postName);

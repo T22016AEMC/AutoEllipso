@@ -1,5 +1,5 @@
 /**
- * 材料（material）: pairs of SEA "before" (prefit.csv, the instrument's pre-fit) and "after" (E-FIT.csv, SEA's fit) for the same wafer,
+ * 校正模型（material）: pairs of SEA "before" (prefit.csv, the instrument's pre-fit) and "after" (E-FIT.csv, SEA's fit) for the same wafer,
  * and the ESTIMATE of an "after" from a new "before". An estimate is NOT a fit: nothing here looks at a measured Ψ/Δ curve.
  *
  *  - thickness: quadratic least squares (regression.ts) of the post-fit thickness on the three pre-fit columns thickness, Eps_inf and
@@ -65,8 +65,8 @@ export function preValuesOf(s: SeaSite): PreValues | null {
 }
 
 export function buildSet(pre: SeaFitFile, post: SeaFitFile, label: string, preFile: string, postFile: string, source: 'sea' | 'program' = 'sea'): SetBuild {
-  if (pre.format !== 'prefit') throw new Error('「前」必須是機台匯出的 prefit CSV（含 Thickness [nm]、Goodness Of Fit 欄）。');
-  if (post.format !== 'E-FIT') throw new Error('「後」必須是 SEA 的 E-FIT CSV。');
+  if (pre.format !== 'prefit') throw new Error('機台量測值（Recipe）必須是機台匯出的 prefit CSV（含 Thickness [nm]、Goodness Of Fit 欄）。');
+  if (post.format !== 'E-FIT') throw new Error('SEA 重新擬合值（Refit）必須是 SEA 的 E-FIT CSV。');
   const unmatchedPre: SetBuild['unmatchedPre'] = [], unmatchedPost: SetBuild['unmatchedPost'] = [];
   const used = new Set<number>(), points: MaterialPoint[] = [];
   pre.sites.forEach(p => {
@@ -79,16 +79,16 @@ export function buildSet(pre: SeaFitFile, post: SeaFitFile, label: string, preFi
       const dx = Math.abs(q.x - p.x!), dy = Math.abs(q.y - p.y!);
       if (dx <= XY_TOLERANCE_MM && dy <= XY_TOLERANCE_MM && dx + dy < bd) { bd = dx + dy; best = j; }
     });
-    if (best < 0) { unmatchedPre.push({ no: p.index, x: p.x, y: p.y, why: '「後」裡沒有 X、Y 相同（0.01 mm 內）的點' }); return; }
+    if (best < 0) { unmatchedPre.push({ no: p.index, x: p.x, y: p.y, why: 'SEA 重新擬合值（Refit）裡沒有 X、Y 相同（0.01 mm 內）的點' }); return; }
     const q = post.sites[best], l2 = l2Of(q);
-    if (!l2 || !Number.isFinite(q.epsInf) || !Number.isFinite(q.thicknessNm)) { unmatchedPre.push({ no: p.index, x: p.x, y: p.y, why: '「後」缺少 Lorentz[2] 或 Eps_inf 或膜厚' }); return; }
+    if (!l2 || !Number.isFinite(q.epsInf) || !Number.isFinite(q.thicknessNm)) { unmatchedPre.push({ no: p.index, x: p.x, y: p.y, why: 'SEA 重新擬合值（Refit）缺少 Lorentz[2] 或 Eps_inf 或膜厚' }); return; }
     used.add(best);
     points.push({
       no: p.index, x: p.x, y: p.y, z: p.z, pre: pv,
       post: { thicknessNm: q.thicknessNm, epsInf: q.epsInf, l2E0: l2.values.E0, l2G: l2.values.G, aoiShiftDeg: q.aoiShiftDeg },
     });
   });
-  post.sites.forEach((q, j) => { if (!used.has(j)) unmatchedPost.push({ no: q.index, x: q.x, y: q.y, why: '「前」裡沒有對應的點' }); });
+  post.sites.forEach((q, j) => { if (!used.has(j)) unmatchedPost.push({ no: q.index, x: q.x, y: q.y, why: '機台量測值（Recipe）裡沒有對應的點' }); });
   return {
     set: { id: newId(), label, source, addedAt: new Date().toISOString(), preFile, postFile, points },
     oscillators: oscOf(pre.sites[0]), aoiDeg: pre.sites.find(s => s.aoiDeg !== null)?.aoiDeg ?? null,
@@ -105,16 +105,16 @@ const oscName = (o: { type: string; index: number }) => `${o.type}[${o.index}]`;
 /** Differences between a "before" site and the material's fixed part; empty = consistent. */
 export function preDifferences(ref: { aoiDeg: number | null; oscillators: MaterialOsc[] }, site: SeaSite): string[] {
   const out: string[] = [];
-  if (ref.aoiDeg === null || site.aoiDeg === null) out.push('入射角：「前」沒有 Incidence Angle 欄，無法確認');
-  else if (!same(ref.aoiDeg, site.aoiDeg)) out.push(`入射角：材料 ${ref.aoiDeg}°，這點 ${site.aoiDeg}°`);
+  if (ref.aoiDeg === null || site.aoiDeg === null) out.push('入射角：機台量測值（Recipe）沒有 Incidence Angle 欄，無法確認');
+  else if (!same(ref.aoiDeg, site.aoiDeg)) out.push(`入射角：校正模型 ${ref.aoiDeg}°，這點 ${site.aoiDeg}°`);
   const a = ref.oscillators, b = oscOf(site);
-  if (a.length !== b.length) out.push(`振子數量：材料 ${a.length}，這點 ${b.length}`);
+  if (a.length !== b.length) out.push(`振子數量：校正模型 ${a.length}，這點 ${b.length}`);
   for (const o of a) {
     const t = b.find(x => x.type === o.type && x.index === o.index);
     if (!t) { out.push(`${oscName(o)}：這點沒有此振子`); continue; }
     for (const k of Object.keys(o.values)) {
       if (!(k in t.values)) out.push(`${oscName(o)} ${k}：這點沒有此參數`);
-      else if (!same(o.values[k], t.values[k])) out.push(`${oscName(o)} ${k === 'G' ? 'Γ' : k}：材料 ${o.values[k]}，這點 ${t.values[k]}`);
+      else if (!same(o.values[k], t.values[k])) out.push(`${oscName(o)} ${k === 'G' ? 'Γ' : k}：校正模型 ${o.values[k]}，這點 ${t.values[k]}`);
     }
   }
   return out;
@@ -180,15 +180,15 @@ export interface Estimator {
 export function buildEstimator(m: Material, opts: EstimatorOptions = {}): Estimator {
   const refs = allPoints(m).filter(r => !opts.exclude?.(r));
   const points = refs.map(r => r.point);
-  if (points.length === 0) throw new Error('材料裡沒有可用的點。');
+  if (points.length === 0) throw new Error('校正模型裡沒有可用的點。');
   const minPoints = opts.minPoints ?? MIN_POINTS_FOR_THICKNESS;
   let reg: Regression | null = null, looRmse: number | null = null, reason: string | null = opts.thicknessDisabledReason ?? null;
-  if (!reason && points.length < minPoints) reason = `材料只有 ${points.length} 個點，少於 ${minPoints} 點，不換算膜厚（只給 n/k）。`;
+  if (!reason && points.length < minPoints) reason = `校正模型只有 ${points.length} 個點，少於 ${minPoints} 點，不校正膜厚（只給 n/k）。`;
   if (!reason) {
     reg = fitRegression(points.map(p => preVec(p.pre)), points.map(p => p.post.thicknessNm));
-    if (!reg) reason = '材料的點數或變化不足以做二次迴歸，不換算膜厚。';
+    if (!reg) reason = '校正模型的點數或變化不足以做二次迴歸，不校正膜厚。';
     else looRmse = leaveOnePointOut(points)?.rmse ?? null;
-    if (reg && looRmse === null) reason = '無法計算留一法誤差，不換算膜厚。';
+    if (reg && looRmse === null) reason = '無法計算逐點交叉驗證誤差，不校正膜厚。';
   }
   const shifts = points.map(p => p.post.aoiShiftDeg).filter((v): v is number => v !== null && Number.isFinite(v));
   return {
@@ -281,20 +281,20 @@ function estimateOne(m: Material, est: Estimator, s: SeaSite, pre: PreValues, in
   if (pre.gof > MACHINE_FIT_GOF && l2) {
     // the instrument fitted it: file values, no estimate
     const params = paramsFor(m, { thicknessNm: pre.thicknessNm, epsInf: pre.epsInf, aoiShiftDeg: pre.aoiShiftRaw, l2E0: l2.values.E0, l2G: l2.values.G }, { thicknessNm: 0, epsInf: 1, aoiShiftDeg: 0 });
-    return { ...common, status: 'machine', thicknessNm: pre.thicknessNm, halfWidthNm: null, reasons: [`Goodness Of Fit = ${pre.gof.toPrecision(4)} > ${MACHINE_FIT_GOF}：機台已擬合成功，直接使用檔案的數值，不換算。`], params, sigma2: null, ...nkOf(params) };
+    return { ...common, status: 'machine', thicknessNm: pre.thicknessNm, halfWidthNm: null, reasons: [`Goodness Of Fit = ${pre.gof.toPrecision(4)} > ${MACHINE_FIT_GOF}：機台已擬合成功，直接使用檔案的數值，不校正。`], params, sigma2: null, ...nkOf(params) };
   }
   const aoiShift = est.mean.aoiShift;
   const nkParams = paramsFor(m, { thicknessNm: 0, epsInf: est.mean.epsInf, aoiShiftDeg: aoiShift, l2E0: est.mean.l2E0, l2G: est.mean.l2G }, { thicknessNm: 0, epsInf: 1, aoiShiftDeg: 0 });
   const sigma = (d: number | null) => ({ thickness: d, l2E0: 2 * est.sd.l2E0, l2G: 2 * est.sd.l2G, epsInf: 2 * est.sd.epsInf });
-  if (!est.reg || est.thicknessReason) return { ...common, status: 'nk-only', thicknessNm: null, halfWidthNm: null, reasons: [est.thicknessReason ?? '不換算膜厚'], params: nkParams, sigma2: null, ...nkOf(nkParams) };
+  if (!est.reg || est.thicknessReason) return { ...common, status: 'nk-only', thicknessNm: null, halfWidthNm: null, reasons: [est.thicknessReason ?? '不校正膜厚'], params: nkParams, sigma2: null, ...nkOf(nkParams) };
   const pr = predictRegression(est.reg, preVec(pre));
   const reasons: string[] = [];
   if (est.rangeCheck) {
     const names = ['膜厚', 'Eps_inf', 'AOI Shift'];
-    if (pr.outOfRange.length) reasons.push(`「前」的${pr.outOfRange.map(j => names[j]).join('、')}超出材料的最小～最大值`);
-    if (pr.leverageTooHigh) reasons.push(`槓桿值 ${pr.leverage.toFixed(3)} 大於材料各點的最大值 ${est.reg.maxLeverage.toFixed(3)}`);
+    if (pr.outOfRange.length) reasons.push(`機台量測值（Recipe）的${pr.outOfRange.map(j => names[j]).join('、')}超出校正模型的最小～最大值`);
+    if (pr.leverageTooHigh) reasons.push(`槓桿值 ${pr.leverage.toFixed(3)} 大於校正模型各點的最大值 ${est.reg.maxLeverage.toFixed(3)}`);
   }
-  if (reasons.length) return { ...common, status: 'out-of-range', thicknessNm: null, halfWidthNm: null, reasons: ['超出範圍，需用 SEA 擬合：' + reasons.join('；')], params: nkParams, sigma2: null, ...nkOf(nkParams) };
+  if (reasons.length) return { ...common, status: 'out-of-range', thicknessNm: null, halfWidthNm: null, reasons: ['超出校正範圍，需以 SEA 重新擬合：' + reasons.join('；')], params: nkParams, sigma2: null, ...nkOf(nkParams) };
   const half = Math.max(pr.interval95, 2 * (est.looRmse ?? 0));
   const params = { ...nkParams, thicknessNm: pr.y };
   return { ...common, status: 'estimated', thicknessNm: pr.y, halfWidthNm: half, reasons: [], params, sigma2: sigma(half), ...nkOf(params) };
@@ -338,7 +338,7 @@ export function materialAccuracy(m: Material, minPoints = MIN_POINTS_FOR_THICKNE
   const pts = allPoints(m).map(r => r.point);
   const post = pts.map(p => p.post.thicknessNm);
   const acc: Accuracy = { sets: m.sets.length, points: pts.length, thicknessRangeNm: post.length ? [Math.min(...post), Math.max(...post)] : null, point: null, sheets: null, thicknessEnabled: true, reason: null };
-  if (pts.length < minPoints) { acc.thicknessEnabled = false; acc.reason = `材料只有 ${pts.length} 個點，少於 ${minPoints} 點，不換算膜厚（只給 n/k）。`; return acc; }
+  if (pts.length < minPoints) { acc.thicknessEnabled = false; acc.reason = `校正模型只有 ${pts.length} 個點，少於 ${minPoints} 點，不校正膜厚（只給 n/k）。`; return acc; }
   acc.point = leaveOnePointOut(pts);
   if (m.sets.length >= 2) {
     const per: SheetResult[] = [];
@@ -360,7 +360,7 @@ export function materialAccuracy(m: Material, minPoints = MIN_POINTS_FOR_THICKNE
     }
     if (per.length) {
       acc.sheets = { rmse: Math.sqrt(se / n), max: mx, baselineRmse: Math.sqrt(bse / n), perSheet: per };
-      if (acc.sheets.rmse > acc.sheets.baselineRmse) { acc.thicknessEnabled = false; acc.reason = `換片（每次拿掉一整片）的誤差 RMSE ${acc.sheets.rmse.toFixed(2)} nm 比直接猜其他片的平均（${acc.sheets.baselineRmse.toFixed(2)} nm）還大：此材料的膜厚換算不可靠，已停用。`; }
+      if (acc.sheets.rmse > acc.sheets.baselineRmse) { acc.thicknessEnabled = false; acc.reason = `逐片交叉驗證的誤差 RMSE ${acc.sheets.rmse.toFixed(2)} nm 比基準誤差（以其他片平均預測）（${acc.sheets.baselineRmse.toFixed(2)} nm）還大：此校正模型的膜厚校正不可靠，已停用。`; }
     }
   }
   return acc;
@@ -390,7 +390,7 @@ export function previewAddition(m: Material, pre: SeaFitFile, build: SetBuild): 
 }
 
 export function newMaterial(name: string, b: SetBuild): Material {
-  if (b.aoiDeg === null) throw new Error('「前」沒有 Incidence Angle 欄，無法建立材料。');
+  if (b.aoiDeg === null) throw new Error('機台量測值（Recipe）沒有 Incidence Angle 欄，無法建立校正模型。');
   return { id: newId(), name, aoiDeg: b.aoiDeg, phaseDescription: b.phaseDescription, oscillators: b.oscillators, substrate: b.substrate, measureBase: b.measureBase, sets: [b.set] };
 }
 
@@ -411,12 +411,12 @@ export function compactRanges(nums: readonly number[]): string {
  */
 export function fitStructureDifferences(phaseType: PhaseType, sites: readonly SiteState[], ref: { oscillators: MaterialOsc[] }, typeLabel: (t: PhaseType) => string = t => t): string[] {
   const want = ref.oscillators.map(o => oscName(o)).join('＋');
-  if (phaseType !== 'dispersion') return [`模型類型不同：Ψ/Δ 擬合用的是「${typeLabel(phaseType)}」，材料是 SEA 的色散公式（${want}），不能混在同一個材料。`];
+  if (phaseType !== 'dispersion') return [`模型類型不同：Ψ/Δ 擬合用的是「${typeLabel(phaseType)}」，校正模型是 SEA 的色散公式（${want}），不能混在同一個校正模型。`];
   const out: string[] = [];
   for (const s of sites) {
     if (!s.fit?.ok) continue;
     const got = s.fit.fitted.oscillators.map((o, i) => `${o.type}[${i + 1}]`).join('＋');
-    if (got !== want) out.push(`site ${s.no} 的振子結構「${got || '無'}」與材料「${want}」不同`);
+    if (got !== want) out.push(`site ${s.no} 的振子結構「${got || '無'}」與校正模型「${want}」不同`);
   }
   return out;
 }
@@ -429,7 +429,7 @@ export function postFileFromFit(sites: readonly SiteState[]): { file: SeaFitFile
   const skipped: { no: number; why: string }[] = [], out: SeaSite[] = [];
   for (const s of sites) {
     if (!s.fit || !s.fit.ok) { skipped.push({ no: s.no, why: '沒有成功的擬合' }); continue; }
-    if (s.x === null || s.y === null) { skipped.push({ no: s.no, why: '沒有 X、Y，無法和「前」對應' }); continue; }
+    if (s.x === null || s.y === null) { skipped.push({ no: s.no, why: '沒有 X、Y，無法和機台量測值（Recipe）對應' }); continue; }
     const p = s.fit.fitted, count: Record<string, number> = {};
     const oscillators = p.oscillators.map(o => { count[o.type] = (count[o.type] ?? 0) + 1; return { type: o.type, index: count[o.type], values: { ...o.values }, sigma2: {} as Record<string, number> }; });
     if (!oscillators.some(o => o.type === 'Lorentz' && o.index === 2)) { skipped.push({ no: s.no, why: '擬合的模型沒有 Lorentz[2]' }); continue; }

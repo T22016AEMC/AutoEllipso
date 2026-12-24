@@ -96,3 +96,5 @@
 .sl-page .sl-header { margin-bottom: 8px; }
 .sl-page .sl-header img { height: 32px; }
 @media (max-width: 1100px) { .sl-steps2, .sl-charts3 { grid-template-columns: minmax(0, 1fr); } }
+.sl-two-drops { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 760px) { .sl-two-drops { grid-template-columns: 1fr; } }

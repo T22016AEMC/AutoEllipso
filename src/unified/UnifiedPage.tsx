@@ -1,6 +1,5 @@
 /**
- * The single entry page. Three tabs: 自動擬合 (default; the original screen on the new auto-fit engine), 手動擬合 (the existing
- * CompleteEASE manual fit, unchanged) and Semilab 換算 (the existing before/after page with its material manager).
+ * The single entry page. Three tabs: 自動擬合 (default), 手動擬合 and Semilab 膜厚校正 (the before/after page with its calibration-model manager).
  * The two fit pages share one project, so a file imported on one is there on the other.
  * Stored materials keep their localStorage keys, so nothing a user saved is lost.
  */
@@ -10,6 +9,7 @@ import './unified.css';
 import AutoPage from './AutoPage';
 import ManualPage from './ManualPage';
 import type { AutofitResult } from '../autofit/types';
+import { modelFromAuto, withModel } from '../autofit/manualFit';
 import { useSharedProject } from './useSharedProject';
 import BeforeAfterTab from '../semilab/BeforeAfterTab';
 import MaterialTab from '../semilab/MaterialTab';
@@ -17,7 +17,7 @@ import { Material } from '../semilab/material';
 import { loadMaterials, saveMaterials } from '../semilab/materialStore';
 
 export type UnifiedTab = 'auto' | 'manual' | 'ba';
-const TABS: { id: UnifiedTab; label: string }[] = [{ id: 'auto', label: '自動擬合' }, { id: 'manual', label: '手動擬合' }, { id: 'ba', label: 'Semilab 換算' }];
+const TABS: { id: UnifiedTab; label: string }[] = [{ id: 'auto', label: '自動擬合' }, { id: 'manual', label: '手動擬合' }, { id: 'ba', label: 'Semilab 膜厚校正' }];
 export const TAB_HASH: Record<UnifiedTab, string> = { auto: '', manual: '#manual', ba: '#before-after' };
 const ACTIVE_KEY = 'autoellipso.semilab.activeMaterial';
 
@@ -43,6 +43,13 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
     setTab(t); setVisited(v => new Set(v).add(t));
     window.history.replaceState(null, '', '/' + TAB_HASH[t]);
   };
+  /** 「到手動擬合調整」 on the auto page: the result's table becomes the manual page's model. */
+  const sendToManual = (r: AutofitResult) => {
+    const c = modelFromAuto(r);
+    if (!c.model) return;
+    shared.compute.setProject(p => ({ ...p, manualFit: withModel(p.manualFit, c.model!, 'auto') }));
+    go('manual');
+  };
   const change = (next: Material[], id?: string) => { setMaterials(next); setStorageFailed(!saveMaterials(next)); if (id) setActiveId(id); };
 
   return (
@@ -53,15 +60,15 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
           {TABS.map(t => <button key={t.id} role="tab" id={`uf-tab-${t.id}`} aria-selected={tab === t.id} onClick={() => go(t.id)}>{t.label}</button>)}
         </div>
       </header>
-      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} onResult={setAutoResult} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
+      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} onResult={setAutoResult} onSendToManual={sendToManual} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
       <div hidden={tab !== 'manual'} role="tabpanel" aria-label="手動擬合" className="uf-manual">
         {visited.has('manual') && <ManualPage shared={shared} active={tab === 'manual'} autoResult={autoResult} />}
       </div>
-      <div hidden={tab !== 'ba'} role="tabpanel" aria-label="Semilab 換算">
-        <p className="uf-ba-lead" data-testid="ba-lead">把機台量測值換算成擬合後的數值</p>
-        <div className="sl-tabs uf-subtabs" role="tablist" aria-label="Semilab 換算">
-          <button role="tab" id="uf-ba-sub-ba" aria-selected={baSub === 'ba'} onClick={() => setBaSub('ba')}>換算</button>
-          <button role="tab" id="uf-ba-sub-material" aria-selected={baSub === 'material'} onClick={() => setBaSub('material')}>材料管理</button>
+      <div hidden={tab !== 'ba'} role="tabpanel" aria-label="Semilab 膜厚校正">
+        <p className="uf-ba-lead" data-testid="ba-lead">用已在 SEA 重新擬合過的樣品建立校正模型，再校正同材料新樣品的機台膜厚。結果由統計推算，不是逐點重新擬合。</p>
+        <div className="sl-tabs uf-subtabs" role="tablist" aria-label="Semilab 膜厚校正">
+          <button role="tab" id="uf-ba-sub-ba" aria-selected={baSub === 'ba'} onClick={() => setBaSub('ba')}>膜厚校正</button>
+          <button role="tab" id="uf-ba-sub-material" aria-selected={baSub === 'material'} onClick={() => setBaSub('material')}>校正模型管理</button>
         </div>
         <div hidden={baSub !== 'ba'}><BeforeAfterTab materials={materials} activeId={active?.id ?? null} onActive={setActiveId} onChange={change} /></div>
         <div hidden={baSub !== 'material'}><MaterialTab materials={materials} activeId={active?.id ?? null} storageFailed={storageFailed} onActive={setActiveId} onChange={change} fitSites={[]} fitPhaseType="dispersion" /></div>

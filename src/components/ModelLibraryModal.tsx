@@ -55,7 +55,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
+    <div className="ui1-surface ui1-modal fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-in fade-in duration-150" role="dialog" aria-modal="true" aria-label="光學資料庫">
       <div className="bg-slate-900 border border-slate-700/80 rounded-xl shadow-2xl max-w-5xl w-full max-h-[90vh] flex flex-col overflow-hidden text-slate-200">
         {/* Header */}
         <div className="p-4 border-b border-slate-800 flex items-center justify-between bg-slate-950/70">
@@ -64,12 +64,9 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
             <div>
               <h2 className="text-sm font-semibold text-slate-100 flex items-center space-x-2">
                 <span>光學模型與材料資料庫</span>
-                <span className="text-[11px] font-normal text-slate-400 font-mono">
-                  Optical Model & Material Database
-                </span>
               </h2>
               <p className="text-[11px] text-slate-400">
-                徹底解耦光學數學色散方程 (Model Database) 與實體薄膜化學組成 (Material Database)
+                光學模型（色散方程式）與材料（薄膜的化學組成）分開列出；材料會指定要用哪一個模型。
               </p>
             </div>
           </div>
@@ -116,7 +113,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
             {/* Models list */}
             <div className="w-64 border-r border-slate-800 bg-slate-950/40 p-2 space-y-1 overflow-y-auto shrink-0">
               <div className="px-3 py-1.5 text-[10px] font-semibold text-slate-400 uppercase tracking-wider">
-                獨立光學模型 Registry ({allModels.length})
+                光學模型（{allModels.length}）
               </div>
               {allModels.map((m) => (
                 <button
@@ -137,8 +134,6 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
                   <div className="flex items-center space-x-1.5 mt-0.5 text-[10px] text-slate-400 truncate">
                     <span className="capitalize">{m.type || m.category}</span>
                     <span>•</span>
-                    <span>v{m.version || '1.0'}</span>
-                    <span>•</span>
                     <span>{m.parameters.length} 參數</span>
                   </div>
                 </button>
@@ -153,16 +148,10 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
                   <div>
                     <div className="flex items-center space-x-2">
                       <h3 className="text-base font-bold text-slate-100">{currentModel.name}</h3>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-cyan-300">
-                        ID: {currentModel.id}
-                      </span>
-                      <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-slate-300">
-                        版本: v{currentModel.version || '1.0.0'}
-                      </span>
                       {currentModel.fitSupported ? (
                         <span className="px-2 py-0.5 rounded bg-emerald-950/80 border border-emerald-800 font-mono text-[10px] text-emerald-400 flex items-center space-x-1">
                           <CheckCircle2 className="w-3 h-3" />
-                          <span>可自動擬合 (Available for Fitting)</span>
+                          <span>可自動擬合</span>
                         </span>
                       ) : (
                         <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[10px]">
@@ -358,9 +347,6 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
                 <div>
                   <div className="flex items-center space-x-2">
                     <h3 className="text-base font-bold text-slate-100">{currentMaterial.name}</h3>
-                    <span className="px-2 py-0.5 rounded bg-slate-800 border border-slate-700 font-mono text-[10px] text-cyan-300">
-                      ID: {currentMaterial.id}
-                    </span>
                     <span className="px-2 py-0.5 rounded bg-cyan-950 text-cyan-300 border border-cyan-800 font-mono text-[10px] capitalize">
                       {currentMaterial.category}
                     </span>
@@ -450,7 +436,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
         {/* Footer */}
         <div className="p-3 border-t border-slate-800 flex justify-between items-center bg-slate-950/60 text-xs">
           <div className="text-slate-400 text-[11px]">
-            Model Registry 與 Material Database 完全解耦，支援動態擴充自訂模型。
+            資料庫的內容只供查閱與套用材料基準值。
           </div>
           <button
             onClick={onClose}

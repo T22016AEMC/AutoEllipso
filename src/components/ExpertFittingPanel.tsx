@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { download } from '../autofit/exports';
 import {
-  contextOf, evaluate, initialSettings, modelFromAuto, modelToFileText, newManualFit, parseModelFile, plain, signature, snapshotOf, staleStages, stepOptions, summarize, withoutCandidates,
+  contextOf, evaluate, initialSettings, modelFromAuto, modelToFileText, newManualFit, parseModelFile, plain, signature, snapshotOf, withModel, staleStages, stepOptions, summarize, withoutCandidates,
   type Ctx, type ManualCandidate, type ManualFitState, type MModel,
 } from '../autofit/manualFit';
 import type { AutofitResult } from '../autofit/types';
@@ -109,13 +109,13 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   const openModel = async (f: File) => {
     const parsed = parseModelFile(await f.text());
     if (!parsed.model) { setError(`無法開啟「${f.name}」：${parsed.error ?? '格式不符。'}目前的模型沒有改動。`); setInfo(''); return; }
-    commit({ ...withoutCandidates(stRef.current), candidates: stRef.current.candidates, model: parsed.model, base: undefined, genosc: undefined, target: null, restore: null, fitted: false, done: {}, sig: {}, source: 'file', stage: 4 });
+    commit(withModel(stRef.current, parsed.model, 'file'));
     setError(''); setInfo(`已開啟模型「${f.name}」，套用到目前資料；可以直接按「擬合」。`);
   };
   const fromAuto = useMemo(() => modelFromAuto(autoResult), [autoResult]);
   const importAuto = () => {
     if (!fromAuto.model) return;
-    commit({ ...stRef.current, model: plain(fromAuto.model), base: undefined, genosc: undefined, target: null, restore: null, fitted: false, done: {}, sig: {}, source: 'auto', stage: 4 });
+    commit(withModel(stRef.current, fromAuto.model, 'auto'));
     setError(''); setInfo('已用自動擬合的結果當模型；可以直接按「擬合」。');
   };
 
