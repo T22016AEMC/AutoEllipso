@@ -7,9 +7,10 @@
  */
 import { filmOptions } from '../autofit/manualFit';
 import { checkLayers } from '../autofit/stack';
-import { genOscIds, genOscTable, isOscModel, MODEL_LABEL, REGISTRY_ID, registryTable, resizeGenOsc, oscCountOf } from '../autofit/layerModels';
+import { genOscIds, genOscTable, isOscModel, modelLabelIn, REGISTRY_ID, registryTable, resizeGenOsc, oscCountOf } from '../autofit/layerModels';
 import { HC } from '../autofit/problem';
 import type { AutofitOptions, AutofitResult, LayerSpec, ModelKey, ParamSpec, PsiDeltaPoint, SubstrateSpec } from '../autofit/types';
+import { readLastModel } from './modelChoice';
 import { DEFAULT_OPTIONS } from '../autofit/types';
 import { GENOSC_IDS } from '../models/genOscLayer';
 import { modelRegistry } from '../modelRegistry/registry';
@@ -17,7 +18,22 @@ import { DEFAULT_OXIDE_MATERIAL } from '../optics/oxideMaterials';
 import type { AutoFitSettings, AutoLayerSettings, EllipsometryProject, ExperimentDataset, Layer, ParameterValue } from '../types/ellipsometry';
 
 export const AUTO_DEFAULTS: AutoFitSettings = { transparentMinNm: DEFAULT_OPTIONS.transparentMinNm, nodeSpacingEv: null, kk: false, fitAoiShift: false, thicknessMinNm: DEFAULT_OPTIONS.thicknessMinNm, thicknessMaxNm: DEFAULT_OPTIONS.thicknessMaxNm };
+/** Key 'auto' = B-Spline for one layer, Drude + 3 Lorentz for several. An old project's layer without settings reads as this (a chosen model). */
 export const DEFAULT_AUTO_LAYER: AutoLayerSettings = { model: 'auto', start: 'auto', oscCount: null, scan: true };
+/** A new layer or new project: the user has not chosen a model yet (the key stays 'auto' only as a placeholder; the fit cannot start). */
+export const UNCHOSEN_AUTO_LAYER: AutoLayerSettings = { ...DEFAULT_AUTO_LAYER, unchosen: true };
+export const isUnchosen = (l: Layer): boolean => !!l.auto?.unchosen;
+/** The layers after one was added, deleted or duplicated: 'auto' means something else for one layer than for several, so it is not carried across. */
+export function afterLayerCountChange(before: readonly Layer[], after: Layer[]): Layer[] {
+  if ((before.length === 1) === (after.length === 1)) return after;
+  return after.map(l => (autoOf(l).model === 'auto' && !isUnchosen(l) ? { ...l, auto: { ...autoOf(l), unchosen: true } } : l));
+}
+/** A single, still unchosen layer takes the model the user chose last (kept in this browser only). Nothing else is touched. */
+export function withRememberedModel(p: EllipsometryProject): EllipsometryProject {
+  const last = readLastModel();
+  if (!last || p.layers.length !== 1 || !isUnchosen(p.layers[0])) return p;
+  return { ...p, layers: [layerWithModel(p.layers[0], last, null, emaxOfProject(p))] };
+}
 export const MAX_LAYERS = 3;
 export const settingsOf = (p: EllipsometryProject): AutoFitSettings => ({ ...AUTO_DEFAULTS, ...p.autoFit });
 export const autoOf = (l: Layer): AutoLayerSettings => ({ ...DEFAULT_AUTO_LAYER, ...l.auto });
@@ -71,7 +87,7 @@ const specsOf = (l: Layer, ids: readonly string[], fallback: readonly ParamSpec[
 /** A layer set to the given model: modelId and parameter table valid for both the auto fit and the manual tab. */
 export function layerWithModel(l: Layer, model: ModelKey, oscCount: number | null, emax: number): Layer {
   // a new model always starts from 自動: the old table (a library material, hand-typed values) belongs to the old model
-  const auto: AutoLayerSettings = { ...autoOf(l), model, oscCount: isOscModel(model) ? oscCount : null, start: 'auto' };
+  const auto: AutoLayerSettings = { ...autoOf(l), model, oscCount: isOscModel(model) ? oscCount : null, start: 'auto', unchosen: undefined };
   if (isOscModel(model)) {
     const kind = model, n = oscCount ?? Math.max(1, oscCountOf(kind, Object.values(l.parameters)) || 3);
     const old = Object.values(l.parameters).map(q => ({ id: q.id, name: q.name, value: q.current, min: q.min, max: q.max, fit: q.fit }));
@@ -85,7 +101,7 @@ export function layerWithModel(l: Layer, model: ModelKey, oscCount: number | nul
 
 export function newAutoLayer(index: number): Layer {
   return { id: `layer_${Date.now()}_${index}`, name: `薄膜層 ${index}`, materialName: '薄膜', thickness: 100, thicknessFit: true, thicknessMin: 1, thicknessMax: 500, thicknessInitial: 100,
-    modelId: 'cauchy', parameters: modelRegistry.createParameterSet('cauchy'), auto: { ...DEFAULT_AUTO_LAYER } };
+    modelId: 'cauchy', parameters: modelRegistry.createParameterSet('cauchy'), auto: { ...UNCHOSEN_AUTO_LAYER } };
 }
 
 // ── project → engine ──
@@ -163,6 +179,8 @@ export function dataProblemOf(p: EllipsometryProject): string | null {
 export function problemOf(p: EllipsometryProject): string | null {
   const base = dataProblemOf(p);
   if (base) return base;
+  const first = p.layers.findIndex(isUnchosen);
+  if (first >= 0) return p.layers.length > 1 ? `先選第 ${first + 1} 層的模型` : '先選這一層的模型';
   try {
     const specs = layerSpecsOf(p);
     checkLayers(specs);
@@ -199,6 +217,18 @@ export function inputSignature(p: EllipsometryProject): string {
   let opts = '';
   try { opts = JSON.stringify(optionsOf(p)); } catch { opts = 'invalid'; }
   return `${d?.filename}|${d?.importedAt}|${d?.points.length}|${d?.points[0]?.psiExp}|${opts}`;
+}
+
+/** What makes two fits "the same data" for 「模型比較」: the data, the wavelength range, the angles, the substrate and the oxide (the layers and models are what is compared). */
+export function dataSignature(p: EllipsometryProject): string {
+  const d = p.experimentData, o = engineOptionsOf(p);
+  return JSON.stringify([d?.filename, d?.importedAt, d?.points.length, d?.points[0]?.psiExp, o.fitMinNm, o.fitMaxNm, o.aois, o.oxideNm, o.substrate]);
+}
+/** The models of the layers in words (the summary bar): one layer 「Gaussian」, several 「第 1 層 Cauchy、第 2 層 Drude＋3 Lorentz」; 「未選擇」 for a layer without one. */
+export function modelSummary(p: EllipsometryProject): string {
+  const multi = p.layers.length > 1;
+  const one = (l: Layer) => (isUnchosen(l) ? '未選擇' : modelLabelIn(autoOf(l).model, multi));
+  return multi ? p.layers.map((l, i) => `第 ${i + 1} 層 ${one(l)}`).join('、') : one(p.layers[0]);
 }
 
 // ── settings that differ from the defaults (the one-line summary) ──
@@ -254,7 +284,7 @@ export function onBound(v: number, min: number, max: number): 'min' | 'max' | nu
   return Math.abs(v - min) <= tol ? 'min' : Math.abs(v - max) <= tol ? 'max' : null;
 }
 
-export const modelLabel = (m: ModelKey) => MODEL_LABEL[m];
+export const modelLabel = (m: ModelKey, multi = false) => modelLabelIn(m, multi);
 
 // ── data ──
 export function datasetFromPoints(fileName: string, points: PsiDeltaPoint[]): ExperimentDataset {
@@ -279,9 +309,13 @@ const OLD_ONLY: { key: keyof EllipsometryProject['fittingConfig']; label: string
 export function adoptProject(p: EllipsometryProject, blank: EllipsometryProject['fittingConfig'], builtIn = false): { project: EllipsometryProject; notes: string[] } {
   const notes: string[] = [];
   const multi = p.layers.length > 1;
-  const layers = p.layers.map(l => l.auto ? l : { ...l, auto: (multi && l.modelId === 'cauchy' ? { ...DEFAULT_AUTO_LAYER, model: 'cauchy', start: 'user' } : { ...DEFAULT_AUTO_LAYER }) as AutoLayerSettings });
+  const emax = emaxOfProject(p);
+  // a built-in example is set up here with the model that suits its material (Cauchy for SiO2, Tauc-Lorentz for TiO2): it can be fitted as it is
+  const builtInModel = (l: Layer): ModelKey => (l.modelId === 'tauc_lorentz' ? 'tauc-lorentz' : l.modelId === 'cauchy' ? 'cauchy' : 'auto');
+  const layers = p.layers.map(l => l.auto ? l : builtIn ? layerWithModel({ ...l, auto: { ...DEFAULT_AUTO_LAYER } }, builtInModel(l), null, emax)
+    : { ...l, auto: (multi && l.modelId === 'cauchy' ? { ...DEFAULT_AUTO_LAYER, model: 'cauchy', start: 'user' } : { ...DEFAULT_AUTO_LAYER }) as AutoLayerSettings });
   // a built-in example is not an old project file: its layers are set up here, so there is nothing to tell
-  if (!builtIn && p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：Cauchy 層用你存的數值當起點，其他層用「自動」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「自動」（引擎自己找起點）；原本存的參數仍留在檔內供手動擬合使用。');
+  if (!builtIn && p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：Cauchy 層用你存的數值當起點，其他層用「Drude＋3 Lorentz」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「B-Spline」（只看 n/k，不做振子擬合）；原本存的參數仍留在檔內供手動擬合使用。要完成擬合，請選 Gaussian、Lorentz 或 Tauc-Lorentz。');
   const cfg = p.fittingConfig as unknown as Record<string, unknown>, ref = blank as unknown as Record<string, unknown>;
   const skipped = OLD_ONLY.filter(o => cfg[o.key as string] !== undefined && JSON.stringify(cfg[o.key as string]) !== JSON.stringify(ref[o.key as string])).map(o => o.label);
   if (skipped.length) notes.push(`這個專案有只適用舊計算的設定，新的自動擬合不使用它們：${[...new Set(skipped)].join('、')}。`);

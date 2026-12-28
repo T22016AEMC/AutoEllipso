@@ -6,15 +6,18 @@
  * So after the normal fit finishes, the result is the start of ONE more fit: thickness, n and every k node the data touches are free
  * (k ≥ 0), the transparent band included (the same parameter set as the roughness layer's B-spline fit, roughAuto.ts splineFreeSetup).
  *
- * The free-k result replaces the normal one (thickness, n, k, Ψ/Δ, MSE, ±, exports) only when ALL of these hold:
+ * The free-k result is OFFERED (never adopted by itself: the user decides with the button 「不假設長波透明」) only when ALL of these hold:
  *  a. its MSE is down by LONGWAVE_GAIN or more;
  *  b. at least 2 incidence angles took part in the fit (the angles left after the selection, not those in the file). With 1 angle no
  *     refit is made at all: the normal result stays as it was;
  *  c. the new thickness has a ± that is at most LONGWAVE_MAX_PM of the new thickness (no ±, "undetermined" or a ± on a limit does not
  *     count). A thickness that is held fixed is exempt. Basis: single-angle synthetic data, 24 sets, 18 of them got a worse thickness with
  *     free k, the largest deviation 21 %; a ± above 5 % means the data cannot fix the thickness.
+ *  - The offer: the result on screen stays the transparent one, bit for bit; `longwave.alt` holds the complete free-k result (thickness, n, k,
+ *    Ψ/Δ, MSE, ±, exports) that the button puts on screen, and the button takes the user back.
  *  - Otherwise the normal result stays exactly as it was (numbers and CSV unchanged); the free-k thickness and MSE are only reported
  *    (for c the result says the data are not enough to decide the thickness again).
+ * Only a B-Spline result is checked (the user chose B-Spline); an oscillator model, Cauchy and the others are not.
  *  - A refit that fails, ends on the thickness limits, does not converge, or is stopped leaves the normal result as it was.
  *
  * Not applied to: KK B-spline, the thickness scan of an absorbing film, several layers, Cauchy, oscillators, known n/k, nor to a result
@@ -126,6 +129,7 @@ export function withLongwaveCheck(points: readonly PsiDeltaPoint[], res: Autofit
     try { u = splineFreeUncertainty(P, res, free, out, false); } catch (e) { if (e instanceof LsqStopped) return res; u = null; }
     const okPm = longwaveThicknessOk(res.thicknessFixed, xx[0], u, longwaveControl.maxPm);
     if (!okPm.ok || !u) return { ...res, seconds: secs, longwave: { adopted: false, other, gain, refused: { newPm: okPm.pm } } };
+    const offer = { transparent: { thicknessNm: res.thicknessNm, mse: res.mse }, free: { thicknessNm: xx[0], mse: out.mse } };
     const sp = res.spline!, K = free.K, G = free.G;
     const nCoef = Array.from(xx.subarray(1, 1 + K)), kCoef = Array.from(xx.subarray(1 + K, 1 + 2 * K));
     const nk = out.L.nkOf(xx, 0), wMin = P.wl[0], wMax = P.wl[P.wl.length - 1], tr = res.cauchy!.transparentMinNm;
@@ -135,11 +139,12 @@ export function withLongwaveCheck(points: readonly PsiDeltaPoint[], res: Autofit
       spline: { ...sp, nCoef, kCoef },
       peaks: findPeaksFn(wl => splineAt(G, kCoef, HC / wl), wMin, wMax).filter(p => !(p.wavelengthNm >= tr && p.k < LONGWAVE_PEAK_MIN_K)),
       warnings: nw.warnings, notes: [...res.notes], kk: nw.kk, maxJumpN: nw.jump, seconds: secs,
-      longwave: { adopted: true, other: { thicknessNm: res.thicknessNm, mse: res.mse }, gain },
+      longwave: { adopted: true, other: { thicknessNm: res.thicknessNm, mse: res.mse }, gain, userChosen: true, offer },
     };
     // ± with every freed node in the Jacobian (never a result with the old ± on new numbers)
     next.uncertainty = u;
-    return next;
+    // offered, not adopted: the result on screen is the normal one, untouched
+    return { ...res, seconds: secs, longwave: { adopted: false, other, gain, offer, alt: next } };
   } catch (e) {
     if (e instanceof LsqStopped) return res;
     return res;

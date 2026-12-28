@@ -136,6 +136,8 @@ export interface AutofitResult {
   stack?: StackInfo;
   /** Main page: the fitted layers (thickness and parameters) of the best solution, top → bottom. */
   layerFits?: LayerFit[];
+  /** The fit that an oscillator layer of a stack, or a registry formula of one film, started from (thickness per layer and Ψ/Δ MSE): the first step of 擬合步驟. Absent: no earlier step. */
+  flowStart?: { thicknessNm: number[]; mse: number };
   /** Single film that absorbs over the whole range: the thickness scan (absent otherwise). */
   scan?: ThicknessScan;
   /** The Cauchy step found no transparent region (thickness scanned or fixed): k is free at every wavelength. */
@@ -154,8 +156,16 @@ export interface AutofitResult {
 
 /** What the long-wave check found. */
 export interface LongwaveInfo {
-  /** true: the shown result is the one with k free at every wavelength; false: the normal result (k = 0 on the transparent band) was kept. */
+  /** true: the shown result is the one with k free at every wavelength (the user pressed 「不假設長波透明」); false: the normal result (k = 0 on the transparent band) is shown. */
   adopted: boolean;
+  /**
+   * All three conditions hold (MSE down ≥ 10 %, ≥ 2 angles, thickness ± ≤ 5 %): the free-k result is only OFFERED. The default result is the
+   * transparent one; `alt` is the complete result with k free (it carries `adopted: true`, `userChosen: true` and the same `offer`).
+   */
+  offer?: { transparent: { thicknessNm: number; mse: number }; free: { thicknessNm: number; mse: number } };
+  alt?: AutofitResult;
+  /** On `alt`: it is shown because the user asked for it. */
+  userChosen?: boolean;
   /** The other result's thickness (nm) and MSE. Absent when the quick pass saw no gain and the check ended there. */
   other?: { thicknessNm: number; mse: number };
   /** MSE decrease of the free-k fit against the normal fit (0.086 = 8.6 %). Present with `other`. */

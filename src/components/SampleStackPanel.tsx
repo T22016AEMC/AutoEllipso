@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { Layer, Ambient, Substrate } from '../types/ellipsometry';
 import { modelRegistry } from '../modelRegistry/registry';
-import { MODEL_LABEL } from '../autofit/layerModels';
+import { modelLabelIn } from '../autofit/layerModels';
 import { autoOf, MAX_LAYERS } from '../unified/autoBridge';
 
 interface SampleStackPanelProps {
@@ -266,7 +266,7 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
                       />
                     )}
                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-indigo-950/80 text-indigo-300 border border-indigo-800/60 font-mono">
-                      {autoPage ? MODEL_LABEL[autoOf(layer).model] : modelDef?.name || layer.modelId}
+                      {autoPage ? (autoOf(layer).unchosen ? '請選擇模型' : modelLabelIn(autoOf(layer).model, layers.length > 1)) : modelDef?.name || layer.modelId}
                     </span>
                   </div>
                 </div>

@@ -17,7 +17,7 @@ import type { AutoNk } from '../components/OpticalConstantsPanel';
 import { VisualizerPanel } from '../components/VisualizerPanel';
 import { exportProjectJson } from '../data/export';
 import type { EllipsometryDataPoint, Layer, Substrate, VisualizationSettings } from '../types/ellipsometry';
-import { applyFit, autoOf, changedSettings, transparentWarning, emaxOfProject, inputSignature, layerWithModel, MAX_LAYERS, newAutoLayer, nkCoverage, opticalFixed, optionsOf, pointsOf, problemOf, releaseOptical, resetSettings } from './autoBridge';
+import { afterLayerCountChange, applyFit, autoOf, changedSettings, dataSignature, modelSummary, transparentWarning, emaxOfProject, inputSignature, layerWithModel, MAX_LAYERS, newAutoLayer, nkCoverage, opticalFixed, optionsOf, pointsOf, problemOf, releaseOptical, resetSettings } from './autoBridge';
 import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
@@ -25,6 +25,9 @@ import { AutoParamModal } from './AutoParamModal';
 import { fixed } from '../autofit/numfmt';
 import { layersFromAuto } from '../autofit/manualStack';
 import { ImportModal } from './ImportModal';
+import { compareNotes, oscModelOf, oscMseHighNote } from '../autofit/flowText';
+import { ModelHistoryTable, oscCountText, pushHistory, type HistEntry } from './ModelHistory';
+import { MODEL_LABEL, modelLabelIn } from '../autofit/layerModels';
 import type { SharedProject } from './useSharedProject';
 
 interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'error' | 'stopped'; result?: AutofitResult; error?: string; stage?: string; workerMs?: number }
@@ -51,6 +54,10 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const t0 = useRef(0);
   const [runs, setRuns] = useState<SiteRun[]>([]);
   const [shownRun, setShownRun] = useState(0);
+  const [history, setHistory] = useState<HistEntry[]>([]);   // 「模型比較」: earlier fits of the same data (memory only)
+  const [histPick, setHistPick] = useState<number | null>(null);   // a row of it put back on screen
+  const histSeq = useRef(0);
+  const [lwOn, setLwOn] = useState(false);   // the free-k result of the long-wave offer is on screen (the user pressed the button)
   const [solIdx, setSolIdx] = useState(0);   // the candidate shown in the result (the charts on the right follow it)
   const [busy, setBusy] = useState(false);
   const [resultSig, setResultSig] = useState<string | null>(null);
@@ -68,10 +75,10 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   // project files of the old version (or of the manual page) have layers without the auto-fit settings
   useEffect(() => {
     if (project.layers.some(l => !l.auto)) setProject(p => ({ ...p, layers: p.layers.map(l => (l.auto ? l : { ...l, auto: autoOf(l) })) }));
-    // 「混合振子」 is no longer a model of the auto page (any mix of oscillators is the manual page's table): an old project's layer goes back to 自動
+    // 「混合振子」 is no longer a model of the auto page (any mix of oscillators is the manual page's table): an old project's layer asks for a new choice
     if (project.layers.some(l => autoOf(l).model === 'multi_oscillator')) {
-      setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'multi_oscillator' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
-      setNotices([...notices, '這個專案用了「混合振子」，自動擬合已不提供；那一層改回「自動」。要混合多種振子，請到「手動擬合」建立模型。']);
+      setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'multi_oscillator' ? { ...layerWithModel(l, 'auto', null, emaxOfProject(p)), auto: { ...autoOf(layerWithModel(l, 'auto', null, emaxOfProject(p))), unchosen: true } } : l)) }));
+      setNotices([...notices, '這個專案用了「混合振子」，自動擬合已不提供；那一層請重新選擇模型。要混合多種振子，請到「手動擬合」建立模型。']);
     }
     if (selected !== 'ambient' && selected !== 'substrate' && !project.layers.some(l => l.id === selected)) setSelected(project.layers[0]?.id ?? 'ambient');
   }, [project.layers, selected, setProject]);
@@ -81,19 +88,20 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const changed = useMemo(() => changedSettings(project), [project]);
   const emax = useMemo(() => emaxOfProject(project), [project]);
   const hasResult = runs.some(r => r.result);
-  const stale = hasResult && resultSig !== null && resultSig !== sig;
+  const stale = hasResult && resultSig !== null && resultSig !== sig && histPick === null;
   const sites = siteData?.sites ?? (project.experimentData?.points.length ? [{ label: project.experimentData.filename, points: pointsOf(project) }] : []);
   const info = useMemo(() => (project.experimentData?.points.length ? describeSite(pointsOf(project)) : null), [project.experimentData]);
 
   // ── layer operations ──
   const updateLayers = (f: (ls: Layer[]) => Layer[]) => setProject(p => ({ ...p, layers: f(p.layers) }));
-  const addLayer = () => { if (project.layers.length >= MAX_LAYERS) return; const l = layerWithModel(newAutoLayer(project.layers.length + 1), 'cauchy', null, emax); updateLayers(ls => [...ls, l]); setSelected(l.id); };
-  const deleteLayer = (id: string) => { if (project.layers.length <= 1) return; updateLayers(ls => ls.filter(l => l.id !== id)); if (selected === id) setSelected(project.layers.find(l => l.id !== id)!.id); };
+  // a new layer has no chosen model (「請選擇模型」); 'auto' is B-Spline for one layer and Drude + 3 Lorentz for several, so it does not survive a change between one and several
+  const addLayer = () => { if (project.layers.length >= MAX_LAYERS) return; const l = newAutoLayer(project.layers.length + 1); setProject(p => ({ ...p, layers: afterLayerCountChange(p.layers, [...p.layers, l]) })); setSelected(l.id); };
+  const deleteLayer = (id: string) => { if (project.layers.length <= 1) return; setProject(p => ({ ...p, layers: afterLayerCountChange(p.layers, p.layers.filter(l => l.id !== id)) })); if (selected === id) setSelected(project.layers.find(l => l.id !== id)!.id); };
   const duplicateLayer = (id: string) => {
     if (project.layers.length >= MAX_LAYERS) return;
     const t = project.layers.find(l => l.id === id); if (!t) return;
     const l: Layer = { ...JSON.parse(JSON.stringify(t)), id: `layer_${Date.now()}`, name: `${t.name} (副本)` };
-    updateLayers(ls => [...ls, l]); setSelected(l.id);
+    setProject(p => ({ ...p, layers: afterLayerCountChange(p.layers, [...p.layers, l]) })); setSelected(l.id);
   };
   const move = (i: number, d: -1 | 1) => updateLayers(ls => { const c = [...ls], j = i + d; if (j < 0 || j >= c.length) return ls; [c[i], c[j]] = [c[j], c[i]]; return c; });
   const updateLayer = (l: Layer) => updateLayers(ls => ls.map(x => (x.id === l.id ? l : x)));
@@ -113,7 +121,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     const c = stopRef.current;
     stopRef.current = null;
     if (c) { c.stopped = true; c.stop(); }
-    setBusy(false); setRuns([]); setShownRun(0); setSolIdx(0); setResultSig(null); setRunSig(null); setPick(null); setPendingPick(null);
+    setBusy(false); setRuns([]); setShownRun(0); setSolIdx(0); setHistory([]); setHistPick(null); setLwOn(false); setResultSig(null); setRunSig(null); setPick(null); setPendingPick(null);
   };
   const lastEpoch = useRef(shared.epoch);
   useLayoutEffect(() => { if (lastEpoch.current === shared.epoch) return; lastEpoch.current = shared.epoch; resetRun(); });   // eslint-disable-line react-hooks/exhaustive-deps
@@ -122,7 +130,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const fit = async (picked: { nm: number; scan: ThicknessScan } | null = null) => {
     if (busy || problemOf(project)) return;
     const seq = ++runSeq.current, live = () => seq === runSeq.current;
-    setPick(picked);
+    setPick(picked); setHistPick(null); setLwOn(false);
     const p = project, list = sites;
     setRunSig(inputSignature(p));
     let options: ReturnType<typeof optionsOf>;
@@ -143,6 +151,11 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         const { result, workerMs } = await job.promise;
         if (!live()) return;
         next[i] = { ...next[i], status: 'done', result, workerMs };
+        if (i === 0 && list.length === 1) {
+          // 「模型比較」 keeps one row per model for this data (a file with several sites is not compared)
+          const multiL = p.layers.length > 1;
+          setHistory(h => pushHistory(h, { id: ++histSeq.current, model: p.layers.map(l => modelLabelIn(autoOf(l).model, multiL)).join('＋'), count: oscCountText(result), result, dataSig: dataSignature(p) }));
+        }
         if (i === 0) {
           // the fit of site 1 (the project's own data) is written back: thickness and the parameter table of every layer
           setProject(prev => { const out = { ...prev, layers: applyFit(prev.layers, result) }; const s = inputSignature(out); setResultSig(s); setRunSig(s); return out; });
@@ -187,9 +200,18 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     setTimeout(() => { const el = document.querySelector<HTMLInputElement>('[aria-label="膜厚下限"]'); el?.focus(); el?.select(); }, 200);
   };
 
-  const cur = runs[shownRun]?.result ?? null;
-  useEffect(() => setSolIdx(0), [cur]);
   const multi = sites.length > 1;
+  const dsig = useMemo(() => dataSignature(project), [project]);
+  useEffect(() => { setHistory(h => (h.length && h[0].dataSig !== dsig ? [] : h)); setHistPick(null); }, [dsig]);   // other data, range, angles, substrate or oxide: the comparison starts again
+  const picked = histPick !== null ? history.find(h => h.id === histPick) ?? null : null;
+  const baseRes = picked ? picked.result : runs[shownRun]?.result ?? null;
+  useEffect(() => setLwOn(false), [baseRes]);
+  const cur = lwOn && baseRes?.longwave?.alt ? baseRes.longwave.alt : baseRes;
+  const compare = useMemo(() => {   // plain notes of the comparison (only numbers); a file with several sites has no table, so only the first note
+    const m = baseRes ? oscModelOf(baseRes) : null;
+    return baseRes && m ? compareNotes(baseRes, multi ? [] : history, picked?.model ?? (multi ? MODEL_LABEL[m] : history[history.length - 1]?.model ?? MODEL_LABEL[m]), !!oscMseHighNote(baseRes)) : [];
+  }, [baseRes, history, picked]);   // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => setSolIdx(0), [cur]);
   const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
   const siteTag = multi ? `-${shownRun + 1}` : '';
   const doDownload = (kind: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => {
@@ -300,6 +322,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
       <div className="uf-summary ui1-surface" role="status" data-testid="af-summary">
         <span data-testid="af-project-name">專案：<b>{project.name}</b></span>
         {info ? <span data-testid="af-datainfo">資料：{siteData?.fileName ?? project.experimentData?.filename}；角度 {info.angles.map(a => `${a}°`).join('、')}；波長 {fmt(info.minNm, 1)}–{fmt(info.maxNm, 1)} nm；{info.count} 筆{multi ? `；${sites.length} 點` : ''}</span> : <span className="text-slate-400">尚未匯入資料（工具列「匯入」，或把檔案拖進來）</span>}
+        <span data-testid="af-model-chip">模型：<b>{modelSummary(project)}</b></span>
         <span data-testid="af-changed">{changed.length ? <>已改設定：{changed.join('；')} <button type="button" data-testid="af-reset" className="uf-linkbtn" onClick={() => setProject(resetSettings)} disabled={busy}>恢復預設</button></> : '擬合設定：預設'}</span>
         {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明波段下限低於資料最短波長：{transparentWarning(project)}</span>}
         {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
@@ -330,7 +353,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
       <div className="uf-scroll" ref={scrollRef}>
         {!info && <div className="uf-welcome ui1-surface" data-testid="af-welcome">
           <h2>開始自動擬合</h2>
-          <ol><li>1　匯入 Ψ/Δ 檔</li><li>2　選模型與膜厚範圍</li><li>3　按自動擬合</li></ol>
+          <ol><li>1　匯入 Ψ/Δ 檔</li><li>2　選這一層的模型（有吸收的膜選 Gaussian、Lorentz 或 Tauc-Lorentz；可見光到近紅外都透明的膜選 Cauchy）與膜厚範圍</li><li>3　按自動擬合：Cauchy → B-Spline → Gen-Osc → Final Fit 一次做完</li></ol>
           <div className="uf-welcome-actions">
             <button type="button" className="primary" data-testid="welcome-import" onClick={() => { setDropFile(null); setImportOpen(true); }}>匯入</button>
             <button type="button" data-testid="welcome-sample" onClick={() => { shared.newProject('sio2_multi'); resetRun(); setSelected(''); }}>用範例試試</button>
@@ -362,7 +385,9 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
                 </tr>)}</tbody></table>
             </div>
           </section>}
-          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView}
+          {history.length >= 2 && !multi && <ModelHistoryTable entries={history} activeId={picked?.id ?? history[history.length - 1].id} onPick={id => setHistPick(id)} />}
+          {multi && hasResult && <div className="sl-muted" style={{ fontSize: 12 }} data-testid="af-history-multi">多點檔不提供「模型比較」表（只比較單點資料）；換模型再擬合會取代目前的結果。</div>}
+          {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} onLongwave={setLwOn} compare={compare} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView}
             onEditParams={() => setParamOpen(true)} toManual={onSendToManual ? (() => { const c = layersFromAuto(cur, solShown); return { disabled: !c.layers, reason: c.reason ?? '', go: () => onSendToManual(cur, solShown) }; })() : undefined} />
             : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主要吸收峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
         </div>

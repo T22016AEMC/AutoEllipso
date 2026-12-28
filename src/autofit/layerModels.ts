@@ -11,14 +11,24 @@ import { HC } from './problem';
 import type { LayerSpec, ModelKey, OscKindName, ParamSpec } from './types';
 
 export const MODEL_LABEL: Record<ModelKey, string> = {
-  auto: '自動', cauchy: 'Cauchy', sellmeier: 'Sellmeier', gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz',
+  auto: 'B-Spline', cauchy: 'Cauchy', sellmeier: 'Sellmeier', gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz',
   drude: 'Drude', multi_oscillator: '混合振子', custom: '自訂模型', nk: '已知 n/k 檔',
 };
 export const MODEL_KEYS = Object.keys(MODEL_LABEL) as ModelKey[];
+/**
+ * The key 'auto' is one model with two meanings: one layer = B-Spline (n, k only), several layers = Drude + 3 Lorentz (what the multi-layer
+ * fit really does with it). The key and the calculation are unchanged; only the words differ.
+ */
+export const AUTO_STACK_LABEL = 'Drude＋3 Lorentz';
+export const BSPLINE_MENU_LABEL = 'B-Spline（只看 n/k，不做振子擬合）';
+/** The label of a model on a screen where `multi` says whether the structure has several layers. */
+export const modelLabelIn = (m: ModelKey, multi: boolean): string => (m === 'auto' && multi ? AUTO_STACK_LABEL : MODEL_LABEL[m]);
+/** A layer result of a multi-layer fit: 'auto' is always Drude + 3 Lorentz there. */
+export const stackModelLabel = (m: ModelKey): string => modelLabelIn(m, true);
 export const REGISTRY_ID: Partial<Record<ModelKey, string>> = { cauchy: 'cauchy', sellmeier: 'sellmeier', drude: 'drude', multi_oscillator: 'multi_oscillator', custom: 'custom' };
 export const OSC_KEYS: readonly ModelKey[] = ['gaussian', 'lorentz', 'tauc-lorentz'];
 export const isOscModel = (m: ModelKey | undefined): m is OscKindName => m === 'gaussian' || m === 'lorentz' || m === 'tauc-lorentz';
-/** Models whose layer absorbs (k is not 0 by construction). 自動 in a stack is Drude + 3 Lorentz, also absorbing. */
+/** Models whose layer absorbs (k is not 0 by construction). 'auto' in a stack is Drude + 3 Lorentz, also absorbing. */
 export const ABSORBING: readonly ModelKey[] = ['auto', 'gaussian', 'lorentz', 'tauc-lorentz', 'drude', 'multi_oscillator', 'custom'];
 export const OSC_MAX = 10;
 

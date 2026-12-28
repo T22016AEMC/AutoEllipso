@@ -90,7 +90,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
               <option value="">自動</option>{SPACINGS.map(v => <option key={v} value={v}>{v} eV</option>)}
             </select>
           </Row>
-          <Row title="KK（Kramers–Kronig 一致的 B-spline）" hint={<>開啟：ε₂ 係數 ≥ 0，ε₁ 由 KK 算出，另加 ε∞、UV 與 IR 極點；自動試 0.05、0.06、0.07、0.1 eV 取 MSE 最低（指定間距時只用該間距）。{!kkUsed && <span className="text-amber-300">　只在「單層、模型自動」時使用。</span>}</>}>
+          <Row title="KK（Kramers–Kronig 一致的 B-spline，只用於 B-Spline）" hint={<>只用於模型選「B-Spline」的單層；選振子模型、Cauchy 等時這個設定不會用到。開啟：ε₂ 係數 ≥ 0，ε₁ 由 KK 算出，另加 ε∞、UV 與 IR 極點；自動試 0.05、0.06、0.07、0.1 eV 取 MSE 最低（指定間距時只用該間距）。{!kkUsed && <span className="text-amber-300" data-testid="kk-not-used">　目前的模型不是 B-Spline，這個設定不會用到。</span>}</>}>
             <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="KK" checked={s.kk} onChange={e => set({ kk: e.target.checked })} />開啟 KK</label>
           </Row>
           <Row title="入射角偏移（Angle Offset）" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 入射角偏移（Angle Offset）" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 入射角偏移（Angle Offset）</label></Row>

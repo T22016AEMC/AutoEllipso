@@ -108,6 +108,8 @@ export interface Layer {
 
 /** Per-layer settings of the auto-fit page. */
 export interface AutoLayerSettings {
+  /** The user has not chosen a model for this layer yet (a new layer, new data): 「請選擇模型」, the fit cannot start. Absent: chosen (also every layer of an old project). */
+  unchosen?: boolean;
   /** The target model of the layer (the model menu). The layer's own modelId/parameters stay valid registry data for the manual tab. */
   model: import('../autofit/types').ModelKey;
   /** 自動: the engine finds the start values (the table shows the result). 自訂: table value / min / max / fit switch are used. */

@@ -326,6 +326,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
 
         {/* Auto Fit / Stop Buttons */}
         {(mode === 'automatic' || !!autoPage) && (!isFitting ? (
+          <>
           <button
             id="btn-auto-fit"
             onClick={onAutoFit}
@@ -340,6 +341,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Zap className="w-3.5 h-3.5 fill-current" />
             <span>{autoPage ? '自動擬合' : '啟動 AutoEllipso 擬合'}</span>
           </button>
+          {autoPage?.problem?.startsWith('先選') && <span className="text-[11px] text-amber-300 ml-2 whitespace-nowrap" role="status" data-testid="af-fit-why">{autoPage.problem}</span>}
+          </>
         ) : (
           <button
             id="btn-stop-fit"

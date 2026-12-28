@@ -19,7 +19,7 @@ import { HC, Problem } from './problem';
 import { checkLayers, emaxOf, fitStack, freeAbsorbing, NONUNIQUE_MSE_RATIO, StackLayerPlan } from './stack';
 import { fitStackOsc, OscEnd } from './stackOsc';
 import { KK_SPACINGS_EV, runKkSpline } from './kkSpline';
-import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registryTable } from './layerModels';
+import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registryTable, stackModelLabel } from './layerModels';
 import { boundedLsq } from './lsq';
 import { kkDeviation } from './reliability';
 import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
@@ -34,7 +34,7 @@ import {
 export const BOUND_MESSAGE = '膜厚停在你設定的範圍邊界，實際值可能在範圍外。';
 export const NONUNIQUE_MESSAGE = '膜厚無法唯一決定，請提供其中一層的膜厚或折射率。';
 export const PEAK_DIFF_LIMIT = 0.05;
-export const CAUCHY_ABSORBS_MESSAGE = '這片膜在這段波長有吸收，請改選自動或 Gaussian 等模型。';
+export const CAUCHY_ABSORBS_MESSAGE = '這片膜在這段波長有吸收，請改選 B-Spline 或 Gaussian 等模型。';
 
 const LAYER_KIND_LABEL = { cauchy: '透明', absorbing: '有吸收', nk: '已知 n/k' } as const;
 const mainPeak = (p: Peak[]): Peak | null => (p.length ? p.reduce((a, b) => (b.k > a.k ? b : a)) : null);
@@ -232,7 +232,7 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
 // ── multi-layer (and single layers of the main page that use a registry formula or the user's own settings) ──
 interface SolItem { mse: number; x: Float64Array; L: Layered; plans: StackLayerPlan[]; count?: number; start?: number }
 const planKind = (p: StackLayerPlan): StackLayerResult['kind'] => (!p.key ? p.spec.kind as StackLayerResult['kind'] : p.key === 'nk' ? 'nk' : ABSORBING.includes(p.key) ? 'absorbing' : 'cauchy');
-const planName = (p: StackLayerPlan): string => p.spec.name ?? (p.key ? MODEL_LABEL[p.key] : LAYER_KIND_LABEL[p.spec.kind as keyof typeof LAYER_KIND_LABEL]);
+const planName = (p: StackLayerPlan): string => p.spec.name ?? (p.key ? stackModelLabel(p.key) : LAYER_KIND_LABEL[p.spec.kind as keyof typeof LAYER_KIND_LABEL]);
 const atLower = (v: number, lo: number, hi: number) => hi > lo && Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo));
 const atUpper = (v: number, lo: number, hi: number) => hi > lo && Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi));
 
@@ -295,6 +295,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   hooks.onProgress?.({ stage: '多層膜：多組起點擬合', fraction: 0.05 });
   const fit = fitStack(P, layers, { shouldStop: hooks.shouldStop, scanRangeNm: [opt.thicknessMinNm, opt.thicknessMaxNm], onProgress: (i, n) => hooks.onProgress?.({ stage: `多層膜：起點 ${i}／${n}`, fraction: 0.05 + 0.85 * i / n }) });
   const best = fit.distinct[0];
+  const startFit = { thicknessNm: fit.full.layers.map(m => best.x[m.dIdx]), mse: best.mse };   // for 擬合步驟 only
   let items: SolItem[] = fit.distinct.map(e => ({ mse: e.mse, x: e.x, L: fit.full, plans: fit.plans }));
   const oscIdx = fit.plans.findIndex(p => p.oscKind);
   let osc: { layer: number; kind: 'gaussian' | 'lorentz' | 'tauc-lorentz'; auto: boolean; count: number; reachedMax: boolean; steps: { count: number; mse: number; thicknessNm: number[] }[]; starts: number } | undefined;
@@ -313,7 +314,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     ends = E.map(e => ({ mse: e.mse, thicknessNm: dOf(e) }));
     const bestRun = r.runs.find(q => q.start === items[0].start)!;
     osc = { layer: oscIdx, kind, auto: count === null, count: items[0].count!, reachedMax: bestRun.reachedMax, steps: bestRun.steps.map(s => ({ count: s.count, mse: s.mse, thicknessNm: s.d })), starts: r.starts };
-    notes.push(`${OSC_LABEL[kind]} 層：先用「自動」解出該層的 n、k，再從 ${r.starts} 組不同的起點（各層膜厚不同）各自逐一加入振子；${count === null ? `個數自動，最佳解用 ${items[0].count} 個` : `振子 ${count} 個`}，保留 MSE 最低者（MSE ${items[0].mse.toFixed(3)}）。每一組起點最後的 MSE：${r.ends.map(e => `${e.mse.toFixed(2)}（${e.count} 個）`).join('、')}。`);
+    notes.push(`${OSC_LABEL[kind]} 層：先用 Drude＋3 Lorentz 解出該層的 n、k，再從 ${r.starts} 組不同的起點（各層膜厚不同）各自逐一加入振子；${count === null ? `個數自動，最佳解用 ${items[0].count} 個` : `振子 ${count} 個`}，保留 MSE 最低者（MSE ${items[0].mse.toFixed(3)}）。每一組起點最後的 MSE：${r.ends.map(e => `${e.mse.toFixed(2)}（${e.count} 個）`).join('、')}。`);
     if (osc.reachedMax) notes.push(`自動個數已加到上限 ${GENOSC_MAX} 個仍未停止；採用 MSE 最低的個數。`);
   }
   // surface roughness: the normal fit of every solution is the start of a refit with the roughness layer on top
@@ -327,7 +328,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   const sols = items.filter(e => e.mse <= NONUNIQUE_MSE_RATIO * items[0].mse);
   const main0 = layers.findIndex(l => (l.model ? freeAbsorbing(l) : l.kind === 'absorbing'));
   const mainLayer = Math.max(0, main0);
-  const label = (i: number) => `第 ${i + 1} 層（${layers[i].name ?? (layers[i].model ? MODEL_LABEL[layers[i].model!] : LAYER_KIND_LABEL[layers[i].kind as keyof typeof LAYER_KIND_LABEL])}）`;
+  const label = (i: number) => `第 ${i + 1} 層（${layers[i].name ?? (layers[i].model ? stackModelLabel(layers[i].model!) : LAYER_KIND_LABEL[layers[i].kind as keyof typeof LAYER_KIND_LABEL])}）`;
   const emax = emaxOf(P);
   const layerOut = (it: SolItem, i: number): StackLayerResult => {
     const p = it.plans[i], mls = it.L.layers, nk = it.L.nkOf(it.x, i), off = mls[i].pOff;
@@ -389,6 +390,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: { ...opt, ...options },
     thicknessRange: userBound ? { lo: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.lo, hi: plansB.find((p, i) => p.userRange && onBound(b.layers[i].thicknessNm, p.lo, p.hi))!.hi, atBound: true } : null,
     stack: { solutions, nonUnique, ...(compensating ? { thicknessCompensation: true } : {}), endPoints: ends, mainLayer, ...(osc ? { oscLayer: osc } : {}) },
+    ...(osc ? { flowStart: startFit } : {}),
     ...(layerFits && layerFits.length === layers.length ? { layerFits } : {}),
   };
   if (options.surfaceRoughness) {
@@ -498,6 +500,7 @@ function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial
   const res = runStack(points, noRough ? { ...opts, surfaceRoughness: undefined } : opts, [user], hooks, true);
   if (noRough) roughUnsupported(res);
   res.options = { ...res.options, layers: [l] };
+  res.flowStart = { thicknessNm: [base.thicknessNm], mse: base.mse };   // the B-spline step (for 擬合步驟)
   res.warnings.unshift(...base.warnings.filter(w => w.code === 'transparent'));
   if (base.scan) {
     // the start (n, k and thickness) came from the thickness scan of a film that absorbs over the whole range

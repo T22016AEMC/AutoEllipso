@@ -8,8 +8,9 @@ import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { ImportNeedsMapping } from '../autofit/importData';
 import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
 import { fixed } from '../autofit/numfmt';
-import { longwaveAdoptedNote, longwaveInsufficientNote, longwaveKeptNote, longwaveSingleAngleNote } from '../autofit/longwaveText';
-import { MODEL_LABEL, isOscModel, oscCountOf } from '../autofit/layerModels';
+import { LONGWAVE_BUTTON_BACK, LONGWAVE_BUTTON_FREE, longwaveAdoptedNote, longwaveInsufficientNote, longwaveKeptNote, longwaveOfferNote, longwaveSingleAngleNote } from '../autofit/longwaveText';
+import { BSPLINE_ONLY_NOTE, flowLine, flowSteps, isBsplineResult, oscMseHighNote, type CompareNote } from '../autofit/flowText';
+import { MODEL_LABEL, isOscModel, modelLabelIn, oscCountOf, stackModelLabel } from '../autofit/layerModels';
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
@@ -82,7 +83,7 @@ function FitParams({ r, onEdit, toManual, stale, unc }: { r: AutofitResult; onEd
         const tc = kind === 'tauc-lorentz';
         return (
           <details key={i} open={i === 0} className="uf-fitparams-layer">
-            <summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {thicknessLine(unc, layerNo, f.thicknessNm)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
+            <summary>第 {i + 1} 層 {modelLabelIn(f.model, (r.layerFits ?? []).length > 1)}：膜厚 {thicknessLine(unc, layerNo, f.thicknessNm)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
             {osc ? <>
               <table className="sl-table uf-fitparams-table" data-testid="af-param-common"><thead><tr><th>ε∞</th><th>UV 極點 振幅</th><th>UV 極點 能量 (eV)</th><th>IR 極點 振幅</th></tr></thead>
                 <tbody><tr>{cell(get('eps_inf'))}{cell(get('uv_amp'))}{cell(get('uv_e'))}{cell(get('ir_amp'))}</tr></tbody></table>
@@ -106,7 +107,7 @@ function thicknessLine(unc: Uncertainty | undefined, layer: number, v: number): 
 
 export interface ToManual { disabled: boolean; reason: string; go: () => void }
 
-export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView, onEditParams, toManual }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null; onEditParams?: () => void; toManual?: ToManual }) {
+export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView, onEditParams, toManual, onLongwave, compare }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null; onEditParams?: () => void; toManual?: ToManual; onLongwave?: (free: boolean) => void; compare?: CompareNote[] }) {
   const st = full.stack;
   const [solLocal, setSolLocal] = useState(0);
   const sol = solProp ?? solLocal;   // AutoPage keeps the candidate so the right-hand charts follow it
@@ -135,6 +136,9 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
   const refTag = noRange ? <span className="uf-ref-tag" data-testid="af-ref-tag" style={{ display: 'inline-block', whiteSpace: 'nowrap', fontSize: 12, fontWeight: 700, color: 'var(--warn, #b45309)', marginLeft: 6 }}>（{NO_RANGE_TAG}）</span> : null;
   return (
     <section className="sl-card" style={{ marginTop: 12 }} aria-label="結果" data-testid="af-result" data-seconds={full.seconds} data-stale={stale ? "true" : undefined}>
+      {isBsplineResult(full) && <div className="sl-infobox" role="note" data-testid="af-bspline-note" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {BSPLINE_ONLY_NOTE}</div>}
+      {oscMseHighNote(full) && <div className="sl-infobox" role="note" data-testid="af-osc-mse-high" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {oscMseHighNote(full)}</div>}
+      {compare?.map(n => <div key={n.kind} className="sl-muted" data-testid={`af-compare-${n.kind}`} style={{ fontSize: 13, margin: '4px 0' }}>{n.text}</div>)}
       {noRange && <div className="sl-warnbox" role="alert" data-testid="af-top-range-hint" style={{ fontSize: 15 }}><b>{NO_RANGE_TOP}</b>
         {scanView && <button type="button" className="uf-linkbtn" data-testid="af-top-goto-range" style={{ marginLeft: 10 }} onClick={scanView.onGoRange}>跳到膜厚欄位</button>}</div>}
       {stale && <div className="sl-warnbox" role="alert" data-testid="af-stale">設定已改變，請重新擬合。下面是舊設定的結果，不要當成目前設定的結果。</div>}
@@ -150,9 +154,10 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       {st?.thicknessCompensation && <div className="sl-infobox" role="note" data-testid="af-absorber-note" style={{ border: '1px solid var(--warn, #f59e0b)', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#fffbeb', fontSize: 13 }}>ⓘ {ABSORBER_NOTE}</div>}
       {r.warnings.length > 0 && <div data-testid="af-warnings">{r.warnings.map((w, i) => <div key={i} className="sl-warnbox" role="alert" data-code={w.code}>⚠ {w.message}{w.detail && <div style={{ fontWeight: 400, fontSize: 12 }}>{w.detail}</div>}</div>)}</div>}
       {longwaveInsufficientNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-insufficient" style={{ border: '1px solid var(--warn, #f59e0b)', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#fffbeb', fontSize: 13 }}>ⓘ {longwaveInsufficientNote(full)}</div>}
-      {longwaveAdoptedNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-adopted" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveAdoptedNote(full)}</div>}
+      {longwaveOfferNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-offer" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveOfferNote(full)}{onLongwave && <button type="button" data-testid="af-longwave-free" className="uf-linkbtn" style={{ marginLeft: 10 }} onClick={() => onLongwave(true)}>{LONGWAVE_BUTTON_FREE}</button>}</div>}
+      {longwaveAdoptedNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-adopted" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveAdoptedNote(full)}{onLongwave && <button type="button" data-testid="af-longwave-back" className="uf-linkbtn" style={{ marginLeft: 10 }} onClick={() => onLongwave(false)}>{LONGWAVE_BUTTON_BACK}</button>}</div>}
       <div className="sl-cards">
-        {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${MODEL_LABEL[l.model]}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
+        {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${stackModelLabel(l.model)}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
             <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined} data-testid="af-layer-thickness-value">{thicknessLine(unc, i, l.thicknessNm)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
             <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}{pmSuffix(uncThickness(unc, i)) && `　${pmSuffix(uncThickness(unc, i))}`}</div>
             {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>).concat(unc?.total ? [<div key="total" className="sl-stat" data-testid="af-total-thickness"><div className="label">總膜厚</div><div className="value">{unc.total.status === 'ok' ? valueWithPm({ value: unc.total.value, status: 'ok', pm: unc.total.pm, role: 'thickness' }, v => fmt(v, 2)) : fmt(unc.total.value, 2)} nm</div><div className="sub">{unc.total.status === 'bound' ? '停在邊界' : unc.total.status === 'undetermined' ? '無法判定' : unc.total.status === 'reference' ? '僅供參考' : '各層共變異數合成'}</div></div>] : [])
@@ -174,13 +179,20 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
         {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
           <div className="sub">主要吸收峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
-          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `${st.solutions[0].layers.length > 1 ? '多層：' : ''}${st.solutions[0].layers.map(l => MODEL_LABEL[l.model!]).join(' / ')}` : st.solutions[0].layers.length > 1 ? '多層（各層類型）' : '單層（類型自動決定）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? MODEL_LABEL[full.layerFits[0].model] : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? 'Cauchy（k = 0）' : '自動（B-spline）'}</div>
+          <div className="sub">{st ? (st.solutions[0].layers[0].model ? `${st.solutions[0].layers.length > 1 ? '多層：' : ''}${st.solutions[0].layers.map(l => stackModelLabel(l.model!)).join(' / ')}` : st.solutions[0].layers.length > 1 ? '多層（各層類型）' : '單層（類型自動決定）') : full.layerFits?.[0] && !go && full.model !== 'bspline' && full.layerFits[0].model !== 'auto' ? modelLabelIn(full.layerFits[0].model, false) : go ? `Gen-Osc ${OSC_KIND_LABEL[go.kind]} ${go.count} 個${go.auto ? '（自動）' : ''}` : r.model === 'cauchy' ? 'Cauchy（k = 0）' : 'B-Spline（只看 n/k，不做振子擬合）'}</div>
           {r.cauchyRangeNm && <div className="sub" data-testid="af-cauchy-range">只用 {fmt(r.cauchyRangeNm[0], 1)}–{fmt(r.cauchyRangeNm[1], 1)} nm</div>}
           {r.scan && !go ? <div className="sub">KK B-spline（含 Drude 項），節點 {r.settings?.nodeSpacingEv ?? '—'} eV</div>
             : (!r.model || r.model === 'bspline' || go) && <div className="sub">節點 {r.settings?.nodeSpacingEv ?? '—'} eV／視窗 {r.settings?.windowNm ?? '—'} nm</div>}
           {r.cauchy && <div className="sub">透明波段 ≥ {r.cauchy.transparentMinNm} nm</div>}
           <div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
+      {(() => { const steps = flowSteps(full); return <div className="uf-steps" data-testid="af-steps" style={{ margin: '6px 0' }}>
+        <div className="sl-step-title" style={{ margin: 0 }}>擬合步驟</div>
+        <div className="sl-muted" style={{ fontSize: 12 }} data-testid="af-flow-line">{flowLine(steps)}</div>
+        <table className="sl-table" style={{ maxWidth: 560 }}><thead><tr><th>#</th><th>步驟</th><th>膜厚 (nm)</th><th>MSE</th></tr></thead>
+          <tbody>{steps.map((s, i) => <tr key={i} data-testid="af-step-row"><td>{i + 1}</td><td>{s.label}</td><td>{s.thicknessNm ? s.thicknessNm.map(v => fmt(v, 2)).join(' / ') : '—'}</td><td>{s.mse !== undefined ? fmt(s.mse, 3) : '—'}</td></tr>)}</tbody></table>
+        {steps.some(s => s.mse === undefined) && <div className="sl-muted" style={{ fontSize: 11 }}>Gen-Osc 是把振子配到 B-Spline 的 ε，沒有 Ψ/Δ 的 MSE，所以只寫個數；Final Fit 才是對量測 Ψ/Δ 的擬合。</div>}
+      </div>; })()}
       <UncertaintyNotes u={unc} testId="af-unc" />
       {longwaveSingleAngleNote(full) && <div className="sl-muted" style={{ fontSize: 12, margin: '4px 0' }} data-testid="af-longwave-single">ⓘ {longwaveSingleAngleNote(full)}</div>}
       {longwaveKeptNote(full) && <div className="sl-muted" style={{ fontSize: 12, margin: '4px 0' }} data-testid="af-longwave-kept">ⓘ {longwaveKeptNote(full)}</div>}

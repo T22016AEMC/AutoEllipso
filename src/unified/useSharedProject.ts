@@ -10,13 +10,13 @@ import { importProjectJson } from '../data/export';
 import { projectWithImportedCsv } from '../data/userProjects';
 import { useBrowserCompute } from '../hooks/useBrowserCompute';
 import type { EllipsometryProject } from '../types/ellipsometry';
-import { adoptProject, DEFAULT_AUTO_LAYER, datasetFromPoints } from './autoBridge';
+import { adoptProject, datasetFromPoints, UNCHOSEN_AUTO_LAYER, withRememberedModel } from './autoBridge';
 import type { ImportedData } from './ImportModal';
 
-/** The empty project of the auto-fit page: one layer on 自動, Si substrate, no oxide, no data. */
+/** The empty project of the auto-fit page: one layer without a chosen model (or the one chosen last in this browser), Si substrate, no oxide, no data. */
 export function createAutoProject(): EllipsometryProject {
   const p = createBlankProject();
-  return { ...p, name: '未命名專案', layers: p.layers.map(l => ({ ...l, auto: { ...DEFAULT_AUTO_LAYER } })), fittingConfig: { ...p.fittingConfig, fitWavelengthMin: undefined, fitWavelengthMax: undefined } };
+  return withRememberedModel({ ...p, name: '未命名專案', layers: p.layers.map(l => ({ ...l, auto: { ...UNCHOSEN_AUTO_LAYER } })), fittingConfig: { ...p.fittingConfig, fitWavelengthMin: undefined, fitWavelengthMax: undefined } });
 }
 
 export type Template = 'sio2_multi' | 'sio2' | 'tio2' | 'blank';
@@ -34,7 +34,7 @@ export function useSharedProject() {
     setEpoch(e => e + 1);
     setSiteData({ fileName: d.fileName, sites: d.sites });
     setNotices(d.sites.length > 1 ? [`「${d.fileName}」有 ${d.sites.length} 個量測點：自動擬合逐點擬合，手動擬合用第 1 點。`] : []);
-    setProject(prev => projectWithImportedCsv(prev, datasetFromPoints(d.fileName, d.sites[0].points), false));
+    setProject(prev => withRememberedModel(projectWithImportedCsv(prev, datasetFromPoints(d.fileName, d.sites[0].points), false)));
   }, [setProject]);
 
   const newProject = useCallback((t: Template) => {

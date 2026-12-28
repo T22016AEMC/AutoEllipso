@@ -5,19 +5,20 @@
  */
 import React from 'react';
 import { Check, ChevronDown, ChevronUp, Info, Sliders } from 'lucide-react';
-import { MODEL_KEYS, MODEL_LABEL, OSC_MAX, isOscModel, oscCountOf, resizeGenOsc } from '../autofit/layerModels';
+import { AUTO_STACK_LABEL, BSPLINE_MENU_LABEL, MODEL_LABEL, OSC_MAX, isOscModel, oscCountOf, resizeGenOsc } from '../autofit/layerModels';
 import type { ModelKey } from '../autofit/types';
 import { materialRegistry } from '../materialRegistry/materialRegistry';
 import { modelRegistry } from '../modelRegistry/registry';
 import { nkSummaryText, readNkFile } from '../autofit/nkFile';
 import type { AutoLayerSettings, EllipsometryProject, Layer, ParameterValue, Substrate } from '../types/ellipsometry';
-import { autoOf, defaultOxide, hasTable, layerWithModel, onBound, opticalFixed, releaseOptical, toParamValues } from './autoBridge';
+import { autoOf, defaultOxide, hasTable, isUnchosen, layerWithModel, onBound, opticalFixed, releaseOptical, toParamValues } from './autoBridge';
+import { rememberModel } from './modelChoice';
 
 const MODEL_HINT: Record<ModelKey, string> = {
-  auto: '單層：B-spline（再依設定開 KK）。多層：Drude + 3 個 Lorentz。',
+  auto: 'B-Spline：只求 n、k（再依設定開 KK），不做振子擬合。',
   cauchy: '透明膜 n = A + B/λ² + C/λ⁴，k 由 k0 決定。',
   sellmeier: '透明膜的 Sellmeier 色散。',
-  gaussian: '振子模型（ε∞、UV 極點、IR 極點加數個 Gaussian 振子）。多層時先用「自動」解出該層，再逐個加振子。',
+  gaussian: '振子模型（ε∞、UV 極點、IR 極點加數個 Gaussian 振子）。多層時先用 Drude＋3 Lorentz 解出該層，再逐個加振子。',
   lorentz: '振子模型（ε∞、UV 極點、IR 極點加數個 Lorentz 振子）。',
   'tauc-lorentz': '振子模型（Tauc-Lorentz 振子，含能隙 Eg）。',
   drude: '自由載子（金屬或重摻雜）。',
@@ -80,7 +81,8 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
   const count = isOscModel(m) ? oscCountOf(m, params) : 0;
   const bound = onBound(layer.thickness, layer.thicknessMin, layer.thicknessMax);
 
-  const changeModel = (key: ModelKey) => onUpdateLayer(layerWithModel(layer, key, a.oscCount, emax));
+  const changeModel = (key: ModelKey) => { rememberModel(key); onUpdateLayer(layerWithModel(layer, key, a.oscCount, emax)); };
+  const multi = project.layers.length > 1, unchosen = isUnchosen(layer);
   const changeCount = (v: number | null) => {
     if (!isOscModel(m)) return;
     if (v === null) return onUpdateLayer(setAuto({ oscCount: null }));
@@ -90,7 +92,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
   const loadMaterial = (id: string) => {
     const mat = materialRegistry.get(id);
     if (!mat) return;
-    const key = ({ cauchy: 'cauchy', sellmeier: 'sellmeier', drude: 'drude', multi_oscillator: 'multi_oscillator', custom: 'custom', gaussian: 'gaussian', lorentz: 'lorentz', tauc_lorentz: 'tauc-lorentz' } as Record<string, ModelKey>)[mat.defaultModelId] ?? 'auto';
+    const key = ({ cauchy: 'cauchy', sellmeier: 'sellmeier', drude: 'drude', multi_oscillator: 'multi_oscillator', custom: 'custom', gaussian: 'gaussian', lorentz: 'lorentz', tauc_lorentz: 'tauc-lorentz' } as Record<string, ModelKey>)[mat.defaultModelId] ?? autoOf(layer).model;
     let next = { ...layerWithModel(layer, key, null, emax), materialName: mat.name };
     if (hasTable(key) && !isOscModel(key)) {
       const ps = modelRegistry.createParameterSet(mat.defaultModelId);
@@ -124,8 +126,14 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
         <div className="p-2.5 bg-slate-800/60 rounded-lg border border-slate-700 space-y-2">
           <div className="flex items-end gap-2">
             <label className="flex-1 min-w-0 text-[11px] font-bold text-slate-200">這一層的模型
-              <select aria-label="這一層的模型" data-testid="layer-model" value={m} onChange={e => changeModel(e.target.value as ModelKey)} className="mt-1 w-full bg-slate-900 border border-cyan-700/70 text-cyan-200 font-medium rounded px-2 py-1 text-xs">
-                {MODEL_KEYS.filter(k => k !== 'multi_oscillator').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
+              <select aria-label="這一層的模型" data-testid="layer-model" value={unchosen ? '' : m} onChange={e => changeModel(e.target.value as ModelKey)} className="mt-1 w-full bg-slate-900 border border-cyan-700/70 text-cyan-200 font-medium rounded px-2 py-1 text-xs">
+                {unchosen && <option value="" disabled>請選擇模型</option>}
+                <optgroup label="振子模型">{(['gaussian', 'lorentz', 'tauc-lorentz'] as ModelKey[]).map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}</optgroup>
+                <optgroup label="透明膜">{(['cauchy', 'sellmeier'] as ModelKey[]).map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}</optgroup>
+                <optgroup label="其他">
+                  <option value="drude">{MODEL_LABEL.drude}</option><option value="nk">{MODEL_LABEL.nk}</option><option value="custom">{MODEL_LABEL.custom}</option>
+                  <option value="auto">{multi ? AUTO_STACK_LABEL : BSPLINE_MENU_LABEL}</option>
+                </optgroup>
               </select></label>
             {isOscModel(m) && <label className="text-[11px] font-bold text-slate-200">振子數
               <select aria-label="振子數" data-testid="osc-count" value={user ? count : (a.oscCount ?? '')} onChange={e => changeCount(e.target.value === '' ? null : Number(e.target.value))} className="mt-1 block bg-slate-900 border border-slate-700 text-slate-100 rounded px-2 py-1 text-xs">
@@ -133,7 +141,9 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
                 {Array.from({ length: OSC_MAX }, (_, i) => <option key={i + 1} value={i + 1}>{i + 1}</option>)}
               </select></label>}
           </div>
-          <div className="flex items-start gap-1.5 text-[11px] text-slate-400"><Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" /><span>{MODEL_HINT[m]}</span></div>
+          <div className="text-[11px] text-slate-300" data-testid="model-guide">有吸收的膜選振子模型；可見光到近紅外都透明的膜選 Cauchy。</div>
+          {unchosen ? <div className="text-[11px] text-amber-300" role="status" data-testid="model-unchosen">請選擇模型（選了才能按「自動擬合」）。</div>
+            : <div className="flex items-start gap-1.5 text-[11px] text-slate-400"><Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" /><span>{m === 'auto' && multi ? '多層時這個模型是 Drude＋3 Lorentz；B-Spline 只用於單層。' : MODEL_HINT[m]}</span></div>}
           {m === 'nk' && <div className="text-[11px] space-y-1">
             <label className="block text-slate-300">匯入已知 n/k 檔<input type="file" accept=".csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="mt-1 block w-full text-slate-300" /></label>
             {a.nk ? <div className="text-slate-300" data-testid="nk-summary">已匯入{nkSummaryText(a.nk.name, a.nk)}</div> : <div className="text-amber-300">尚未匯入 n/k 檔；要先匯入才能擬合。</div>}

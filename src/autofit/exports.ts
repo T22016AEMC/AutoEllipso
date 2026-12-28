@@ -4,7 +4,7 @@ import { longwaveSummaryLine } from './longwaveText';
 import { g15 } from '../semilab/exportSea';
 import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
 import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
-import { MODEL_LABEL } from './layerModels';
+import { modelLabelIn } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
 import { EQUIVALENT_NK_NOTE, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from './scanText';
@@ -53,7 +53,7 @@ export function solutionView(r: AutofitResult, i: number): AutofitResult {
   return { ...r, mse: s.mse, points: s.points, peaks: s.peaks, n: m.n, k: m.k, thicknessNm: m.thicknessNm, ...(mixed ? { mixed } : {}) };
 }
 
-const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: 'Cauchy（透明波段，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
+const TARGET_TEXT = { bspline: 'B-Spline（只看 n/k，不做振子擬合）', cauchy: 'Cauchy（透明波段，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
 const OSC_TEXT = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
 /** 「A …、B …」with a fitted/fixed tag; layers with a model tag each value, older layers one tag for both. */
 export const cauchyText = (c: { A: number; B: number; fitted: boolean; aFitted?: boolean; bFitted?: boolean }) => {
@@ -128,14 +128,14 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   L.push('AutoEllipso 自動擬合摘要');
   L.push(`檔案：${source.fileName}${source.site && source.site !== source.fileName ? `（${source.site}）` : ''}`);
   if (source.measuredAt) L.push(`量測時間：${source.measuredAt}`);
-  const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${MODEL_LABEL[l.model]}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
+  const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${modelLabelIn(l.model, layers.length > 1)}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
   L.push(`結構：空氣 / ${structureOf(layers.map(lname), r.mixed)} / ${o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : ''}${o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
   const model = r.model ?? 'bspline';
   L.push(`目標模型：${model === 'stack' && r.stack && r.stack.solutions[0].layers.length === 1 ? '單層（依該層的模型）' : TARGET_TEXT[model]}${r.genosc ? `（${OSC_TEXT[r.genosc.kind]}，${r.genosc.count} 個振子，${r.genosc.auto ? '自動個數' : '使用者指定個數'}）` : ''}${r.cauchyRangeNm ? `；擬合波長 ${r.cauchyRangeNm[0].toFixed(1)}–${r.cauchyRangeNm[1].toFixed(1)} nm（透明波段）` : ''}`);
   L.push(`層設定（由上到下）：${layers.map((l, i) => `第 ${i + 1} 層 ${lname(l)}：${layerSetText(l)}${l.kind === 'cauchy' && l.cauchy ? `，A ${l.cauchy.A}、B ${l.cauchy.B}${l.cauchy.fitIndex ? '（擬合，A 限 ± 0.2）' : '（固定）'}` : ''}`).join('；')}`);
   if (r.layerFits?.some(f => f.params.length)) {
     L.push('各層擬合後的參數（值 [下限, 上限]，擬合：開／關）：');
-    r.layerFits.forEach((f, i) => { if (f.params.length) L.push(`  第 ${i + 1} 層 ${MODEL_LABEL[f.model]}：膜厚 ${fnum(f.thicknessNm)} nm；${f.params.map(q => `${q.id} ${fnum(q.value)} [${fnum(q.min)}, ${fnum(q.max)}]${q.fit ? '' : '（固定）'}`).join('；')}`); });
+    r.layerFits.forEach((f, i) => { if (f.params.length) L.push(`  第 ${i + 1} 層 ${modelLabelIn(f.model, r.layerFits!.length > 1)}：膜厚 ${fnum(f.thicknessNm)} nm；${f.params.map(q => `${q.id} ${fnum(q.value)} [${fnum(q.min)}, ${fnum(q.max)}]${q.fit ? '' : '（固定）'}`).join('；')}`); });
   }
   if (why) L.push(`※ ${UNUSABLE_CSV_NOTE[why].replace(/^# /, '')}`);
   if (r.stack) {

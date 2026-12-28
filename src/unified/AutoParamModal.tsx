@@ -4,7 +4,7 @@
  */
 import React, { useEffect, useMemo, useState } from 'react';
 import { fixed } from '../autofit/numfmt';
-import { MODEL_LABEL, isOscModel } from '../autofit/layerModels';
+import { isOscModel, modelLabelIn } from '../autofit/layerModels';
 import type { ParameterValue, Layer } from '../types/ellipsometry';
 import { autoOf, hasTable } from './autoBridge';
 import { useEscClose } from '../components/useEscClose';
@@ -50,7 +50,7 @@ export function AutoParamModal({ open, layers, layerId, disabled, onClose, onApp
       <div className="ap-box">
         <div className="ap-head"><h2>編輯參數</h2>
           {layers.length > 1 && <label>層 <select aria-label="要編輯的層" value={base.id} onChange={e => setId(e.target.value)}>{layers.map((x, i) => <option key={x.id} value={x.id}>第 {i + 1} 層 {x.name}</option>)}</select></label>}
-          <span className="ap-sub">{l.name}：{MODEL_LABEL[m]}</span>
+          <span className="ap-sub">{l.name}：{modelLabelIn(m, layers.length > 1)}</span>
           <button type="button" className="ap-x" aria-label="取消" onClick={onClose}>✕</button></div>
         <div className="ap-body">
           <p className="ap-note">改下面的初始值、上下限與擬合開關，再按「套用」。套用後這一層的初始值改為自訂（引擎照這張表擬合，關掉擬合的參數不會動，結果不會超出上下限）。</p>
@@ -69,7 +69,7 @@ export function AutoParamModal({ open, layers, layerId, disabled, onClose, onApp
                 <td><input type="checkbox" aria-label={`${q.id} 擬合`} checked={q.fit} onChange={e => setParam(q.id, { fit: e.target.checked })} /></td></tr>)}
             </tbody>
           </table>
-          {!table && <p className="ap-note">這個模型（{MODEL_LABEL[m]}）沒有參數表；只有膜厚範圍可以改。</p>}
+          {!table && <p className="ap-note">這個模型（{modelLabelIn(m, layers.length > 1)}）沒有參數表；只有膜厚範圍可以改。</p>}
           {table && isOscModel(m) && <p className="ap-note">振子個數在設定區的「振子數」改；改了個數會重建參數表。</p>}
         </div>
         <div className="ap-foot">
