@@ -9,7 +9,7 @@ const full = (v: number) => String(+v.toPrecision(15));
 export type ParamPatch = Partial<Pick<MParam, 'value' | 'min' | 'max' | 'fit'>>;
 
 /** A number box. While it is not being edited it shows the rounded value; clicking in shows the exact one; only typing changes the number. */
-function Num({ label, value, onChange, disabled, testId, digits = 4, bold }: { label: string; value: number; onChange: (v: number) => void; disabled?: boolean; testId?: string; digits?: number; bold?: boolean }) {
+export function Num({ label, value, onChange, disabled, testId, digits = 4, bold }: { label: string; value: number; onChange: (v: number) => void; disabled?: boolean; testId?: string; digits?: number; bold?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input aria-label={label} data-testid={testId} type="text" inputMode="decimal" disabled={disabled} className={`mm-num${bold ? ' mm-fit' : ''}`}
@@ -21,7 +21,7 @@ function Num({ label, value, onChange, disabled, testId, digits = 4, bold }: { l
 }
 
 /** One parameter: (fit) mark that switches fitting on/off, the value, and a small button that opens its limits. */
-function Cell({ p, id, label, locked, onParam, open, onOpen, digits }: { p: MParam | undefined; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void; open: boolean; onOpen: () => void; digits?: number }) {
+export function Cell({ p, id, label, locked, onParam, open, onOpen, digits }: { p: MParam | undefined; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void; open: boolean; onOpen: () => void; digits?: number }) {
   if (!p) return <td className="mm-empty" />;
   return (
     <td>
@@ -33,7 +33,7 @@ function Cell({ p, id, label, locked, onParam, open, onOpen, digits }: { p: MPar
     </td>
   );
 }
-function Bounds({ p, id, label, locked, onParam }: { p: MParam; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void }) {
+export function Bounds({ p, id, label, locked, onParam }: { p: MParam; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void }) {
   return (
     <span className="mm-bounds">{label}　下限 <Num label={`${label} 下限`} testId={`${id}-min`} value={p.min} disabled={locked} onChange={v => onParam({ min: v })} />　上限 <Num label={`${label} 上限`} testId={`${id}-max`} value={p.max} disabled={locked} onChange={v => onParam({ max: v })} /></span>
   );
@@ -45,6 +45,8 @@ export interface ModelEditorProps {
   /** One line about the substrate and the oxide layer, and the button that opens 擬合設定. */
   substrateText: string;
   onOpenSettings: () => void;
+  /** Several layers: the layer list shows the substrate, so the editor does not repeat it. */
+  hideSubstrate?: boolean;
   onParam: (osc: string | null, param: string, patch: ParamPatch) => void;
   onThickness: (patch: Partial<MModel['thickness']>) => void;
   onType: (osc: string, type: OscType) => void;
@@ -91,7 +93,7 @@ export function ModelEditor(p: ModelEditorProps) {
             <span className="mm-bounds">下限 <Num label="膜厚 下限" testId="d-min" digits={2} value={t.min} disabled={locked} onChange={v => p.onThickness({ min: v })} />　上限 <Num label="膜厚 上限" testId="d-max" digits={2} value={t.max} disabled={locked} onChange={v => p.onThickness({ max: v })} /></span>
           )}
         </div>
-        <div className="mm-field mm-wide"><span className="mm-lab">基板與氧化層</span><span data-testid="substrate-text">{p.substrateText}</span> <button type="button" className="mm-link" onClick={p.onOpenSettings}>修改…</button></div>
+        {!p.hideSubstrate && <div className="mm-field mm-wide"><span className="mm-lab">基板與氧化層</span><span data-testid="substrate-text">{p.substrateText}</span> <button type="button" className="mm-link" onClick={p.onOpenSettings}>修改…</button></div>}
       </section>
       <section className="mm-block" aria-label="ε∞ 與極點">
         {epsCell('eps_inf', 'ε∞')}

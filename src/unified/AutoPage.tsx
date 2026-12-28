@@ -20,7 +20,7 @@ import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
 import { AutoParamModal } from './AutoParamModal';
-import { modelFromAuto } from '../autofit/manualFit';
+import { layersFromAuto } from '../autofit/manualStack';
 import { ImportModal } from './ImportModal';
 import type { SharedProject } from './useSharedProject';
 
@@ -28,7 +28,7 @@ interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'err
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
-export default function AutoPage({ shared, active, onResult, onSendToManual }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null) => void; onSendToManual?: (r: AutofitResult) => void }) {
+export default function AutoPage({ shared, active, onResult, onSendToManual }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null, sol?: number) => void; onSendToManual?: (r: AutofitResult, sol: number) => void }) {
   const { compute, siteData, notices, setNotices } = shared;
   const { project, setProject } = compute;
   const [selected, setSelected] = useState<string>(() => project.layers[0]?.id ?? 'ambient');
@@ -181,7 +181,6 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
 
   const cur = runs[shownRun]?.result ?? null;
   useEffect(() => setSolIdx(0), [cur]);
-  useEffect(() => { onResult?.(cur && !busy ? cur : null); }, [cur, busy]);   // eslint-disable-line react-hooks/exhaustive-deps
   const multi = sites.length > 1;
   const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
   const siteTag = multi ? `-${shownRun + 1}` : '';
@@ -214,6 +213,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   // Ψ/Δ model curves and residuals always come from the selected fit result (any model, any number of layers, the chosen candidate, the chosen site);
   // before a fit there are none (the residual plots say 尚未擬合 rather than drawing zeros).
   const solShown = cur ? Math.min(solIdx, (cur.stack?.solutions.length ?? 1) - 1) : 0;
+  useEffect(() => { onResult?.(cur && !busy ? cur : null, solShown); }, [cur, busy, solShown]);   // eslint-disable-line react-hooks/exhaustive-deps
   const points: EllipsometryDataPoint[] = useMemo(() => {
     const pts = project.experimentData?.points ?? [];
     const strip = (p: EllipsometryDataPoint) => { const { psiCalc, deltaCalc, psiResidual, deltaResidual, ...rest } = p; return rest as EllipsometryDataPoint; };
@@ -351,7 +351,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
             </div>
           </section>}
           {cur ? <Result key={`${shownRun}-${cur.seconds}`} r={cur} label={runs[shownRun].label} stale={stale} sol={solShown} onSol={setSolIdx} onDownload={doDownload} scanView={scanView}
-            onEditParams={() => setParamOpen(true)} toManual={onSendToManual ? (() => { const c = modelFromAuto(cur); return { disabled: !c.model || project.layers.length !== 1, reason: c.reason ?? (project.layers.length !== 1 ? '手動擬合目前支援單層，多層請用自動擬合' : ''), go: () => onSendToManual(cur) }; })() : undefined} />
+            onEditParams={() => setParamOpen(true)} toManual={onSendToManual ? (() => { const c = layersFromAuto(cur, solShown); return { disabled: !c.layers, reason: c.reason ?? '', go: () => onSendToManual(cur, solShown) }; })() : undefined} />
             : runs.some(r => r.status === 'error') ? null : <div className="sl-muted uf-empty" data-testid="af-noresult">結果會顯示在這裡（膜厚、MSE、主要吸收峰、各層結果、候選解、警示、振子表、Ψ/Δ 與 n/k 圖，和四個下載）。</div>}
         </div>
       </div>

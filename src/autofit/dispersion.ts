@@ -171,6 +171,15 @@ export function cauchyModel(fixed: { A: number; B: number } | null): EpsModel {
   return new TermModel(fixed ? 0 : 2, [{ off: 0, n: fixed ? 0 : 2, fn }]);
 }
 
+/** Three-term Cauchy n = A + B·u² + C·u⁴ (u = 1000/λ(nm), the registry's Cauchy with k = 0), x = [A, B, C]. Manual-fit layers whose C is not fixed at 0. */
+export function cauchyAbcModel(): EpsModel {
+  const fn: TermFn = (E, p, o, out) => {
+    const u2 = (1000 / (HC / E)) ** 2, nn = p[o] + p[o + 1] * u2 + p[o + 2] * u2 * u2;
+    out[0] = nn * nn; out[1] = 0;
+  };
+  return new TermModel(3, [{ off: 0, n: 3, fn }]);
+}
+
 /** Tabulated n, k (fixed, no parameters), linearly interpolated in wavelength. */
 export function tableModel(t: { wavelengthNm: number[]; n: number[]; k: number[] }, name: string): EpsModel {
   const idx = t.wavelengthNm.map((_, i) => i).sort((a, b) => t.wavelengthNm[a] - t.wavelengthNm[b]);

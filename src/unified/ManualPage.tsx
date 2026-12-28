@@ -4,7 +4,8 @@
  */
 import React, { useMemo, useRef, useState } from 'react';
 import { download, efitLayerTag, efitNkCsv, nkCsv, psiDeltaCsv, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason } from '../autofit/exports';
-import { evaluateState, type ManualFitState } from '../autofit/manualFit';
+import type { ManualFitState } from '../autofit/manualFit';
+import { evaluateStackState, hasModel as stateHasModel, layersOf, rangeOfLayers } from '../autofit/manualStack';
 import type { AutofitResult } from '../autofit/types';
 import { ExpertFittingPanel } from '../components/ExpertFittingPanel';
 import { ModelLibraryModal } from '../components/ModelLibraryModal';
@@ -17,13 +18,14 @@ import type { SharedProject } from './useSharedProject';
 
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
-export default function ManualPage({ shared, active, autoResult }: { shared: SharedProject; active: boolean; autoResult: AutofitResult | null }) {
+export default function ManualPage({ shared, active, autoResult, autoSol = 0 }: { shared: SharedProject; active: boolean; autoResult: AutofitResult | null; autoSol?: number }) {
   const { compute, siteData, notices, setNotices } = shared;
   const { project, setProject } = compute;
   const [importOpen, setImportOpen] = useState(false);
   const [dropFile, setDropFile] = useState<File | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [selLayer, setSelLayer] = useState(0);   // the layer whose parameters are open; E-FIT-NK is that layer's
   const fileInput = useRef<HTMLInputElement>(null);
   const importSeq = useRef(0);
   const st: ManualFitState | undefined = project.manualFit;
@@ -31,16 +33,23 @@ export default function ManualPage({ shared, active, autoResult }: { shared: Sha
 
   // the downloads are the auto page's functions on the result of the table as it is on screen
   const doDownload = (kind: 'nk' | 'psi' | 'efitnk' | 'summary') => {
-    if (!st?.model) return;
-    const ev = evaluateState(pointsOf(project), manualOptionsOf(project), st);
+    if (!st || !stateHasModel(st)) return;
+    const layers = layersOf(st);
+    let ev: ReturnType<typeof evaluateStackState>;
+    try { ev = evaluateStackState(pointsOf(project), manualOptionsOf(project, rangeOfLayers(layers)), st); } catch (e) { alert(`無法計算：${(e as Error).message}`); return; }
     if (!ev?.result) return;
     const cur = ev.result, bad = unusableReason(cur), sfx = bad ? UNDETERMINED_FILE_SUFFIX : '';
+    const li = Math.min(selLayer, layers.length - 1), lay = cur.stack?.solutions[0].layers[li];
     if (kind === 'nk') download(`${name}_nk${sfx}.csv`, nkCsv(cur));
     if (kind === 'psi') download(`${name}_Psi_Delta_fit${sfx}.csv`, psiDeltaCsv(cur));
-    if (kind === 'efitnk' && !bad) download(`${name}${efitLayerTag(cur)?.file ?? ''}-E-FIT-NK.csv`, efitNkCsv(cur), 'text/csv', false);
+    if (kind === 'efitnk' && !bad) {
+      // several layers: the layer that is open (its n, k and its number in the file name)
+      const tag = cur.stack && lay ? { file: `_第${li + 1}層${lay.name.replace(/[\\/:*?"<>|\s]+/g, '')}` } : efitLayerTag(cur);
+      download(`${name}${tag?.file ?? ''}-E-FIT-NK.csv`, efitNkCsv(cur.stack && lay ? { ...cur, n: lay.n, k: lay.k } : cur), 'text/csv', false);
+    }
     if (kind === 'summary') download(`${name}_summary${sfx}.txt`, summaryText(cur, { fileName: siteData?.fileName ?? project.experimentData?.filename ?? '', site: undefined, measuredAt: null, pick: null }), 'text/plain');
   };
-  const has = !!st?.model && project.layers.length === 1;
+  const has = !!st && stateHasModel(st);
   const downloads = has ? [
     { id: 'nk', label: 'n/k CSV', sub: '波長、n、k', onClick: () => doDownload('nk') },
     { id: 'psi', label: 'Ψ/Δ 量測數據與模型擬合 CSV', sub: '量測值、擬合曲線', onClick: () => doDownload('psi') },
@@ -77,7 +86,7 @@ export default function ManualPage({ shared, active, autoResult }: { shared: Sha
         onOpenModelLibrary={() => setLibraryOpen(true)} onOpenTestsModal={noop} onOpenStrategyModal={() => setSettingsOpen(true)}
       />
       {notices.length > 0 && <div className="uf-notices ui1-surface" role="status" data-testid="mp-notices">{notices.map((n, i) => <span key={i}>ℹ {n}</span>)}<button type="button" className="uf-linkbtn" onClick={() => setNotices([])}>知道了</button></div>}
-      <ExpertFittingPanel project={project} onChange={setProject} disabled={compute.busy} autoResult={autoResult} onOpenSettings={() => setSettingsOpen(true)} />
+      <ExpertFittingPanel project={project} onChange={setProject} disabled={compute.busy} autoResult={autoResult} autoSol={autoSol} selected={selLayer} onSelect={setSelLayer} onOpenSettings={() => setSettingsOpen(true)} />
       <AutoSettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} project={project} onChange={setProject} busy={false} />
       <ImportModal open={importOpen} initialFile={dropFile} onClose={() => { setImportOpen(false); setDropFile(null); }} onImported={d => shared.importData(d)} />
       <ModelLibraryModal isOpen={libraryOpen} onClose={() => setLibraryOpen(false)} />

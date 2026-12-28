@@ -128,32 +128,41 @@ export interface NkCoverage {
  * the fit range changes only when the user presses the button that offers the overlap.
  */
 export function nkCoverage(p: EllipsometryProject): NkCoverage | null {
-  if (!p.experimentData?.points.length) return null;
-  const o = engineOptionsOf(p), lo0 = o.fitMinNm ?? -Infinity, hi0 = o.fitMaxNm ?? Infinity, want = o.aois && o.aois.length ? o.aois : null;
-  const wls = pointsOf(p).filter(q => q.wavelengthNm >= lo0 && q.wavelengthNm <= hi0 && (!want || want.some(a => Math.abs(a - q.aoiDeg) < 1e-6))).map(q => q.wavelengthNm);
-  if (!wls.length) return null;
-  const lo = wls.reduce((a, b) => Math.min(a, b)), hi = wls.reduce((a, b) => Math.max(a, b)), tol = 1e-9;
   const files: { i: number; a: number; b: number }[] = [];
   p.layers.forEach((l, i) => {
     const a = autoOf(l), t = a.model === 'nk' ? a.nk : undefined;
     if (t && t.wavelengthNm.length) files.push({ i, a: t.wavelengthNm.reduce((x, y) => Math.min(x, y)), b: t.wavelengthNm.reduce((x, y) => Math.max(x, y)) });
   });
+  return coverageOf(p, files, p.layers.length > 1);
+}
+/** The same check for the known-n/k layers of the manual model (files: layer index and the wavelength range of its n/k table). */
+export function coverageOf(p: EllipsometryProject, files: { i: number; a: number; b: number }[], many: boolean): NkCoverage | null {
+  if (!p.experimentData?.points.length) return null;
+  const o = engineOptionsOf(p), lo0 = o.fitMinNm ?? -Infinity, hi0 = o.fitMaxNm ?? Infinity, want = o.aois && o.aois.length ? o.aois : null;
+  const wls = pointsOf(p).filter(q => q.wavelengthNm >= lo0 && q.wavelengthNm <= hi0 && (!want || want.some(a => Math.abs(a - q.aoiDeg) < 1e-6))).map(q => q.wavelengthNm);
+  if (!wls.length) return null;
+  const lo = wls.reduce((a, b) => Math.min(a, b)), hi = wls.reduce((a, b) => Math.max(a, b)), tol = 1e-9;
   const short = files.filter(f => f.a > lo + tol || f.b < hi - tol);
   if (!short.length) return null;
   const oLo = Math.max(lo, ...files.map(f => f.a)), oHi = Math.min(hi, ...files.map(f => f.b));
   const inside = new Set(wls.filter(w => w >= oLo - tol && w <= oHi + tol)).size;
   const overlap: [number, number] | null = oLo < oHi && inside >= 10 ? [oLo, oHi] : null;
-  const many = p.layers.length > 1;
   const said = short.map(f => `${many ? `第 ${f.i + 1} 層的 ` : ''}n/k 檔只有 ${wlText(f.a)}–${wlText(f.b)} nm`).join('；');
   return { message: `${said}，擬合波長是 ${wlText(lo)}–${wlText(hi)} nm。${overlap ? '' : (oLo < oHi ? `重疊的範圍裡量測點太少（${inside} 個），不能使用。` : '兩者沒有重疊，這個 n/k 檔不能用在這份資料。')}`, overlap };
 }
 
 /** Why the fit cannot start (null = it can). Same checks as the engine, so the message is the engine's. */
-export function problemOf(p: EllipsometryProject): string | null {
+/** The checks of problemOf that do not depend on the auto page's layers (the manual page has its own). */
+export function dataProblemOf(p: EllipsometryProject): string | null {
   if (!p.experimentData?.points.length) return '先匯入 Ψ/Δ 檔';
   const fr = fitRangeOf(p);
   if (fr && !(fr[0] < fr[1])) return WAVELENGTH_RANGE_PROBLEM;
   if (p.substrate.modelId !== 'tabulated_si' && !p.substrate.measured) return '自動擬合只支援 Si 基板或實測基板 n/k。';
+  return null;
+}
+export function problemOf(p: EllipsometryProject): string | null {
+  const base = dataProblemOf(p);
+  if (base) return base;
   try {
     const specs = layerSpecsOf(p);
     checkLayers(specs);
@@ -175,8 +184,9 @@ export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'l
 }
 /** Options of the step-by-step manual fit: the project's engine options and the film of its first layer (what the auto page builds for it). */
 export function manualOptionsOf(p: EllipsometryProject, rangeNm?: [number, number] | null): Partial<AutofitOptions> {
+  // the manual model is independent of the auto page's layers: only a single auto layer's range is offered as the start of 建立新模型
   const l = p.layers[0], a = l ? autoOf(l) : DEFAULT_AUTO_LAYER;
-  return filmOptions(engineOptionsOf(p), rangeNm !== undefined ? rangeNm : l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
+  return filmOptions(engineOptionsOf(p), rangeNm !== undefined ? rangeNm : p.layers.length === 1 && l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
 }
 export function optionsOf(p: EllipsometryProject): AutofitOptions {
   return { ...engineOptionsOf(p), layers: layerSpecsOf(p) };

@@ -168,7 +168,11 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           <tbody>{st.solutions.map((c, i) => { const p = peaksByHeight(c.peaks)[0]; return <tr key={i} className={i === sol ? 'sl-row-active' : ''} style={{ cursor: 'pointer' }} onClick={() => setSol(i)} data-testid="af-candidate">
             <td>{i + 1}</td>{c.layers.map((l, j) => <td key={j}>{fmt(l.thicknessNm, 2)}</td>)}<td>{fmt(c.mse, 3)}</td><td>{p ? `${fmt(p.wavelengthNm, 1)} nm／${fmt(p.k, 4)}` : '無'}</td></tr>; })}</tbody></table>
       </div>}
-      {full.layerFits?.some(f => f.params.length) && <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} />}
+      {full.layerFits?.some(f => f.params.length) ? <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} />
+        : toManual && <div className="uf-fitparams" data-testid="af-to-manual-row">
+          <div className="uf-fitparams-head"><span className="uf-fitparams-actions"><button type="button" data-testid="af-to-manual" disabled={toManual.disabled} title={toManual.disabled ? toManual.reason : '把這個結果送到手動擬合頁，接著手動調整'} onClick={toManual.go}>到手動擬合調整</button></span></div>
+          {toManual.disabled && <div className="sl-muted" style={{ fontSize: 11 }} data-testid="af-to-manual-why">「到手動擬合調整」不能用：{toManual.reason}</div>}
+        </div>}
       <details className="uf-explain" data-testid="af-explain"><summary>計算說明</summary>
       {go && <div className="sl-muted" style={{ fontSize: 12, marginTop: 4 }} data-testid="af-genosc-steps">每加一個振子的 MSE：{go.steps.map(s => `${s.count} 個 ${fmt(s.mse, 2)}`).join('、')}</div>}
       {full.kkSpline && <div className="sl-muted" style={{ marginTop: 8, fontSize: 12 }} data-testid="af-kk">B-spline（KK 開）：{full.kkSpline.userSpacing ? `你指定的B-Spline 解析度 ${full.kkSpline.chosenEv} eV` : `試了 ${full.kkSpline.tried.map(t => `${t.nodeSpacingEv} eV（MSE ${fmt(t.mse, 2)}）`).join('、')}，採用 ${full.kkSpline.chosenEv} eV（MSE 最低）`}；不開 KK 的 B-spline：膜厚 {fmt(full.kkSpline.plain.thicknessNm, 2)} nm、MSE {fmt(full.kkSpline.plain.mse, 2)}。</div>}

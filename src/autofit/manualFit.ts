@@ -51,6 +51,16 @@ export interface MModel {
   variant: 'single' | 'absorbing';
 }
 
+/** Thickness of a layer: value, limits and whether the fit moves it. */
+export interface MThickness { value: number; min: number; max: number; fit: boolean }
+/** The manual model is 1–3 layers, top → bottom; each layer is an oscillator table, a Cauchy (A, B, C) or a known n/k table. */
+export const MAX_LAYERS = 3;
+export interface MOscLayer { id: string; name: string; type: 'osc'; model: MModel }
+export interface MCauchyLayer { id: string; name: string; type: 'cauchy'; thickness: MThickness; /** A, B, C (C is fixed at 0 unless the user releases it). */ params: MParam[] }
+export interface MNkLayer { id: string; name: string; type: 'nk'; thickness: MThickness; nk: { name: string; wavelengthNm: number[]; n: number[]; k: number[] } }
+export type MLayer = MOscLayer | MCauchyLayer | MNkLayer;
+export type MLayerType = MLayer['type'];
+
 const EPS_IDS = ['eps_inf', 'uv_amp', 'uv_e', 'ir_amp'];
 const EPS_NAMES = ['ε∞', 'UV 極點振幅', 'UV 極點能量 (eV)', 'IR 極點振幅'];
 const EPS_DEFAULT = [1.5, 60, 11, 0.01];
@@ -407,7 +417,7 @@ export function resultOf(ctx: Ctx, baseIn: AutofitResult | null, m: MModel, ev: 
 }
 
 /** What a model opened from a file has instead of a B-spline result (the downloads and the peak search need these fields). */
-function stubBase(ctx: Ctx, m: MModel): AutofitResult {
+export function stubBase(ctx: Ctx, m: Pick<MModel, 'thickness'>): AutofitResult {
   return {
     thicknessNm: m.thickness.value, thicknessUndetermined: false, thicknessFixed: !m.thickness.fit, mse: NaN, aoiShiftDeg: 0, wavelengthNm: Array.from(ctx.P.wl), n: [], k: [], peaks: [], points: [],
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0, warnings: [], notes: [], seconds: 0, options: ctx.opt,
@@ -438,7 +448,7 @@ export type ManualStageId = (typeof MANUAL_STAGES)[number]['id'];
 export const STAGE_IDS = MANUAL_STAGES.map(s => s.id) as ManualStageId[];
 
 export interface ManualSettings { kk: boolean; oscKind: OscKindName; oscCount: number | null }
-export interface ManualSnapshot { model: MModel | null; genosc?: GenOscSummary; fitted: boolean; epsRms?: { eps1: number; eps2: number } | null }
+export interface ManualSnapshot { model: MModel | null; /** Several layers or a layer that is not an oscillator table: the layers (model is then null). */ layers?: MLayer[]; genosc?: GenOscSummary; fitted: boolean; epsRms?: { eps1: number; eps2: number } | null }
 export interface ManualCandidate { id: string; name: string; stage: number; snapshot: ManualSnapshot }
 export type GenOscSummary = Omit<GenOscOut, 'model' | 'target'>;
 export interface ManualFitState {
@@ -454,6 +464,10 @@ export interface ManualFitState {
   genosc?: GenOscSummary;
   /** The live table: Gen-Osc builds it; the user edits it; the last step fits it. */
   model?: MModel;
+  /** The manual model when it is not a single oscillator table (src/autofit/manualStack.ts: layersOf). When set, `model` is not used. */
+  layers?: MLayer[];
+  /** The layers before the last 擬合 (the 還原 button puts them back). */
+  restoreLayers?: MLayer[] | null;
   /** The table was fitted to the measured Ψ/Δ on the last step (and not edited since). */
   fitted?: boolean;
   epsRms?: { eps1: number; eps2: number } | null;
@@ -628,9 +642,12 @@ export function initialSettings(layerModel: string | undefined, count: number | 
   const kind = layerModel === 'gaussian' || layerModel === 'lorentz' || layerModel === 'tauc-lorentz' ? layerModel : 'gaussian';
   return { kk: false, oscKind: kind, oscCount: kind === layerModel ? count ?? null : null };
 }
-export const snapshotOf = (st: ManualFitState): ManualSnapshot => ({ model: st.model ? plain(st.model) : null, genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null });
+export const snapshotOf = (st: ManualFitState): ManualSnapshot => (st.layers
+  ? { model: null, layers: plain(st.layers), genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null }
+  : { model: st.model ? plain(st.model) : null, genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null });
 export function restoreSnapshot(st: ManualFitState, c: ManualCandidate): ManualFitState {
-  return { ...st, model: c.snapshot.model ? plain(c.snapshot.model) : undefined, genosc: c.snapshot.genosc, fitted: c.snapshot.fitted, epsRms: c.snapshot.epsRms ?? null, stage: Math.max(st.stage, c.stage) };
+  const layers = c.snapshot.layers ? plain(c.snapshot.layers) : undefined;
+  return { ...st, model: c.snapshot.model && !layers ? plain(c.snapshot.model) : undefined, layers, genosc: c.snapshot.genosc, fitted: c.snapshot.fitted, epsRms: c.snapshot.epsRms ?? null, stage: Math.max(st.stage, c.stage) };
 }
 /** Everything except the candidates (the undo history keeps these, the candidates are kept apart). */
 export const withoutCandidates = (st: ManualFitState): ManualFitState => ({ ...st, candidates: [] });
@@ -658,13 +675,33 @@ export function modelProblem(m: unknown): string | null {
   }
   return null;
 }
+const validThickness = (t: unknown) => { const q = t as MThickness | undefined; return !!q && isNum(q.value) && isNum(q.min) && isNum(q.max) && q.min <= q.max && typeof q.fit === 'boolean'; };
+/** Why saved layers cannot be used (null = fine). */
+export function layersProblem(ls: unknown): string | null {
+  if (!Array.isArray(ls) || ls.length < 1 || ls.length > MAX_LAYERS) return `層數要是 1–${MAX_LAYERS}`;
+  for (const l of ls as MLayer[]) {
+    if (!l || typeof l !== 'object' || typeof l.id !== 'string' || typeof l.name !== 'string') return '層的格式不對';
+    if (l.type === 'osc') { const why = modelProblem(l.model); if (why) return `振子層：${why}`; }
+    else if (l.type === 'cauchy') {
+      if (!validThickness(l.thickness)) return 'Cauchy 層的膜厚格式不對';
+      if (!Array.isArray(l.params) || l.params.length !== 3 || !l.params.every(validParam) || l.params.map(p => p.id).join() !== 'A,B,C') return 'Cauchy 層的參數格式不對';
+    } else if (l.type === 'nk') {
+      const t = l.nk;
+      if (!validThickness(l.thickness)) return '已知 n/k 層的膜厚格式不對';
+      if (!t || typeof t.name !== 'string' || !Array.isArray(t.wavelengthNm) || !Array.isArray(t.n) || !Array.isArray(t.k) || t.n.length !== t.wavelengthNm.length || t.k.length !== t.wavelengthNm.length
+        || ![...t.wavelengthNm, ...t.n, ...t.k].every(isNum)) return '已知 n/k 層的資料格式不對';
+    } else return '層的類型不明';
+  }
+  return null;
+}
 /** The saved manual-fit state of a project file; null when the file has none or it cannot be used (an old file keeps opening). */
 export function readManualFit(raw: unknown): { state: ManualFitState | null; warning?: string } {
   if (raw === undefined || raw === null) return { state: null };
   const s = raw as ManualFitState;
   if (typeof s !== 'object' || s.version !== 2 || !Array.isArray(s.candidates) || !s.settings || !s.done || !s.sig) return { state: null, warning: '專案裡的手動擬合紀錄格式不明，已略過；請重新做手動擬合。' };
-  if (s.model !== undefined) { const why = modelProblem(s.model); if (why) return { state: null, warning: `專案裡的手動擬合振子表不能用（${why}），已略過。` }; }
-  const candidates = s.candidates.filter(c => c && typeof c.id === 'string' && (c.snapshot?.model === null || (c.snapshot && modelProblem(c.snapshot.model) === null)));
+  if (s.layers !== undefined) { const why = layersProblem(s.layers); if (why) return { state: null, warning: `專案裡的手動擬合模型不能用（${why}），已略過。` }; }
+  else if (s.model !== undefined) { const why = modelProblem(s.model); if (why) return { state: null, warning: `專案裡的手動擬合振子表不能用（${why}），已略過。` }; }
+  const candidates = s.candidates.filter(c => c && typeof c.id === 'string' && (c.snapshot?.layers ? layersProblem(c.snapshot.layers) === null : (c.snapshot?.model === null || (c.snapshot && modelProblem(c.snapshot.model) === null))));
   const dropped = s.candidates.length - candidates.length;
   return { state: { ...s, candidates, stage: Math.min(MANUAL_STAGES.length - 1, Math.max(0, Math.floor(isNum(s.stage) ? s.stage : 0))) }, warning: dropped ? `有 ${dropped} 個手動擬合候選格式不對，已略過。` : undefined };
 }

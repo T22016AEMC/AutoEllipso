@@ -85,6 +85,7 @@ export function ManualWizard(w: WizardProps) {
       <div className="mw-box">
         <header className="mw-head">
           <h2>建立新模型</h2>
+          <span className="mw-sub" data-testid="wizard-subtitle">先建立一層，完成後可再新增其他層</span>
           <ol className="mw-steps" aria-label="步驟">{STEPS.map((s, i) => <li key={s} aria-current={step === i ? 'step' : undefined} className={step === i ? 'on' : i < step ? 'done' : ''}>{i + 1}. {s}</li>)}</ol>
           <button type="button" className="mw-x" aria-label="取消建立新模型" data-testid="wizard-cancel-x" onClick={w.onCancel}>✕</button>
         </header>

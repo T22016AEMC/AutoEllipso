@@ -9,7 +9,8 @@ import './unified.css';
 import AutoPage from './AutoPage';
 import ManualPage from './ManualPage';
 import type { AutofitResult } from '../autofit/types';
-import { modelFromAuto, withModel } from '../autofit/manualFit';
+import { newManualFit } from '../autofit/manualFit';
+import { layersFromAuto, stateWithLayers } from '../autofit/manualStack';
 import { useSharedProject } from './useSharedProject';
 import BeforeAfterTab from '../semilab/BeforeAfterTab';
 import MaterialTab from '../semilab/MaterialTab';
@@ -31,7 +32,8 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
   const [visited, setVisited] = useState<Set<UnifiedTab>>(() => new Set([initialTab]));
   const [baSub, setBaSub] = useState<'ba' | 'material'>('ba');
   const shared = useSharedProject();
-  const [autoResult, setAutoResult] = useState<AutofitResult | null>(null);
+  const [autoShown, setAutoShown] = useState<{ result: AutofitResult | null; sol: number }>({ result: null, sol: 0 });
+  const autoResult = autoShown.result;
   const [materials, setMaterials] = useState<Material[]>(loadMaterials);
   const [activeId, setActiveId] = useState<string | null>(() => { try { return window.localStorage.getItem(ACTIVE_KEY); } catch { return null; } });
   const [storageFailed, setStorageFailed] = useState(false);
@@ -44,10 +46,10 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
     window.history.replaceState(null, '', '/' + TAB_HASH[t]);
   };
   /** 「到手動擬合調整」 on the auto page: the result's table becomes the manual page's model. */
-  const sendToManual = (r: AutofitResult) => {
-    const c = modelFromAuto(r);
-    if (!c.model) return;
-    shared.compute.setProject(p => ({ ...p, manualFit: withModel(p.manualFit, c.model!, 'auto') }));
+  const sendToManual = (r: AutofitResult, sol: number) => {
+    const c = layersFromAuto(r, sol);
+    if (!c.layers) return;
+    shared.compute.setProject(p => ({ ...p, manualFit: stateWithLayers(p.manualFit, c.layers!, 'auto', newManualFit(p.manualFit?.settings)) }));
     go('manual');
   };
   const change = (next: Material[], id?: string) => { setMaterials(next); setStorageFailed(!saveMaterials(next)); if (id) setActiveId(id); };
@@ -60,9 +62,9 @@ export default function UnifiedPage({ initialTab }: { initialTab: UnifiedTab }) 
           {TABS.map(t => <button key={t.id} role="tab" id={`uf-tab-${t.id}`} aria-selected={tab === t.id} onClick={() => go(t.id)}>{t.label}</button>)}
         </div>
       </header>
-      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} onResult={setAutoResult} onSendToManual={sendToManual} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
+      {visited.has('auto') && <AutoPage shared={shared} active={tab === 'auto'} onResult={(result, sol = 0) => setAutoShown({ result, sol })} onSendToManual={sendToManual} />}   {/* mounted when first opened, so a direct link to 手動擬合 has one set of page ids */}
       <div hidden={tab !== 'manual'} role="tabpanel" aria-label="手動擬合" className="uf-manual">
-        {visited.has('manual') && <ManualPage shared={shared} active={tab === 'manual'} autoResult={autoResult} />}
+        {visited.has('manual') && <ManualPage shared={shared} active={tab === 'manual'} autoResult={autoResult} autoSol={autoShown.sol} />}
       </div>
       <div hidden={tab !== 'ba'} role="tabpanel" aria-label="Semilab 膜厚校正">
         <p className="uf-ba-lead" data-testid="ba-lead">用已在 SEA 重新擬合過的樣品建立校正模型，再校正同材料新樣品的機台膜厚。結果由統計推算，不是逐點重新擬合。</p>
