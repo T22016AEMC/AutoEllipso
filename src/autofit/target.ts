@@ -23,6 +23,7 @@ import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registry
 import { boundedLsq } from './lsq';
 import { kkDeviation } from './reliability';
 import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
+import { kkUncertainty } from './uncertaintySpline';
 import { Layered } from './layered';
 import {
   AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerFit, LayerSpec, ModelKey, ParamSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
@@ -400,6 +401,7 @@ function runKk(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions
     return { wavelengthNm: p.wavelengthNm, aoiDeg: p.aoiDeg, psiExp: p.psiDeg, deltaExp: p.deltaDeg, psiCalc: m.psi, deltaCalc: dc };
   });
   const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
+  const kkUnc = kkUncertainty(P, r.fit, r.mse, false);   // ± of the thickness (null: not calculable)
   const kkc = kkDeviation(P.E, r.n, r.k);
   const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
   const notes = [...base.notes];
@@ -415,6 +417,7 @@ function runKk(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions
     kk: { maxDevN: kkc.maxDevN, rmsDevN: kkc.rmsDevN, consistent: true, checked: kkc.checked }, maxJumpN: base.maxJumpN,
     warnings, notes, seconds: base.seconds + (Date.now() - t0) / 1000,
     kkSpline: { tried: tried.map(t => ({ nodeSpacingEv: t.dE, mse: t.mse, thicknessNm: t.d })), chosenEv: r.dE, userSpacing: user, plain: { thicknessNm: base.thicknessNm, mse: base.mse } },
+    ...(kkUnc ? { uncertainty: kkUnc } : {}),
   };
 }
 

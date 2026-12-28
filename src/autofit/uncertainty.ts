@@ -18,6 +18,9 @@
 import type { Layered } from './layered';
 import { sumSq } from './lsq';
 
+/** What the calculation needs from a model: Layered, or a wrapper with more parameters (e.g. the angle offset). */
+export type UncModel = Pick<Layered, 'm' | 'f' | 'jac' | 'mse'>;
+
 export const CONFIDENCE = 0.9;
 export const SV_TOL = 1e-5;
 /** A parameter whose squared weight on the non-identifiable directions is above this is 「無法判定」. */
@@ -42,12 +45,14 @@ export interface Uncertainty {
   poorFit: boolean;
   /** What the calculation used (e.g. only the transparent band). */
   scope?: string;
+  /** One more sentence after the meaning of ± (e.g. B-Spline: k of the transparent band is taken as 0). */
+  extraNote?: string;
   mse?: number;
   seconds: number;
 }
 
 export interface UncInput {
-  L: Layered;
+  L: UncModel;
   x: ArrayLike<number>;
   lb: number[]; ub: number[];
   /** One per entry of x (same order). */
@@ -133,6 +138,36 @@ export function jacobiSvd(colsIn: Float64Array[]): { s: Float64Array; V: Float64
   return { s, V };
 }
 
+/**
+ * Householder QR of the columns (m × q, m ≥ q): the columns of R (q × q, upper triangular). R has the same singular values and right
+ * singular vectors as the matrix, and the Jacobi SVD of a q × q matrix is much cheaper than that of an m × q one when m ≫ q.
+ */
+export function triangularFactor(colsIn: Float64Array[]): Float64Array[] {
+  const q = colsIn.length, m = q ? colsIn[0].length : 0, a = colsIn.map(c => Float64Array.from(c));
+  for (let k = 0; k < q && k < m; k++) {
+    const ck = a[k];
+    let nrm = 0; for (let i = k; i < m; i++) nrm += ck[i] * ck[i];
+    nrm = Math.sqrt(nrm);
+    if (nrm === 0) continue;
+    const alpha = ck[k] > 0 ? -nrm : nrm, v = new Float64Array(m - k);
+    for (let i = k; i < m; i++) v[i - k] = ck[i];
+    v[0] -= alpha;
+    let vv = 0; for (let i = 0; i < v.length; i++) vv += v[i] * v[i];
+    if (vv > 0) {
+      for (let j = k; j < q; j++) {
+        const cj = a[j]; let dot = 0;
+        for (let i = k; i < m; i++) dot += v[i - k] * cj[i];
+        const f = 2 * dot / vv;
+        for (let i = k; i < m; i++) cj[i] -= f * v[i - k];
+      }
+    }
+    ck[k] = alpha; for (let i = k + 1; i < m; i++) ck[i] = 0;
+  }
+  return a.map((c, j) => { const r = new Float64Array(q); for (let i = 0; i <= j && i < m; i++) r[i] = c[i]; return r; });
+}
+/** More columns than this: the SVD is taken on the triangular factor (same result, much faster). Below it nothing changes. */
+export const QR_FROM = 60;
+
 // ───────────────────────── the calculation ─────────────────────────
 const onBoundAt = (v: number, lo: number, hi: number) => hi > lo && (Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi)));
 
@@ -171,7 +206,7 @@ function compute(inp: UncInput): Uncertainty | null {
     active.forEach((idx, a) => { if (norm[a] > 0 && Number.isFinite(norm[a])) use.push(a); else status[idx] = 'undetermined'; });
     if (use.length) {
       const scaled = use.map(a => { const c = new Float64Array(J[a].length); for (let i = 0; i < c.length; i++) c[i] = J[a][i] / norm[a]; return c; });
-      const { s, V } = jacobiSvd(scaled);
+      const { s, V } = jacobiSvd(scaled.length > QR_FROM && scaled[0].length > 2 * scaled.length ? triangularFactor(scaled) : scaled);
       let smax = 0; for (const v of s) smax = Math.max(smax, v);
       const big = [...s.keys()].filter(k => s[k] > SV_TOL * smax), small = [...s.keys()].filter(k => !(s[k] > SV_TOL * smax));
       const sigma2 = S / dof, tcrit = tCritical(dof);
@@ -229,6 +264,8 @@ function compute(inp: UncInput): Uncertainty | null {
 export const UNC_NOTE = '90% 信賴區間，只反映數據雜訊與參數相關性，不含模型或已知 n/k 不正確造成的誤差。';
 export const POOR_NOTE = '擬合不佳，± 僅供參考';
 export const BSPLINE_NOTE = 'B-Spline 不提供 ±';
+/** B-Spline: the transparent band's k is taken as 0 (not fitted), so a small fixed offset there is not part of the ±. */
+export const BSPLINE_K_NOTE = '透明波段的 k 視為 0。';
 
 /** ± to two significant digits and the number of decimals it implies (at most `maxDec`). */
 export function pmDecimals(pm: number, maxDec = 8): number {
@@ -278,6 +315,6 @@ export function uncertaintyLines(u: Uncertainty, layerLabel: (i: number) => stri
   if (u.total) out.push(`  總膜厚：${u.total.status === 'ok' && u.total.pm !== undefined ? formatPm(u.total.value, u.total.pm, true) : `${u.total.value.toFixed(3)}（${u.total.status === 'bound' ? '停在邊界' : u.total.status === 'reference' ? '僅供參考，不列 ±' : '無法判定'}）`} nm`);
   for (const c of u.correlations) out.push(`  ${corrText(c)}`);
   if (u.scope) out.push(`  範圍：${u.scope}`);
-  out.push(`  ${UNC_NOTE}`);
+  out.push(`  ${UNC_NOTE}${u.extraNote ? ` ${u.extraNote}` : ''}`);
   return out;
 }

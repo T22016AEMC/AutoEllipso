@@ -16,6 +16,13 @@ import { defaultScanRange, describeRange, rangesWithin, scanProblem, scanValues,
 import { evaluateStack, fitStack, layersUncertainty, newCauchyLayer, newNkLayer, oscLayerOf, runManualStep, stateWithLayers, layersOf, thicknessOf } from '../src/autofit/manualStack';
 import { entryText, formatPm, tCritical, tCdf, type Uncertainty } from '../src/autofit/uncertainty';
 import type { PsiDeltaPoint } from '../src/autofit/types';
+import { genOscModel } from '../src/autofit/dispersion';
+import { Layered } from '../src/autofit/layered';
+import { Problem } from '../src/autofit/problem';
+import { runAutofit } from '../src/autofit/target';
+import { bsplineEpsModel } from '../src/autofit/uncertaintySpline';
+import { computeUncertainty } from '../src/autofit/uncertainty';
+import { DEFAULT_OPTIONS } from '../src/autofit/types';
 import { Complex } from '../src/optics/complex';
 import { getSiliconOpticalConstants } from '../src/optics/materials';
 import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
@@ -274,6 +281,43 @@ if (want('X')) {
     const g = rangesWithin(mk([9, 5, 1.2, 1, 1.25, 4, 1.1, 8]));
     check('X6b 1.3 倍內的範圍：分段列出、貼到掃描邊緣的標示開放', g.ranges.length === 2 && g.ranges[0].lo === 2 && g.ranges[0].hi === 4 && g.ranges[1].lo === 6 && !g.ranges[0].openLow && !g.ranges[1].openHigh, JSON.stringify(g.ranges));
     check('X6c 掃描範圍檢查：超出上下限、反向、點數不合都有說明', !!scanProblem(t, 0.1, 150, 21) && !!scanProblem(t, 150, 50, 21) && !!scanProblem(t, 50, 150, 3) && scanProblem(t, 50, 150, 21) === null);
+  }
+}
+
+// ── Y: B-spline ± ──
+const wantY = ['Y', 'Y1', 'Y2', 'Y3'].some(want);
+if (wantY) {
+  const REP_Y = Number(process.env.REPEATS_Y ?? 30), WLY = grid(250, 1600, 5);
+  // UV-absorbing film: one Tauc-Lorentz oscillator, gap 3.5 eV (k = 0 above 354 nm)
+  const tl = genOscModel('tauc-lorentz', 1), TLX = Float64Array.from([1.3, 0, 8, 0, 70, 4.6, 1.6, 3.5]);
+  const tlN: Nfn = wl => { const E = Float64Array.from([HC / wl]), re = new Float64Array(1), im = new Float64Array(1); tl.eval(E, TLX, re, im); return fromEps(re[0], im[0]); };
+  const films: [string, string, number, Nfn, number][] = [['Y1', '透明膜 100 nm', 100, cauchyN(1.65, 0.0045), 20261301], ['Y2', '紫外吸收膜 60 nm', 60, tlN, 20261302], ['Y3', '紫外吸收膜 300 nm', 300, tlN, 20261303]];
+  for (const [id, name, dTrue, N, sd0] of films) {
+    if (!want('Y') && !want(id)) continue;
+    seed = sd0;
+    const truth = clean([{ d: dTrue, N }], WLY);
+    const opts = { layers: [{ kind: 'film' as const, expectedNm: null, tolPct: null, model: 'auto' as const, start: 'auto' as const }] };
+    const ds: number[] = [], pms: number[] = [], fixedPms: number[] = [], secs: number[] = [], hit = { n: 0 };
+    let none = 0; const t0 = Date.now();
+    for (let k = 0; k < REP_Y; k++) {
+      const pts = noisy(truth, SIGMA);
+      const res = runAutofit(pts, opts, {});
+      const e = res.uncertainty?.entries.find(q => q.role === 'thickness');
+      if (!e || e.status !== 'ok' || e.pm === undefined || !res.spline) { none++; continue; }
+      ds.push(res.thicknessNm); pms.push(e.pm); secs.push(res.uncertainty!.seconds); if (Math.abs(res.thicknessNm - dTrue) <= e.pm) hit.n++;
+      // the same data with n and k taken as known: only the thickness moves
+      const P = new Problem(pts, { ...DEFAULT_OPTIONS, ...res.options }); P.setShift(res.aoiShiftDeg);
+      const sp = res.spline, K = sp.nCoef.length, L = new Layered(P, [{ model: bsplineEpsModel(sp.e0, sp.h, K), dIdx: 0, pOff: 1 }]);
+      const x = [res.thicknessNm, ...sp.nCoef, ...sp.kCoef], fixedAll = x.map((v, i) => (i === 0 ? v : v));
+      const uf = computeUncertainty({ L, x: fixedAll, lb: x.map((v, i) => (i === 0 ? 0 : v)), ub: x.map((v, i) => (i === 0 ? 1e9 : v)), params: x.map((_, i) => ({ label: i ? 'c' : '膜厚', layer: 0, role: i ? 'param' as const : 'thickness' as const })), mse: res.mse });
+      const ef = uf?.entries.find(q => q.role === 'thickness'); if (ef?.pm !== undefined) fixedPms.push(ef.pm);
+    }
+    const mean = (a: number[]) => a.reduce((q, v) => q + v, 0) / Math.max(1, a.length);
+    const sdD = sd(ds), mPm = mean(pms), mFix = mean(fixedPms), ratio = mPm / (1.65 * sdD), bias = mean(ds) - dTrue;
+    console.log(`── ${id} ${name}：${ds.length}/${REP_Y} 次有 ±（沒有 ${none}），總時間 ${((Date.now() - t0) / 1000).toFixed(0)} s ──\n   平均 ± ${f(mPm, 4)} nm；膜厚標準差 ${f(sdD, 4)} nm；平均 ± ÷ (1.65 × SD) = ${f(ratio, 3)}\n   涵蓋真值 ${f(100 * hit.n / Math.max(1, ds.length), 1)}%（${hit.n}/${ds.length}）；平均偏差 ${f(bias, 4)} nm（SE ${f(sdD / Math.sqrt(ds.length), 4)}）\n   n/k 當固定值的平均 ± ${f(mFix, 4)} nm（為完整 ± 的 ${f(mFix / mPm, 3)} 倍）；± 計算平均 ${f(1000 * mean(secs), 0)} ms`);
+    check(`${id} 每次擬合都有膜厚 ±`, none === 0, `${none} 次沒有`);
+    check(`${id} 平均 ± ÷ (1.65 × SD) 在 0.75–1.25`, ratio >= 0.75 && ratio <= 1.25, f(ratio, 3));
+    check(`${id} n/k 當固定值算出的 ± 明顯較小（< 完整 ± 的 0.8 倍）`, mFix < 0.8 * mPm, `${f(mFix / mPm, 3)} 倍`);
   }
 }
 

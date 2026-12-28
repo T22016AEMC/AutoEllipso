@@ -37,7 +37,7 @@ export function UncertaintyNotes({ u, testId = 'unc-notes', compact = false }: {
       {shown.map((c, i) => <p key={i} className="sl-muted" style={{ margin: '2px 0' }} data-testid={`${testId}-corr`}>⚠ {corrText(c)}</p>)}
       {rest.length > 0 && <details style={{ margin: '2px 0' }}><summary className="sl-muted">還有 {rest.length} 組相關係數超過 0.95</summary>{rest.map((c, i) => <p key={i} className="sl-muted" style={{ margin: '2px 0' }}>{corrText(c)}</p>)}</details>}
       {u.scope && <p className="sl-muted" style={{ margin: '2px 0' }} data-testid={`${testId}-scope`}>± {u.scope}</p>}
-      {!compact && <p className="sl-muted" style={{ margin: '2px 0' }} data-testid={`${testId}-meaning`}>ⓘ ± 的意思：{UNC_NOTE}</p>}
+      {!compact && <p className="sl-muted" style={{ margin: '2px 0' }} data-testid={`${testId}-meaning`}>ⓘ ± 的意思：{UNC_NOTE}{u.extraNote ? ` ${u.extraNote}` : ''}</p>}
     </div>
   );
 }
@@ -50,5 +50,5 @@ export function UncPoorTag({ u, testId }: { u: Uncertainty | undefined | null; t
 /** The short note on what the ± means, one line (the whole text is in the tooltip). */
 export function UncMeaning({ u, testId }: { u: Uncertainty | undefined | null; testId: string }) {
   if (!u || u.unavailable || !(u.entries.some(e => e.status === 'ok') || u.total?.status === 'ok')) return null;
-  return <span className="mp-unc-meaning" title={UNC_NOTE} data-testid={testId}>ⓘ ± 的意思：{UNC_NOTE}</span>;
+  return <span className="mp-unc-meaning" title={UNC_NOTE + (u.extraNote ? ` ${u.extraNote}` : '')} data-testid={testId}>ⓘ ± 的意思：{UNC_NOTE}{u.extraNote ? ` ${u.extraNote}` : ''}</span>;
 }

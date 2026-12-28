@@ -31,6 +31,8 @@ export interface KkRun {
   /** ε of the final fit, on the problem grid. */
   eps: { re: Float64Array; im: Float64Array };
   atBounds: { name: string; side: 'lower' | 'upper' }[];
+  /** The model, solution and bounds of the final fit (for the ± of uncertaintySpline.ts). */
+  fit: { model: EpsModel; x: Float64Array; lb: number[]; ub: number[] };
 }
 
 /** Cubic B-spline of unit knot spacing, support [0, 4]. */
@@ -158,5 +160,5 @@ export function runKkSpline(P: Problem, start: { n: ArrayLike<number>; k: ArrayL
     if (Math.abs(q.x[j] - lb[j]) <= 1e-6 * Math.max(1, Math.abs(lb[j]))) atBounds.push({ name: NAMES[j], side: 'lower' });
     else if (Math.abs(q.x[j] - ub[j]) <= 1e-6 * Math.max(1, Math.abs(ub[j]))) atBounds.push({ name: NAMES[j], side: 'upper' });
   }
-  return { d: q.x[0], S: q.S, mse: L.mse(q.S, nFree), dE, nodes: K, freeNodes: nf, n, k, x: xe.slice(), kAt, eps: { re, im }, atBounds };
+  return { d: q.x[0], S: q.S, mse: L.mse(q.S, nFree), dE, nodes: K, freeNodes: nf, n, k, x: xe.slice(), kAt, eps: { re, im }, atBounds, fit: { model, x: Float64Array.from(q.x), lb, ub } };
 }

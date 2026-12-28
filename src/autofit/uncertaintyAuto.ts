@@ -6,7 +6,7 @@
  *    not only the last step's), see stack.ts;
  *  - a single Gen-Osc film: the oscillator table of the result (ε∞, poles, oscillators) and the thickness;
  *  - a single Cauchy film: thickness, A, B, C on the transparent band only (the band the Cauchy step fitted);
- *  - B-spline results: no ±.
+ *  - B-spline results: the thickness with every node of n and k in the Jacobian (uncertaintySpline.ts); no ± for the thickness scan of an absorbing film.
  */
 import { cauchyAbcModel, DL_LB, DL_UB, genOscModel } from './dispersion';
 import { Layered, type ModelLayer } from './layered';
@@ -15,6 +15,7 @@ import { Problem } from './problem';
 import { CAUCHY_A_BOUNDS } from './cauchy';
 import type { StackLayerPlan } from './stack';
 import { BSPLINE_NOTE, computeUncertainty, unavailable, type UncParam, type Uncertainty } from './uncertainty';
+import { splineUncertainty } from './uncertaintySpline';
 import { DEFAULT_OPTIONS, type AutofitResult, type LayerFit, type PsiDeltaPoint } from './types';
 
 const DL_NAMES = ['ε∞', 'Drude ωp²', 'Drude γ', ...[1, 2, 3].flatMap(i => [`Lorentz ${i} 振幅`, `Lorentz ${i} 中心能量`, `Lorentz ${i} 寬度`])];
@@ -118,7 +119,9 @@ export function attachUncertainty(res: AutofitResult, points: readonly PsiDeltaP
       if (u) res.uncertainty = u;
       return;
     }
-    // the B-spline (plain or KK): n and k are a free-form curve; its nodes and the thickness are not given a ±
+    // the plain B-spline: thickness and every node coefficient of n and k in one Jacobian (uncertaintySpline.ts); only the thickness is listed.
+    // The KK B-spline has its ± from its own run (target.ts runKk); the thickness scan of an absorbing film has none.
+    if (res.spline) { const u = splineUncertainty(problemOf(points, res), res, reference); if (u) { res.uncertainty = u; return; } }
     res.uncertainty = unavailable(BSPLINE_NOTE);
   } catch { /* the fit result stays as it is */ }
 }
