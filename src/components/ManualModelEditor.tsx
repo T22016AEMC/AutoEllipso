@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
+import { fixed } from '../autofit/numfmt';
 import { MAX_OSCS, OSC_TYPES, OSC_TYPE_LABEL, type MModel, type MOsc, type MParam, type OscType } from '../autofit/manualFit';
 import { uncParam, type Uncertainty } from '../autofit/uncertainty';
 import { pmText } from './UncertaintyBits';
 
 /** Display only: parameters 4 decimals, thickness 2. The value that is computed and saved keeps its full precision. */
-export const showParam = (v: number) => (Number.isFinite(v) ? v.toFixed(4) : '—');
-export const showThickness = (v: number) => (Number.isFinite(v) ? v.toFixed(2) : '—');
+export const showParam = (v: number) => (Number.isFinite(v) ? fixed(v, 4) : '—');
+export const showThickness = (v: number) => (Number.isFinite(v) ? fixed(v, 2) : '—');
 const full = (v: number) => String(+v.toPrecision(15));
 
 export type ParamPatch = Partial<Pick<MParam, 'value' | 'min' | 'max' | 'fit'>>;
@@ -15,7 +16,7 @@ export function Num({ label, value, onChange, disabled, testId, digits = 4, bold
   const [draft, setDraft] = useState<string | null>(null);
   return (
     <input aria-label={label} data-testid={testId} type="text" inputMode="decimal" disabled={disabled} className={`mm-num${bold ? ' mm-fit' : ''}`}
-      value={draft ?? (Number.isFinite(value) ? value.toFixed(digits) : '')}
+      value={draft ?? (Number.isFinite(value) ? fixed(value, digits) : '')}
       onFocus={e => { setDraft(full(value)); requestAnimationFrame(() => e.target.select()); }}
       onChange={e => { setDraft(e.target.value); const t = e.target.value.trim(); const v = Number(t); if (t !== '' && Number.isFinite(v)) onChange(v); }}
       onBlur={() => setDraft(null)} onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }} />

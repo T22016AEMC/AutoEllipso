@@ -1,4 +1,6 @@
 /** Downloads of an auto-fit result: n/k, Ψ/Δ measured vs model, SEA E-FIT-NK, summary. */
+import { fixed } from './numfmt';
+import { longwaveSummaryLine } from './longwaveText';
 import { g15 } from '../semilab/exportSea';
 import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
 import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
@@ -56,7 +58,7 @@ const OSC_TEXT = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Ta
 /** 「A …、B …」with a fitted/fixed tag; layers with a model tag each value, older layers one tag for both. */
 export const cauchyText = (c: { A: number; B: number; fitted: boolean; aFitted?: boolean; bFitted?: boolean }) => {
   const t = (f: boolean) => (f ? '（擬合）' : '（固定）');
-  return c.aFitted === undefined ? `A ${c.A.toFixed(4)}、B ${c.B.toFixed(5)}${t(c.fitted)}` : `A ${c.A.toFixed(4)}${t(c.aFitted)}、B ${c.B.toFixed(5)}${t(!!c.bFitted)}`;
+  return c.aFitted === undefined ? `A ${fixed(c.A, 4)}、B ${fixed(c.B, 5)}${t(c.fitted)}` : `A ${fixed(c.A, 4)}${t(c.aFitted)}、B ${fixed(c.B, 5)}${t(!!c.bFitted)}`;
 };
 export const ABSORBER_NOTE = '吸收層的膜厚與 n/k 會互相補償，不同模型可能得到差很多的膜厚。請用 TEM、XRR 或已知膜厚確認。';
 const KIND_TEXT = { film: '膜', cauchy: '透明', absorbing: '有吸收（Drude + 3 Lorentz）', nk: '已知 n/k' } as const;
@@ -173,15 +175,17 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     const g = r.genosc, tl = g.kind === 'tauc-lorentz';
     L.push(`Gen-Osc 對照 B-spline：B-spline 膜厚 ${g.bspline.thicknessNm.toFixed(2)} nm、MSE ${g.bspline.mse.toFixed(3)}、主要吸收峰 ${g.bspline.mainPeak ? `${g.bspline.mainPeak.wavelengthNm.toFixed(1)} nm／k ${g.bspline.mainPeak.k.toFixed(4)}` : '無'}`);
     L.push(`Gen-Osc 每加一個振子的 MSE：${g.steps.map(s => `${s.count} 個 ${s.mse.toFixed(3)}`).join('、')}`);
-    L.push(`ε∞ ${g.poles.epsInf.toFixed(4)}；UV 極點 振幅 ${g.poles.uvAmp.toFixed(4)}、能量 ${g.poles.uvEnergyEv.toFixed(4)} eV；IR 極點 振幅 ${g.poles.irAmp.toFixed(5)}`);
+    L.push(`ε∞ ${g.poles.epsInf.toFixed(4)}；UV 極點 振幅 ${g.poles.uvAmp.toFixed(4)}、能量 ${g.poles.uvEnergyEv.toFixed(4)} eV；IR 極點 振幅 ${fixed(g.poles.irAmp, 5)}`);
     L.push(`振子表（${OSC_TEXT[g.kind]}）：#, 振幅, 中心能量 (eV), 寬度 (eV)${tl ? ', Eg (eV)' : ''}`);
-    g.oscillators.forEach((v, i) => L.push(`  ${i + 1}, ${v.amp.toFixed(5)}, ${v.energyEv.toFixed(4)}, ${v.widthEv.toFixed(4)}${tl ? `, ${(v.egEv ?? NaN).toFixed(4)}` : ''}`));
+    g.oscillators.forEach((v, i) => L.push(`  ${i + 1}, ${fixed(v.amp, 5)}, ${fixed(v.energyEv, 4)}, ${fixed(v.widthEv, 4)}${tl ? `, ${fixed(v.egEv ?? NaN, 4)}` : ''}`));
   }
   if (o.fitAoiShift) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°`);
   L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主要吸收峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
   if (r.cauchy && r.settings) L.push(`設定：透明波段 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；入射角偏移（Angle Offset） ${o.fitAoiShift ? '擬合' : '不擬合'}`);
-  if (r.cauchy) L.push(`初始值（Cauchy，透明波段）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${r.cauchy.A.toFixed(4)}，B ${r.cauchy.B.toFixed(5)}，C ${r.cauchy.C.toFixed(6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
+  const lw = longwaveSummaryLine(r);
+  if (lw) L.push(lw);
+  if (r.cauchy) L.push(`初始值（Cauchy，透明波段）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${fixed(r.cauchy.A, 4)}，B ${fixed(r.cauchy.B, 5)}，C ${fixed(r.cauchy.C, 6)}，MSE ${r.cauchy.mse.toFixed(2)}`);
   if (model === 'bspline') L.push(`Kramers–Kronig 偏差（n）：${r.kk.checked ? `最大 ${r.kk.maxDevN.toFixed(4)}` : '未檢查（擬合波長範圍太窄）'}；n 相鄰跳動 ${r.maxJumpN.toFixed(4)} / 0.01 eV`);
   else L.push('Kramers–Kronig：此模型本身滿足（Cauchy、振子模型），不另檢查');
   L.push(`警示：${r.warnings.length ? '' : '無'}`);

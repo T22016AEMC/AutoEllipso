@@ -3,6 +3,7 @@
  * parameter table). Nothing reaches the project until 「套用」; 「取消」 changes nothing. Applying switches the layer to 自訂 initial values.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { fixed } from '../autofit/numfmt';
 import { MODEL_LABEL, isOscModel } from '../autofit/layerModels';
 import type { ParameterValue, Layer } from '../types/ellipsometry';
 import { autoOf, hasTable } from './autoBridge';
@@ -11,7 +12,7 @@ import { useEscClose } from '../components/useEscClose';
 /** A number box: 4 decimals while idle (full precision kept), exact number on focus, only typing changes it. */
 function NumBox({ value, onChange, label, digits = 4 }: { value: number; onChange: (v: number) => void; label: string; digits?: number }) {
   const [draft, setDraft] = useState<string | null>(null);
-  return <input type="text" inputMode="decimal" aria-label={label} className="ap-num" value={draft ?? (Number.isFinite(value) ? value.toFixed(digits) : '')}
+  return <input type="text" inputMode="decimal" aria-label={label} className="ap-num" value={draft ?? (Number.isFinite(value) ? fixed(value, digits) : '')}
     onFocus={e => { setDraft(String(+value.toPrecision(15))); requestAnimationFrame(() => e.target.select()); }} onBlur={() => setDraft(null)}
     onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
     onChange={e => { setDraft(e.target.value); const t = e.target.value.trim(), v = Number(t); if (t !== '' && Number.isFinite(v)) onChange(v); }} />;

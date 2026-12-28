@@ -35,6 +35,8 @@ export interface RoughJob {
   shouldStop?: () => boolean;
   /** Keep the roughness at 0 (the comparison fit without it, with the same start and the same free parameters). */
   noRough?: boolean;
+  /** Most residual evaluations of the fit (default 300). */
+  maxNfev?: number;
 }
 export interface RoughOut {
   L: Layered; x: Float64Array; S: number;
@@ -42,6 +44,8 @@ export interface RoughOut {
   mse: number; nFree: number;
   /** The same quantity for the start (roughness 0 and fixed): S and the normal fit's free count, for checking against the normal MSE. */
   mseStart: number;
+  /** Residual evaluations the fit used. */
+  nfev?: number;
 }
 
 /** Fits the normal fit's parameters together with the roughness thickness, starting from the normal fit's values and 2 nm. */
@@ -53,8 +57,18 @@ export function refitWithSurface(j: RoughJob): RoughOut {
   const nFree0 = lb.slice(0, n).filter((v, i) => ub[i] > v).length;
   const x00 = Float64Array.from(x0); x00[n] = 0;
   const r0 = L.f(x00); let S0 = 0; for (let i = 0; i < r0.length; i++) S0 += r0[i] * r0[i];
-  const q = boundedLsq({ f: L.f, jac: L.jac }, x0, { lb, ub, xScale: Array.from(x0, v => Math.max(Math.abs(v), 0.05)), maxNfev: 300, shouldStop: j.shouldStop });
+  const q = boundedLsq({ f: L.f, jac: L.jac }, x0, { lb, ub, xScale: Array.from(x0, v => Math.max(Math.abs(v), 0.05)), maxNfev: j.maxNfev ?? 300, shouldStop: j.shouldStop });
   return { L, x: q.x, S: q.S, mse: L.mse(q.S, nFree0 + (j.noRough ? 0 : 1)), nFree: nFree0 + (j.noRough ? 0 : 1), mseStart: L.mse(S0, nFree0) };
+}
+
+/** The plain refit (no mixed layer): the same start and bounds as refitWithSurface, nothing added; for the long-wave check (longwave.ts). */
+export function refitFree(j: { P: Problem; mls: ModelLayer[]; x: ArrayLike<number>; lb: number[]; ub: number[]; maxNfev?: number; shouldStop?: () => boolean }): RoughOut {
+  const L = new Layered(j.P, j.mls);
+  const x0 = Float64Array.from(Array.from(j.x), (v, i) => Math.min(j.ub[i], Math.max(j.lb[i], v)));
+  const nFree = j.lb.filter((v, i) => j.ub[i] > v).length;
+  const r0 = L.f(x0); let S0 = 0; for (let i = 0; i < r0.length; i++) S0 += r0[i] * r0[i];
+  const q = boundedLsq({ f: L.f, jac: L.jac }, x0, { lb: j.lb, ub: j.ub, xScale: Array.from(x0, v => Math.max(Math.abs(v), 0.05)), maxNfev: j.maxNfev ?? 300, shouldStop: j.shouldStop });
+  return { L, x: q.x, S: q.S, mse: L.mse(q.S, nFree), nFree, mseStart: L.mse(S0, nFree), nfev: q.nfev };
 }
 
 /** The fitted film is an oscillator model (Gaussian, Lorentz, Tauc-Lorentz, 自動 Drude + Lorentz, mixed oscillators). */
@@ -181,11 +195,13 @@ function genOscRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks
  * would otherwise make the roughness layer take up the error of k = 0 and give a roughness that is not there. The comparison fit
  * without the roughness layer starts from the same point and frees the same parameters; its MSE and thickness are the ones shown.
  */
-function splineRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks: Hooks): AutofitResult {
+/** The B-spline result as one Layered problem with every node the data reaches free (k ≥ 0 everywhere): start, bounds, the model layer. */
+export interface SplineFree { G: ReturnType<typeof makeGrid>; K: number; x: number[]; lb: number[]; ub: number[]; mls: ModelLayer[] }
+export function splineFreeSetup(P: Problem, res: AutofitResult): SplineFree | null {
   const sp = res.spline, dE = res.settings?.nodeSpacingEv;
-  if (!sp || !dE || !res.cauchy) return roughUnsupported(res);
-  const P = problemOf(points, res), G = makeGrid(P.E, dE), K = G.K;
-  if (K !== sp.nCoef.length || K !== sp.kCoef.length || Math.abs(G.e0 - sp.e0) > 1e-7 || Math.abs(G.h - sp.h) > 1e-7) return roughUnsupported(res);
+  if (!sp || !dE || !res.cauchy) return null;
+  const G = makeGrid(P.E, dE), K = G.K;
+  if (K !== sp.nCoef.length || K !== sp.kCoef.length || Math.abs(G.e0 - sp.e0) > 1e-7 || Math.abs(G.h - sp.h) > 1e-7) return null;
   const opt = res.options;
   const used = new Uint8Array(K);
   for (let w = 0; w < P.E.length; w++) for (let b = 0; b < 4; b++) if (G.val[4 * w + b] > 1e-6) used[G.first[w] + b] = 1;
@@ -194,9 +210,33 @@ function splineRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks
   for (let j = 0; j < K; j++) { lb.push(used[j] ? -BIG : sp.nCoef[j]); ub.push(used[j] ? BIG : sp.nCoef[j]); }
   for (let j = 0; j < K; j++) { lb.push(used[j] ? 0 : sp.kCoef[j]); ub.push(used[j] ? BIG : sp.kCoef[j]); }   // k ≥ 0 everywhere the data reaches
   const x = [res.thicknessNm, ...sp.nCoef, ...sp.kCoef];
+  return { G, K, x, lb, ub, mls: [{ model: bsplineEpsModel(sp.e0, sp.h, K), dIdx: 0, pOff: 1 }] };
+}
+
+/** The ± of a B-spline result whose every node is free: the thickness (and the roughness, when `rough`) are listed; the angle offset, when it was fitted, goes last. */
+export function splineFreeUncertainty(P: Problem, res: AutofitResult, f: SplineFree, o: RoughOut, rough: boolean): Uncertainty | null {
+  const { K, lb, ub } = f, xx = o.x, opt = res.options;
+  const params: UncParam[] = Array.from(xx, (_, i) => (i === 0 ? { label: '膜厚', layer: 0, role: 'thickness' as const } : i <= K ? { label: `n 節點 ${i}`, layer: 0, role: 'param' as const, id: `c${i}` } : i <= 2 * K ? { label: `k 節點 ${i - K}`, layer: 0, role: 'param' as const, id: `c${i}` } : { label: '表面粗糙層', layer: 0, role: 'thickness' as const, mix: 'rough' as const }));
+  let L: UncModel = o.L, xu: number[] = Array.from(xx), lbu = rough ? [...lb, ROUGH_AUTO_RANGE_NM[0]] : [...lb], ubu = rough ? [...ub, ROUGH_AUTO_RANGE_NM[1]] : [...ub];
+  // the angle offset, when it was fitted, goes last as one more parameter (the shift is appended after the roughness)
+  if (res.aoiShiftDeg !== 0 && opt?.fitAoiShift) { L = new WithShift(o.L, P); xu = [...xu, res.aoiShiftDeg]; lbu = [...lbu, res.aoiShiftDeg - 5]; ubu = [...ubu, res.aoiShiftDeg + 5]; params.push({ label: '入射角偏移', layer: 0, role: 'param', id: 'aoi' }); }
+  const u = computeUncertainty({ L, x: xu, lb: lbu, ub: ubu, params, thicknessReference: res.thicknessUndetermined, mse: o.mse });
+  return u ? { ...u, entries: u.entries.filter(e => e.role === 'thickness'), correlations: [], total: null } as Uncertainty : null;
+}
+
+/**
+ * Every k node that the data touches is free (k ≥ 0), the transparent band included: a film with an absorption tail at long wavelengths
+ * would otherwise make the roughness layer take up the error of k = 0 and give a roughness that is not there. The comparison fit
+ * without the roughness layer starts from the same point and frees the same parameters; its MSE and thickness are the ones shown.
+ */
+function splineRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks: Hooks): AutofitResult {
+  const sp = res.spline, dE = res.settings?.nodeSpacingEv;
+  if (!sp || !dE || !res.cauchy) return roughUnsupported(res);
+  const P = problemOf(points, res);
+  const free = splineFreeSetup(P, res);
+  if (!free) return roughUnsupported(res);
+  const { G, K, x, lb, ub, mls } = free;
   hooks.onProgress?.({ stage: '粗糙層（B-spline，所有 k 節點放開）', fraction: 0.96 });
-  const model = bsplineEpsModel(sp.e0, sp.h, K);
-  const mls: ModelLayer[] = [{ model, dIdx: 0, pOff: 1 }];
   const without = refitWithSurface({ P, mls, x, lb, ub, shouldStop: hooks.shouldStop, noRough: true });
   hooks.onProgress?.({ stage: '粗糙層（B-spline）', fraction: 0.98 });
   const o = refitWithSurface({ P, mls, x, lb, ub, shouldStop: hooks.shouldStop });
@@ -209,13 +249,8 @@ function splineRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks
   };
   // ± : the thickness and the roughness, every free node in the Jacobian; k of the transparent band is not held at 0 any more
   try {
-    const params: UncParam[] = Array.from(xx, (_, i) => (i === 0 ? { label: '膜厚', layer: 0, role: 'thickness' as const } : i <= K ? { label: `n 節點 ${i}`, layer: 0, role: 'param' as const, id: `c${i}` } : i <= 2 * K ? { label: `k 節點 ${i - K}`, layer: 0, role: 'param' as const, id: `c${i}` } : { label: '表面粗糙層', layer: 0, role: 'thickness' as const, mix: 'rough' as const }));
-    let L: UncModel = o.L, xu: number[] = Array.from(xx), lbu = [...lb, ROUGH_AUTO_RANGE_NM[0]], ubu = [...ub, ROUGH_AUTO_RANGE_NM[1]];
-    // the angle offset, when it was fitted, goes last as one more parameter (the shift is appended after the roughness)
-    if (res.aoiShiftDeg !== 0 && opt?.fitAoiShift) { L = new WithShift(o.L, P); xu = [...xu, res.aoiShiftDeg]; lbu = [...lbu, res.aoiShiftDeg - 5]; ubu = [...ubu, res.aoiShiftDeg + 5]; params.push({ label: '入射角偏移', layer: 0, role: 'param', id: 'aoi' }); }
-    const u = computeUncertainty({ L, x: xu, lb: lbu, ub: ubu, params, thicknessReference: res.thicknessUndetermined, mse: o.mse });
-    if (u) next.uncertainty = { ...u, entries: u.entries.filter(e => e.role === 'thickness'), correlations: [], total: null } as Uncertainty;
-    else delete next.uncertainty;
+    const u = splineFreeUncertainty(P, res, free, o, true);
+    if (u) next.uncertainty = u; else delete next.uncertainty;
   } catch { delete next.uncertainty; }
   roughReport(next, rough, o.mse, without.mse, without.x[0]);
   return next;

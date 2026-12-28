@@ -23,6 +23,7 @@ import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registry
 import { boundedLsq } from './lsq';
 import { kkDeviation } from './reliability';
 import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
+import { longwaveApplies, longwaveControl, withLongwaveCheck } from './longwave';
 import { refitStack, roughReport, roughUnsupported, withSurfaceRoughness } from './roughAuto';
 import { kkUncertainty } from './uncertaintySpline';
 import { Layered } from './layered';
@@ -57,6 +58,13 @@ export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: {
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
   let res = runAutofitCore(points, options, hooksIn);
   if (options.surfaceRoughness) res = withSurfaceRoughness(points, res, hooksIn);   // the single-film results; a stack result got its roughness layer inside runStack
+  else if (longwaveControl.enabled && longwaveApplies(res)) {
+    // plain B-spline only: is the film transparent at long wavelengths? (longwave.ts) The normal result is complete first and handed out,
+    // so that stopping the check keeps it.
+    attachUncertainty(res, points);
+    hooksIn.onPartial?.(res);
+    res = withLongwaveCheck(points, res, hooksIn);
+  }
   attachUncertainty(res, points);   // ± after the fit; a failure there leaves the result as it is
   return res;
 }

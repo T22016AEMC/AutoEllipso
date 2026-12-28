@@ -17,6 +17,7 @@
  */
 import type { Layered } from './layered';
 import { sumSq } from './lsq';
+import { fixed } from './numfmt';
 
 /** What the calculation needs from a model: Layered, or a wrapper with more parameters (e.g. the angle offset). */
 export type UncModel = Pick<Layered, 'm' | 'f' | 'jac' | 'mse'>;
@@ -285,13 +286,13 @@ export function pmDecimals(pm: number, maxDec = 8): number {
 export function formatPm(value: number, pm: number, thickness: boolean): string {
   if (!Number.isFinite(value) || !Number.isFinite(pm)) return '';
   if (thickness) {
-    if (pm < 0.001) return `${value.toFixed(3)} ± <0.001`;
+    if (pm < 0.001) return `${fixed(value, 3)} ± <0.001`;
     const dec = Math.min(3, pmDecimals(pm));
-    return `${value.toFixed(dec)} ± ${pm.toFixed(dec)}`;
+    return `${fixed(value, dec)} ± ${pm.toFixed(dec)}`;
   }
   if (pm < 1e-6 * Math.max(1, Math.abs(value))) return `${value.toPrecision(6)} ± <${(1e-6 * Math.max(1, Math.abs(value))).toExponential(0)}`;
   const dec = pmDecimals(pm);
-  return `${value.toFixed(dec)} ± ${pm.toFixed(dec)}`;
+  return `${fixed(value, dec)} ± ${pm.toFixed(dec)}`;
 }
 /** The text that goes after a value instead of a ±, for the entries that have none ('' when nothing is to be said). */
 export function statusText(s: UncStatus): string {

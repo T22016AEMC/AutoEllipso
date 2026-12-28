@@ -7,6 +7,8 @@ import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
 import { ImportNeedsMapping } from '../autofit/importData';
 import { ABSORBER_NOTE, cauchyText, efitLayerTag, nkCurve, peaksByHeight, solutionView, unusableReason, UNUSABLE_NO_SEA } from '../autofit/exports';
+import { fixed } from '../autofit/numfmt';
+import { longwaveAdoptedNote, longwaveKeptNote } from '../autofit/longwaveText';
 import { MODEL_LABEL, isOscModel, oscCountOf } from '../autofit/layerModels';
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
@@ -17,7 +19,7 @@ import { angleColor } from './anglePalette';
 import { ThicknessScanChart } from './ThicknessScanChart';
 
 const OSC_KIND_LABEL = { gaussian: 'Gaussian', lorentz: 'Lorentz', 'tauc-lorentz': 'Tauc-Lorentz' } as const;
-const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+const fmt = (v: number, d = 2) => (Number.isFinite(v) ? fixed(v, d) : '—');
 
 export function ColumnMapper({ m, cols, setCols, onUse }: { m: ImportNeedsMapping; cols: PsiColumns; setCols: (c: PsiColumns) => void; onUse: () => void }) {
   const opts = Array.from({ length: m.columnCount }, (_, i) => <option key={i} value={i}>第 {i + 1} 欄{m.header[i] ? `「${m.header[i]}」` : ''}</option>);
@@ -147,6 +149,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       </div>
       {st?.thicknessCompensation && <div className="sl-infobox" role="note" data-testid="af-absorber-note" style={{ border: '1px solid var(--warn, #f59e0b)', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#fffbeb', fontSize: 13 }}>ⓘ {ABSORBER_NOTE}</div>}
       {r.warnings.length > 0 && <div data-testid="af-warnings">{r.warnings.map((w, i) => <div key={i} className="sl-warnbox" role="alert" data-code={w.code}>⚠ {w.message}{w.detail && <div style={{ fontWeight: 400, fontSize: 12 }}>{w.detail}</div>}</div>)}</div>}
+      {longwaveAdoptedNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-adopted" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveAdoptedNote(full)}</div>}
       <div className="sl-cards">
         {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${MODEL_LABEL[l.model]}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
             <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined} data-testid="af-layer-thickness-value">{thicknessLine(unc, i, l.thicknessNm)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
@@ -178,6 +181,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           <div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
       <UncertaintyNotes u={unc} testId="af-unc" />
+      {longwaveKeptNote(full) && <div className="sl-muted" style={{ fontSize: 12, margin: '4px 0' }} data-testid="af-longwave-kept">ⓘ {longwaveKeptNote(full)}</div>}
       {st && st.solutions.length > 1 && <div style={{ marginTop: 10 }}>
         <div className="sl-step-title">候選解（點選查看曲線與 n/k）</div>
         <table className="sl-table" data-testid="af-candidates"><thead><tr><th>#</th>{st.solutions[0].layers.map((l, i) => <th key={i}>第 {i + 1} 層 {l.name} (nm)</th>)}<th>MSE</th><th>主要吸收峰</th></tr></thead>

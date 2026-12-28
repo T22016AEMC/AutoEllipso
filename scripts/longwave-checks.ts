@@ -1,0 +1,133 @@
+/**
+ * Checks of the long-wave check (src/autofit/longwave.ts) of the auto page's plain B-spline. Synthetic data only (Si substrate,
+ * 300–1600 nm every 8 nm, 65/70/75°, noise on 2Ψ and on Δ·sin 2Ψ, fixed seeds).
+ *
+ *   npx tsx scripts/longwave-checks.ts [a b c d e f]       (default: all)
+ *
+ * a  a film that is transparent at long wavelengths (Cauchy): the normal result is kept, bit for bit (result, CSV, ±) as with the check off
+ * b  films that absorb at long wavelengths (two Lorentz oscillators 100 nm; Gaussian + Drude tail 300 nm): the free-k result is adopted,
+ *    error within 2 × ±, no 「透明波段的 k 視為 0」, exports equal to the screen, peaks of the transparent band under 0.01 left out
+ * c  kept result with a free-k thickness that differs by more than ±: the line for the detailed result; summary lines of both kinds
+ * d  the threshold: gain just above and just below 10 %
+ * e  not applied: surface roughness on, Cauchy target, Gaussian model; fixed thickness and a range are kept; a stop leaves the normal result
+ * f  「-0.00000」 is shown as 「0.00000」
+ */
+import { genOscModel, mixedOscModel, type EpsModel } from '../src/autofit/dispersion';
+import { nkCsv, psiDeltaCsv, summaryText } from '../src/autofit/exports';
+import { LONGWAVE_GAIN, longwaveControl, longwaveFit, problemOfResult, withLongwaveCheck } from '../src/autofit/longwave';
+import { longwaveAdoptedNote, longwaveKeptNote } from '../src/autofit/longwaveText';
+import { fixed } from '../src/autofit/numfmt';
+import { HC } from '../src/autofit/problem';
+import { runAutofit } from '../src/autofit/target';
+import type { AutofitResult, LayerSpec, PsiDeltaPoint } from '../src/autofit/types';
+import { Complex } from '../src/optics/complex';
+import { getSiliconOpticalConstants } from '../src/optics/materials';
+import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
+
+const want = (s: string) => process.argv.length <= 2 || process.argv.slice(2).includes(s);
+let failures = 0;
+const check = (name: string, ok: boolean, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); };
+
+const WL = Array.from({ length: 163 }, (_, i) => 300 + 8 * i), AOIS = [65, 70, 75];
+const rngOf = (seed: number) => { let s = seed >>> 0; const u = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); return () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()); };
+const fromEps = (re: number, im: number) => { const m = Math.hypot(re, im); return new Complex(Math.sqrt((m + re) / 2), Math.sqrt(Math.max(0, (m - re) / 2))); };
+type Nfn = (wl: number) => Complex;
+const epsN = (m: EpsModel, x: number[]): Nfn => wl => { const re = new Float64Array(1), im = new Float64Array(1); m.eval([HC / wl], x, re, im); return fromEps(re[0], im[0]); };
+const UV = [2.4, 30, 10, 0];
+const CAUCHY: Nfn = wl => new Complex(1.9 + 0.01 * (1000 / wl) ** 2, 0);
+const LORENTZ2 = epsN(genOscModel('lorentz', 2), [...UV, 1.2, 3.9, 0.5, 0.5, 2.9, 0.4]);
+const LORENTZ1 = epsN(genOscModel('lorentz', 1), [...UV, 0.8, 4.5, 0.3]);
+const GAUSS_DRUDE = epsN(mixedOscModel(['gaussian', 'drude']), [...UV, 0.9, 4.0, 0.6, 0.15, 0.1]);
+const synth = (N: Nfn, d: number, sigma: number, seed: number): PsiDeltaPoint[] => {
+  const g = rngOf(seed), rad = Math.PI / 180, out: PsiDeltaPoint[] = [];
+  for (const aoi of AOIS) for (const wl of WL) {
+    const si = getSiliconOpticalConstants(wl), r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: N(wl), name: 'f' }], new Complex(si.n, si.k), wl, aoi);
+    const two = 2 * r.psiDeg * rad + sigma * g(), dl = ((r.deltaDeg % 360) + 360) % 360 * rad + sigma * g() / Math.sin(2 * r.psiDeg * rad);
+    out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: two / 2 / rad, deltaDeg: dl / rad });
+  }
+  return out;
+};
+const spec = (o: Partial<LayerSpec> = {}): LayerSpec => ({ kind: 'film', model: 'auto', start: 'auto', expectedNm: null, tolPct: null, name: 'film', ...o } as LayerSpec);
+const noSec = (x: unknown) => JSON.stringify(x, (k, v) => (k === 'seconds' ? undefined : v));   // the time of the calculation is the one thing that differs
+const strip = (r: AutofitResult) => JSON.stringify(r, (k, v) => (k === 'seconds' || k === 'longwave' ? undefined : v));
+const run = (pts: PsiDeltaPoint[], o: Record<string, unknown> = {}, on = true): AutofitResult => { longwaveControl.enabled = on; try { return runAutofit(pts, { layers: [spec()], ...o }); } finally { longwaveControl.enabled = true; } };
+const pmOf = (r: AutofitResult) => r.uncertainty?.entries.find(e => e.role === 'thickness')?.pm;
+
+const A = synth(CAUCHY, 100, 0.001, 7020);          // film 1, 100 nm
+const B1 = synth(LORENTZ2, 100, 0.001, 7320);       // film 4, 100 nm
+const B2 = synth(GAUSS_DRUDE, 300, 0.001, 7530);    // film 6, 300 nm
+const C = synth(LORENTZ1, 100, 0.003, 7421);        // film 5, 100 nm, σ 0.003 (gain below 10 %, free-k thickness far from the normal one)
+
+if (want('a')) {
+  const on = run(A), off = run(A, {}, false);
+  check('a1 透明的膜：維持原結果（longwave.adopted = false）', on.longwave?.adopted === false, JSON.stringify(on.longwave));
+  check('a2 結果、n/k CSV、Ψ/Δ CSV、± 與關掉檢查時逐位相同', strip(on) === strip(off) && nkCsv(on) === nkCsv(off) && psiDeltaCsv(on) === psiDeltaCsv(off) && noSec(on.uncertainty) === noSec(off.uncertainty));
+  check('a3 沒有長波吸收的字句', longwaveAdoptedNote(on) === null && longwaveKeptNote(on) === null);
+}
+
+if (want('b')) {
+  for (const [tag, pts, d] of [['b1 兩個 Lorentz 100 nm', B1, 100], ['b2 Gaussian + Drude 尾 300 nm', B2, 300]] as const) {
+    const on = run(pts), off = run(pts, {}, false);
+    const e = on.uncertainty?.entries.find(q => q.role === 'thickness'), pm = e?.pm;
+    check(`${tag}：採用放開 k 的結果`, on.longwave?.adopted === true && on.mse < off.mse * (1 - LONGWAVE_GAIN), `MSE ${off.mse.toFixed(2)} → ${on.mse.toFixed(2)}，膜厚 ${off.thicknessNm.toFixed(3)} → ${on.thicknessNm.toFixed(3)}`);
+    check(`${tag}：膜厚誤差在 2 × ± 內或 ≤ 真值 0.2 %`, pm !== undefined && (Math.abs(on.thicknessNm - d) <= 2 * pm || Math.abs(on.thicknessNm - d) <= 0.002 * d), `誤差 ${(on.thicknessNm - d).toFixed(3)}，± ${pm?.toFixed(3)}（原膜厚誤差 ${(off.thicknessNm - d).toFixed(3)}，± ${pmOf(off)?.toFixed(3)}）`);
+    check(`${tag}：± 不寫「透明波段的 k 視為 0」，只列膜厚`, !(on.uncertainty?.extraNote ?? '').includes('透明波段的 k') && on.uncertainty?.entries.every(q => q.role === 'thickness') === true);
+    check(`${tag}：一行說明（原假設的膜厚與 MSE），不算警示`, longwaveAdoptedNote(on) === `這片膜在長波仍有吸收，已不假設長波透明。原假設下：膜厚 ${off.thicknessNm.toFixed(2)} nm、MSE ${off.mse.toFixed(2)}。` && !on.warnings.some(w => /長波/.test(w.message)));
+    const rows = nkCsv(on).trim().split('\r\n').slice(1).map(l => l.split(',').map(Number));
+    check(`${tag}：匯出的 n/k 和畫面（結果的 n、k）一致`, rows.length === on.wavelengthNm.length && rows.every((r, i) => r[0] === on.wavelengthNm[i] && r[1] === on.n[i] && r[2] === on.k[i]));
+    const tr = on.cauchy!.transparentMinNm;
+    check(`${tag}：透明波段內 k 高度 < 0.01 的峰不列入`, on.peaks.every(p => !(p.wavelengthNm >= tr && p.k < 0.01)));
+    check(`${tag}：Ψ/Δ 是新結果的（MSE 與曲線一起換）`, on.points.length === off.points.length && on.points.some((p, i) => p.psiCalc !== off.points[i].psiCalc));
+  }
+  const on = run(B2), off = run(B2, {}, false), tr = on.cauchy!.transparentMinNm;
+  check('b3 Drude 尾：透明波段內的 k 不再是 0（放開了），原結果是 0', off.k[off.k.length - 1] === 0 && on.k[on.k.length - 1] > 0 && tr < 1600, `最長波長 k = ${on.k[on.k.length - 1].toExponential(2)}`);
+}
+
+if (want('c')) {
+  const on = run(C), note = longwaveKeptNote(on);
+  const free = longwaveFit(problemOfResult(C, on), on, {}, false)!;
+  check('c1 MSE 降低不到 10 %：維持原結果', on.longwave?.adopted === false && on.longwave.other !== undefined && on.longwave.gain! < LONGWAVE_GAIN, `降低 ${(100 * (on.longwave?.gain ?? NaN)).toFixed(1)} %`);
+  check('c2 兩者膜厚差大於 ± 時，詳細結果寫「若不假設長波透明：膜厚 … nm、MSE …。改善不到 10%，未採用。」',
+    note === `若不假設長波透明：膜厚 ${free.out.x[0].toFixed(2)} nm、MSE ${free.out.mse.toFixed(2)}。改善不到 10%，未採用。` && Math.abs(on.longwave!.other!.thicknessNm - on.thicknessNm) > (pmOf(on) ?? 0), String(note));
+  const sTxt = summaryText(on, { fileName: 'x' }), sAdopt = summaryText(run(B1), { fileName: 'x' }), sA = summaryText(run(A), { fileName: 'x' });
+  check('c3 摘要 TXT：維持原結果寫另一種的膜厚與 MSE', /長波吸收檢查：採用原假設/.test(sTxt) && sTxt.includes(`膜厚 ${on.longwave!.other!.thicknessNm.toFixed(3)} nm、MSE ${on.longwave!.other!.mse.toFixed(3)}`));
+  check('c4 摘要 TXT：採用新結果寫原假設的膜厚與 MSE', /長波吸收檢查：採用「不假設長波透明」/.test(sAdopt) && /原假設（透明波段 k = 0）：膜厚 \d+\.\d{3} nm、MSE \d+\.\d{3}/.test(sAdopt));
+  check('c5 摘要 TXT：檢查提早結束的結果也說明', /放開 k 後 MSE 幾乎沒有降低/.test(sA));
+}
+
+if (want('d')) {
+  const base = run(C, {}, false), P = problemOfResult(C, base), fit = longwaveFit(P, base, {}, false)!;
+  // the same free-k fit against a normal-fit MSE that is made to sit just either side of the threshold
+  const at = (ratio: number) => withLongwaveCheck(C, { ...base, mse: fit.out.mse / ratio });
+  const adopt = at(1 - LONGWAVE_GAIN - 0.0005), keep = at(1 - LONGWAVE_GAIN + 0.0005);
+  check('d1 新 MSE 略低於 原 × 0.90：採用', adopt.longwave?.adopted === true && adopt.mse === fit.out.mse, `新／原 = ${(1 - LONGWAVE_GAIN - 0.0005).toFixed(4)}`);
+  check('d2 新 MSE 略高於 原 × 0.90：維持', keep.longwave?.adopted === false && keep.thicknessNm === base.thicknessNm, `新／原 = ${(1 - LONGWAVE_GAIN + 0.0005).toFixed(4)}`);
+}
+
+if (want('e')) {
+  const rough = run(A, { surfaceRoughness: true });
+  check('e1 勾選粗糙層：不做這個檢查', rough.longwave === undefined);
+  const cauchy = run(B1, { layers: [spec({ model: 'cauchy' })] });
+  check('e2 Cauchy：不做', cauchy.longwave === undefined);
+  const gauss = run(B1, { layers: [spec({ model: 'gaussian', oscCount: 2 })] });
+  check('e3 Gaussian：不做', gauss.longwave === undefined);
+  const fx = run(B1, { layers: [spec({ rangeNm: [100, 100] })] });
+  check('e4 膜厚固定：仍檢查，膜厚不動', fx.longwave !== undefined && fx.thicknessNm === 100 && fx.thicknessFixed, JSON.stringify(fx.longwave));
+  const rg = run(B1, { layers: [spec({ rangeNm: [95, 105] })] });
+  check('e5 膜厚範圍：仍檢查，結果在範圍內', rg.longwave !== undefined && rg.thicknessNm >= 95 && rg.thicknessNm <= 105, `${rg.thicknessNm.toFixed(3)} nm，${JSON.stringify(rg.longwave)}`);
+  const base = run(B1, {}, false);
+  const stopped = withLongwaveCheck(B1, base, { shouldStop: () => true });
+  check('e6 檢查被停止：維持原結果，不丟錯', stopped === base);
+  let partial: AutofitResult | null = null;
+  longwaveControl.enabled = true;
+  const full = runAutofit(B1, { layers: [spec()] }, { onPartial: r => { partial = r; } });
+  check('e7 檢查前先交出完整的原結果（含 ±），停止時可保留', partial !== null && (partial as AutofitResult).uncertainty !== undefined && (partial as AutofitResult).longwave === undefined && full.longwave?.adopted === true);
+}
+
+if (want('f')) {
+  check('f1 -0.00000 → 0.00000', fixed(-1e-9, 5) === '0.00000' && fixed(-0, 3) === '0.000' && fixed(-0.000004, 5) === '0.00000');
+  check('f2 其他數字不變', fixed(-0.5, 2) === '-0.50' && fixed(1.23456, 3) === '1.235' && fixed(-0.00001, 5) === '-0.00001' && fixed(NaN, 2) === 'NaN');
+}
+
+console.log(failures ? `\n${failures} 項沒過` : '\n全部通過');
+process.exit(failures ? 1 : 0);

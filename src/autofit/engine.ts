@@ -40,6 +40,8 @@ export interface Hooks {
   onProgress?: (p: AutofitProgress) => void; shouldStop?: () => boolean;
   /** Single film, thickness free, no transparent region: scan the thickness instead of assuming k = 0 (absorbScan.ts). Set by runAutofit; a direct autofit() call keeps the old behaviour. */
   absorbingScan?: boolean;
+  /** Called with a complete result (± attached) before a further step that may be stopped: stopping that step keeps this result. */
+  onPartial?: (r: AutofitResult) => void;
 }
 
 interface Candidate { run: SplineRun; source: string; kk: KkCheck }

@@ -48,18 +48,28 @@ export function boundedLsq(pb: LsqProblem, x0: ArrayLike<number>, o: LsqOptions)
   const nf = free.length;
   const A = new Float64Array(nf * nf), g = new Float64Array(nf), M = new Float64Array(nf * nf), rhs = new Float64Array(nf);
   const act = new Uint8Array(nf), idx = new Int32Array(nf), step = new Float64Array(nf);
+  const nz: (Int32Array | null)[] = new Array(nf).fill(null);
   while (nfev < o.maxNfev) {
     if (o.shouldStop?.()) throw new LsqStopped();
     iterations++;
     const J = pb.jac ? pb.jac(x, r, free) : fdJacobian(pb.f, x, r, free, ub);
     // scaled columns: ∂r/∂z = ∂r/∂x · xs
+    // A column that is zero on most rows (a B-spline coefficient touches a few wavelengths) is summed over its non-zero rows only:
+    // the skipped terms are exactly 0 and the order of the others is unchanged, so every sum is bit for bit the dense one.
+    for (let a = 0; a < nf; a++) {
+      const ca = J[a]; let c = 0;
+      for (let i = 0; i < ca.length; i++) if (ca[i] !== 0) c++;
+      if (c * 4 < ca.length) { const q = new Int32Array(c); c = 0; for (let i = 0; i < ca.length; i++) if (ca[i] !== 0) q[c++] = i; nz[a] = q; } else nz[a] = null;
+    }
     for (let a = 0; a < nf; a++) {
       const ca = J[a], sa = xs[free[a]];
       let s = 0; for (let i = 0; i < ca.length; i++) s += ca[i] * r[i];
       g[a] = s * sa;
       for (let b = 0; b <= a; b++) {
         const cb = J[b]; let t = 0;
-        for (let i = 0; i < ca.length; i++) t += ca[i] * cb[i];
+        const q = nz[a] ?? nz[b];
+        if (q) { const u = nz[a] ? cb : ca, v = nz[a] ? ca : cb; for (let k = 0; k < q.length; k++) { const i = q[k]; t += v[i] * u[i]; } }
+        else for (let i = 0; i < ca.length; i++) t += ca[i] * cb[i];
         A[a * nf + b] = A[b * nf + a] = t * sa * xs[free[b]];
       }
     }

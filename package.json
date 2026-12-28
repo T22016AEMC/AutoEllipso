@@ -22,7 +22,7 @@
     ,"test:uncertainty": "tsx scripts/uncertainty-checks.ts"
     ,"test:roughness": "tsx scripts/roughness-checks.ts"
     ,"test:manualfit": "tsx scripts/manual-fit-checks.ts && tsx scripts/manual-multilayer-checks.ts"
-    ,"test:autofit": "tsx scripts/autofit-checks.ts && tsx scripts/target-checks.ts && tsx scripts/layer-model-checks.ts && tsx scripts/absorb-checks.ts && tsx scripts/nk-file-checks.ts"
+    ,"test:autofit": "tsx scripts/autofit-checks.ts && tsx scripts/target-checks.ts && tsx scripts/layer-model-checks.ts && tsx scripts/absorb-checks.ts && tsx scripts/nk-file-checks.ts && tsx scripts/longwave-checks.ts"
     ,"package:v21": "node scripts/package-v21.mjs"
   },
   "dependencies": {

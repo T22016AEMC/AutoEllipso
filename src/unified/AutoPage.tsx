@@ -7,7 +7,7 @@ import { AutofitStopped, startAutofit } from '../autofit/client';
 import { describeSite } from '../autofit/importData';
 import { download, efitLayerTag, efitNkCsv, nkCsv, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason } from '../autofit/exports';
 import type { AutofitResult, ThicknessScan } from '../autofit/types';
-import { uncThickness } from '../autofit/uncertainty';
+import { uncRough, uncThickness } from '../autofit/uncertainty';
 import { valueWithPm } from '../components/UncertaintyBits';
 import { UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { ModelLibraryModal } from '../components/ModelLibraryModal';
@@ -22,12 +22,13 @@ import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
 import { AutoParamModal } from './AutoParamModal';
+import { fixed } from '../autofit/numfmt';
 import { layersFromAuto } from '../autofit/manualStack';
 import { ImportModal } from './ImportModal';
 import type { SharedProject } from './useSharedProject';
 
 interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'error' | 'stopped'; result?: AutofitResult; error?: string; stage?: string; workerMs?: number }
-const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
+const fmt = (v: number, d = 2) => (Number.isFinite(v) ? fixed(v, d) : '—');
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
 /** 「60.94 ± 0.03」 for the thickness of a layer of the result on screen; undefined when there is no ± (an old result, an earlier candidate, a result that is out of date, B-spline, 僅供參考). */
@@ -255,7 +256,8 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
       : stackLayers ? `膜厚 ${stackLayers.length === 1 ? `${thk(0, stackLayers[0].thicknessNm)} nm` : stackLayers.map((l, i) => `第 ${i + 1} 層 ${thk(i, l.thicknessNm)} nm`).join('、')}`
       : `膜厚 ${thk(0, v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
     const tags = [v.thicknessUndetermined ? '僅供參考' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
-    return [th, `MSE ${fmt(v.mse, 3)}`, pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無', `警示 ${cur.warnings.length} 個${stale ? '（結果未更新，請重新擬合）' : ''}`, ...tags];
+    const rf = v.mixed?.surface ? (() => { const t = v.mixed!.surface!, e = !stale && solShown === 0 ? uncRough(cur.uncertainty) : undefined; return `粗糙層 ${e?.status === 'ok' && e.pm !== undefined ? valueWithPm(e, x => fmt(x)) : fmt(t.thicknessNm)} nm${t.thicknessNm <= t.lo + 1e-6 ? '（停在邊界）' : ''}`; })() : null;
+    return [th, ...(rf ? [rf] : []), `MSE ${fmt(v.mse, 3)}`, pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無', `警示 ${cur.warnings.length} 個${stale ? '（結果未更新，請重新擬合）' : ''}`, ...tags];
   })() : null;
   // a fit that failed: the message is on this row (not only in the table of sites below the fold); it goes away when the input changes or a new fit starts
   const failures = !busy && runSig !== null && runSig === sig ? runs.map((r, i) => ({ r, i })).filter(({ r }) => r.status === 'error') : [];

@@ -146,8 +146,20 @@ export interface AutofitResult {
   mixed?: MixedInfo;
   /** Surface roughness on the auto page: MSE and thickness of the normal fit (without the roughness layer), for the two-line comparison. */
   roughFit?: { mse: number; mseWithout: number; thicknessWithoutNm: number };
+  /** Auto page, plain B-spline: the check for absorption at long wavelengths (longwave.ts). Absent: the check did not run. */
+  longwave?: LongwaveInfo;
   /** B-spline with KK on: every node spacing tried. */
   kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
+}
+
+/** What the long-wave check found. */
+export interface LongwaveInfo {
+  /** true: the shown result is the one with k free at every wavelength; false: the normal result (k = 0 on the transparent band) was kept. */
+  adopted: boolean;
+  /** The other result's thickness (nm) and MSE. Absent when the quick pass saw no gain and the check ended there. */
+  other?: { thicknessNm: number; mse: number };
+  /** MSE decrease of the free-k fit against the normal fit (0.086 = 8.6 %). Present with `other`. */
+  gain?: number;
 }
 
 /** The thickness of a mixed layer (surface roughness or interface layer) in a result. */
