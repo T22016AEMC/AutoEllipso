@@ -10,9 +10,11 @@
  * V  two parameters that compensate each other exactly: 「無法判定」, never a small ±
  * W  a parameter on its bound, a fixed parameter, a poor fit, a thickness marked 僅供參考: the four displays
  * X  uniqueness check (src/autofit/uniqueness.ts)
+ * Y  ± of the B-spline thickness of the auto page (uncertaintySpline.ts): Y1 transparent 100 nm, Y2 UV-absorbing 60 nm, Y3 UV-absorbing 300 nm
+ *    (250–1600 nm every 5 nm, 65/70/75°, σ = 0.001; REPEATS_Y repeats, default 30 here; 100 for the acceptance run)
  */
 import { contextOf, newManualFit, plain, type MLayer, type MModel, epsParams, makeOsc } from '../src/autofit/manualFit';
-import { defaultScanRange, describeRange, rangesWithin, scanProblem, scanValues, uniqTargets, uniquenessCsv, uniquenessScan, type UniqPoint } from '../src/autofit/uniqueness';
+import { defaultScanRange, describeRange, rangesWithin, scanProblem, scanValues, thicknessDecimals, uniqTargets, uniquenessCsv, uniquenessScan, type UniqPoint } from '../src/autofit/uniqueness';
 import { evaluateStack, fitStack, layersUncertainty, newCauchyLayer, newNkLayer, oscLayerOf, runManualStep, stateWithLayers, layersOf, thicknessOf } from '../src/autofit/manualStack';
 import { entryText, formatPm, tCritical, tCdf, type Uncertainty } from '../src/autofit/uncertainty';
 import type { PsiDeltaPoint } from '../src/autofit/types';
@@ -281,6 +283,30 @@ if (want('X')) {
     const g = rangesWithin(mk([9, 5, 1.2, 1, 1.25, 4, 1.1, 8]));
     check('X6b 1.3 倍內的範圍：分段列出、貼到掃描邊緣的標示開放', g.ranges.length === 2 && g.ranges[0].lo === 2 && g.ranges[0].hi === 4 && g.ranges[1].lo === 6 && !g.ranges[0].openLow && !g.ranges[1].openHigh, JSON.stringify(g.ranges));
     check('X6c 掃描範圍檢查：超出上下限、反向、點數不合都有說明', !!scanProblem(t, 0.1, 150, 21) && !!scanProblem(t, 150, 50, 21) && !!scanProblem(t, 50, 150, 3) && scanProblem(t, 50, 150, 21) === null);
+    const near = scanValues(50, 150, 21, 100.04), mid = scanValues(50, 150, 21, 102.4);
+    check('X6d 掃描值與目前值相差小於間隔的 1%：只留目前值那一點', near.length === 21 && near.includes(100.04) && !near.includes(100) && mid.length === 22, `${near.length} 點、${mid.length} 點`);
+    const th = (lo: number, hi: number) => ({ lo, hi, openLow: false, openHigh: false });
+    check('X6e 膜厚的位數：2 位小數，範圍小於 0.02 nm 時 3 位', describeRange(th(9.7, 10.2), 'nm') === '9.70～10.20 nm' && describeRange(th(9.99293, 9.99294), 'nm') === '9.993～9.993 nm' && thicknessDecimals([th(9.99, 9.99)]) === 3 && thicknessDecimals([th(9.7, 10.2)]) === 2, describeRange(th(9.99293, 9.99294), 'nm'));
+  }
+  // X7 two layers (Cauchy 10 nm / known metal 5 nm), σ as in T: where the 1.3 × limit falls between two points the crossing is found by bisection
+  {
+    const nk = table(metal, '金屬表'), truth = clean([{ d: 10, N: cauchyN(1.65, 0.0045) }, { d: 5, N: metal }]);
+    const ctx = contextOf(noisy(truth, SIGMA), {});
+    const top = newCauchyLayer({ name: '上', thickness: { value: 11, min: 0.5, max: 200, fit: true }, A: 1.6, B: 0.005 });
+    const bot = newNkLayer({ name: '金屬', thickness: { value: 6, min: 0.5, max: 200, fit: true }, nk });
+    const fit = fitStack(ctx, [top, bot]), before = JSON.stringify(fit.layers);
+    const { t, r } = scan(ctx, fit.layers);
+    const lim = r.minMse * 1.3, extra = r.points.filter(p => p.refined);
+    const edges = r.ranges.flatMap(g => [g.openLow ? null : g.lo, g.openHigh ? null : g.hi].filter((v): v is number => v !== null));
+    const rel = edges.map(v => { const p = r.points.find(q => q.value === v)!; return p.mse / lim - 1; });
+    console.log(`   X7 範圍 ${r.ranges.map(g => describeRange(g, 'nm')).join('；')}；補算 ${extra.length} 點；兩端 MSE 與門檻的差 ${rel.map(v => f(100 * v, 2) + '%').join('、')}`);
+    check('X7 「膜厚」掃描有補算交界的點，且最多每個邊界 6 次', t.role === 'thickness' && extra.length > 0 && extra.length <= 6 * edges.length, `${extra.length} 點，${edges.length} 個邊界`);
+    check('X7b 範圍兩端的 MSE 在門檻的 ±1% 內', edges.length > 0 && rel.every(v => Math.abs(v) <= 0.01), rel.map(v => f(100 * v, 2) + '%').join('、'));
+    check('X7c 補算的點在圖與 CSV 裡（CSV 列數 ＝ 全部點數 ＋ 表頭）', uniquenessCsv(r).replace(/^\ufeff/, '').trim().split('\r\n').length === r.points.length + 1 && r.points.every((p, i) => i === 0 || p.value > r.points[i - 1].value));
+    check('X7d 檢查前後模型逐位相同', JSON.stringify(fit.layers) === before);
+    let seen = 0, stopped = '';
+    try { uniquenessScan(ctx, fit.layers, t, ...defaultScanRange(t), 21, { onProgress: () => { seen++; }, shouldStop: () => seen >= 24 }); } catch (e) { stopped = (e as Error).name; }
+    check('X7e 補算交界的階段也能停止，模型不變', stopped === 'AbortError' && JSON.stringify(fit.layers) === before, `停在第 ${seen} 步：${stopped}`);
   }
 }
 

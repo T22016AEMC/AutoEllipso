@@ -15,11 +15,17 @@ export const UNIQ_LOWER = 0.99;       // a point at least 1 % lower than the cur
 export const UNIQ_POINTS = 21;
 export const UNIQ_MIN_POINTS = 5;
 export const UNIQ_MAX_POINTS = 61;
+/** Where a 1.3 × limit falls between two scanned points, the crossing is searched by bisection: at most this many refits per crossing. */
+export const UNIQ_BISECT = 6;
+/** The bisection stops when the point inside the limit is this close to it (relative). */
+export const UNIQ_BISECT_TOL = 0.005;
+/** A scanned value this close to the current value (relative to the spacing of the scan) is dropped: only the current value stays. */
+export const UNIQ_MERGE = 0.01;
 
 /** One parameter of the model that the scan can hold fixed. */
 export interface UniqTarget { key: string; label: string; layer: number; role: 'thickness' | 'param'; id?: string; value: number; min: number; max: number }
 export interface UniqOther { label: string; value: number }
-export interface UniqPoint { value: number; mse: number; ok: boolean; others: UniqOther[] }
+export interface UniqPoint { value: number; mse: number; ok: boolean; others: UniqOther[]; /** added by the bisection of a crossing of the 1.3 × limit (not one of the scanned values) */ refined?: boolean }
 export interface UniqRange { lo: number; hi: number; /** the range runs into the end of the scanned values (it may be wider) */ openLow: boolean; openHigh: boolean }
 export interface UniqResult {
   version: 1;
@@ -81,13 +87,18 @@ export function scanProblem(t: UniqTarget, lo: number, hi: number, n: number): s
   return null;
 }
 const fmtNum = (v: number) => (Math.abs(v) >= 1000 || (v !== 0 && Math.abs(v) < 0.001) ? v.toExponential(3) : String(+v.toPrecision(6)));
+/** Decimals of a thickness (nm) in the results: 2, and 3 when a range is narrower than 0.02 nm. */
+export const NARROW_NM = 0.02;
+export const thicknessDecimals = (ranges: readonly { lo: number; hi: number }[]) => (ranges.some(g => g.hi - g.lo < NARROW_NM) ? 3 : 2);
 
 /** The scanned values: n evenly spaced from lo to hi, plus the current value (sorted, merged when it falls on a grid value). */
 export function scanValues(lo: number, hi: number, n: number, current: number): number[] {
-  const v: number[] = Array.from({ length: n }, (_, i) => lo + ((hi - lo) * i) / (n - 1));
-  const tol = (hi - lo) * 1e-9;
-  if (!v.some(x => Math.abs(x - current) <= tol)) v.push(current);
-  return v.sort((a, b) => a - b);
+  const step = (hi - lo) / (n - 1), v: number[] = Array.from({ length: n }, (_, i) => lo + step * i);
+  // a scanned value within 1 % of the spacing from the current value is the same point: only the current value is kept
+  const near = v.filter(x => Math.abs(x - current) <= UNIQ_MERGE * step);
+  const rest = v.filter(x => !near.includes(x));
+  rest.push(current);
+  return rest.sort((a, b) => a - b);
 }
 
 /** The runs of consecutive points whose MSE is within `ratio` of the lowest. */
@@ -105,8 +116,11 @@ export function rangesWithin(points: readonly UniqPoint[], ratio = UNIQ_RATIO): 
   return { ranges, minMse: best.mse, minValue: best.value };
 }
 
-export function describeRange(r: UniqRange, unit = ''): string {
-  const a = fmtNum(r.lo), b = fmtNum(r.hi);
+export function describeRange(r: UniqRange, unit = '', decimals?: number): string {
+  // a thickness: 2 decimals, 3 when the range is narrower than 0.02 nm (the other parameters keep their significant digits)
+  const dec = unit === 'nm' ? decimals ?? thicknessDecimals([r]) : undefined;
+  const show = (v: number) => (dec === undefined ? fmtNum(v) : v.toFixed(dec));
+  const a = show(r.lo), b = show(r.hi);
   if (r.lo === r.hi) return `${a}${unit ? ' ' + unit : ''}`;
   return `${a}～${b}${unit ? ' ' + unit : ''}${r.openLow || r.openHigh ? '（到達掃描範圍的邊緣，實際可能更寬）' : ''}`;
 }
@@ -165,7 +179,32 @@ export function uniquenessScan(ctx: Ctx, layers: readonly MLayer[], target: Uniq
   prev = first;
   for (let i = start - 1; i >= 0; i--) { prev = solve(prev.layers, values[i]); record(i, prev); }
 
-  const pts = points as UniqPoint[];
+  // where the 1.3 × limit falls between two scanned points, find the crossing: bisect between them, refitting at each middle value
+  // (starting from the layers of the point inside the limit); every refit becomes a point of the curve
+  const scanned = points as UniqPoint[], limit = rangesWithin(scanned).minMse * UNIQ_RATIO;
+  const extra: { p: UniqPoint; layers: MLayer[] }[] = [];
+  if (Number.isFinite(limit)) {
+    const inside = (p: UniqPoint) => p.ok && p.mse <= limit, bracketed: [number, number][] = [];
+    for (let i = 0; i + 1 < scanned.length; i++) {
+      const a = scanned[i], b = scanned[i + 1];
+      if (a.ok && b.ok && inside(a) !== inside(b)) bracketed.push(inside(a) ? [i, i + 1] : [i + 1, i]);   // [inside, outside]
+    }
+    const budget = values.length + UNIQ_BISECT * bracketed.length;
+    for (const [ii, oi] of bracketed) {
+      let vIn = values[ii], mIn = scanned[ii].mse, from = kept[ii]!, vOut = values[oi];
+      for (let t = 0; t < UNIQ_BISECT && mIn < limit * (1 - UNIQ_BISECT_TOL); t++) {
+        const mid = (vIn + vOut) / 2, r = solve(from, mid);
+        const p: UniqPoint = { value: mid, mse: r.ok ? r.mse : NaN, ok: r.ok, others: others(r.layers), refined: true };
+        extra.push({ p, layers: r.layers }); done++;
+        hooks.onProgress?.({ stage: `唯一性檢查：補算交界 ${done - values.length} 點`, fraction: Math.min(1, done / budget) });
+        if (!r.ok) break;
+        if (r.mse <= limit) { vIn = mid; mIn = r.mse; from = r.layers; } else vOut = mid;
+      }
+    }
+  }
+  const merged = [...scanned.map((p, i) => ({ p, layers: kept[i]! })), ...extra].sort((a, b) => a.p.value - b.p.value);
+  const pts = merged.map(m => m.p);
+  kept.length = 0; merged.forEach(m => kept.push(m.layers));
   const { ranges, minMse, minValue } = rangesWithin(pts);
   const currentMse = stackMseWith(ctx, base, nRef);
   let lower: UniqResult['lower'] = null;
