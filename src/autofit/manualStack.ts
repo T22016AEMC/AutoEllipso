@@ -14,9 +14,10 @@ import { findPeaksFn } from './peaks';
 import { HC } from './problem';
 import {
   type Ctx, type Evaluation, type ManualFitState, type ManualInput, type MLayer, type MCauchyLayer, type MNkLayer, type MOscLayer, type MModel, type MParam, type MThickness,
-  MAX_LAYERS, STAGE_IDS, contextOf, epsParams, signature, evaluate, fitFinal, layersProblem, makeOsc, modelOf, modelProblem, newId, oscBounds, pack, plain, resultOf, runManualFitStage, stepOptions, stubBase, summarize, unpack,
+  MAX_LAYERS, STAGE_IDS, contextOf, epsParams, layoutOf, signature, evaluate, fitFinal, layersProblem, makeOsc, modelOf, modelProblem, newId, oscBounds, pack, plain, resultOf, runManualFitStage, stepOptions, stubBase, summarize, unpack,
 } from './manualFit';
 import { LIMITS } from './engine';
+import { computeUncertainty, type UncParam, type Uncertainty } from './uncertainty';
 import { MODEL_LABEL, isOscModel } from './layerModels';
 import type { AutofitResult, AutofitWarning, LayerFit, LayerSpec, ParamSpec, StackLayerResult, StackSolution } from './types';
 
@@ -47,7 +48,7 @@ export function snapshotLayers(s: { model: MModel | null; layers?: MLayer[] }): 
 }
 /** The state with these layers as its model (kept as `layers`; `model` is then not used). */
 export function withLayers(st: ManualFitState, layers: MLayer[], patch: Partial<ManualFitState> = {}): ManualFitState {
-  return { ...st, layers, model: undefined, ...patch };
+  return { ...st, layers, model: undefined, uncertainty: undefined, ...patch };
 }
 /** A fresh state around layers (opened file, auto result, new blank layer): earlier steps no longer apply, candidates stay. */
 export function stateWithLayers(prev: ManualFitState | undefined, layers: MLayer[], source: NonNullable<ManualFitState['source']>, fresh: ManualFitState): ManualFitState {
@@ -233,6 +234,33 @@ export function fitStack(ctx: Ctx, layers: readonly MLayer[], hooks: Hooks = {})
   return { layers: unpackLayers(layers, b, q.x), mse: layered.mse(q.S, nFree), nFree };
 }
 
+// ───────────────────────── ± of the fit (uncertainty.ts) ─────────────────────────
+/** Names of the parameters of the layers, in the order of the parameter vector (x = per layer: thickness, then its parameters). */
+function uncParams(layers: readonly MLayer[]): UncParam[] {
+  const out: UncParam[] = [], many = layers.length > 1;
+  layers.forEach((l, i) => {
+    const pre = many ? `第 ${i + 1} 層` : '';
+    out.push({ label: `${pre}膜厚`, layer: i, role: 'thickness' });
+    const sp = pre ? `${pre} ` : '';
+    if (l.type === 'osc') {
+      l.model.eps.forEach(p => out.push({ label: `${sp}${p.name}`, layer: i, role: 'param', id: `eps:${p.id}` }));
+      layoutOf(l.model).order.forEach((o, k) => o.params.forEach(p => out.push({ label: `${sp}振子 ${k + 1} ${p.name}`, layer: i, role: 'param', id: `${o.id}:${p.id}` })));
+    } else if (l.type === 'cauchy') {
+      const n = cauchyTwo(l) ? 2 : 3;
+      l.params.slice(0, n).forEach(p => out.push({ label: `${sp}${p.id}`, layer: i, role: 'param', id: p.id }));
+    }
+  });
+  return out;
+}
+/** ± of the layers at their current values (call it right after a fit). Null when it cannot be calculated; never throws. */
+export function layersUncertainty(ctx: Ctx, layers: readonly MLayer[], mse?: number): Uncertainty | null {
+  try {
+    const b = build(layers), L = new Layered(ctx.P, b.mls), params = uncParams(layers);
+    if (params.length !== b.x.length) return null;
+    return computeUncertainty({ L, x: b.x, lb: b.lb, ub: b.ub, params, thicknessReference: multiAbsorbing(layers), mse });
+  } catch { return null; }
+}
+
 /** One step of the manual page; the last step (擬合) fits all layers, the other steps are manualFit.ts's. */
 export function runManualStep(inp: ManualInput, hooks: { onProgress?: (p: { stage: string; fraction: number }) => void; shouldStop?: () => boolean } = {}): ManualFitState {
   const st = inp.state;
@@ -243,7 +271,8 @@ export function runManualStep(inp: ManualInput, hooks: { onProgress?: (p: { stag
   // the same bookkeeping as the single-table last step: it is done, the later results are out of date, the inputs are signed
   const opts = stepOptions(inp.options, st.settings), sig = signature(inp.points, opts, 'final'), idx = STAGE_IDS.indexOf('final');
   const done: ManualFitState['done'] = {}; STAGE_IDS.forEach((k, i) => { if (i < idx) done[k] = st.done[k]; }); done.final = true;
-  return withLayers(st, plain(f.layers), { fitted: true, restoreLayers: plain(st.layers), done, sig: { ...st.sig, final: sig.final }, stage: Math.max(st.stage, idx) });
+  const uncertainty = layersUncertainty(ctx, f.layers, f.mse);
+  return withLayers(st, plain(f.layers), { fitted: true, uncertainty: uncertainty ? plain(uncertainty) : null, restoreLayers: plain(st.layers), done, sig: { ...st.sig, final: sig.final }, stage: Math.max(st.stage, idx) });
 }
 
 /** A state that holds its model as `model` (a single table) now holds it as `layers`. */

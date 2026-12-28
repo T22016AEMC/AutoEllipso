@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { MAX_OSCS, OSC_TYPES, OSC_TYPE_LABEL, type MModel, type MOsc, type MParam, type OscType } from '../autofit/manualFit';
+import { uncParam, type Uncertainty } from '../autofit/uncertainty';
+import { pmText } from './UncertaintyBits';
 
 /** Display only: parameters 4 decimals, thickness 2. The value that is computed and saved keeps its full precision. */
 export const showParam = (v: number) => (Number.isFinite(v) ? v.toFixed(4) : '—');
@@ -21,7 +23,7 @@ export function Num({ label, value, onChange, disabled, testId, digits = 4, bold
 }
 
 /** One parameter: (fit) mark that switches fitting on/off, the value, and a small button that opens its limits. */
-export function Cell({ p, id, label, locked, onParam, open, onOpen, digits }: { p: MParam | undefined; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void; open: boolean; onOpen: () => void; digits?: number }) {
+export function Cell({ p, id, label, locked, onParam, open, onOpen, digits, pm }: { p: MParam | undefined; id: string; label: string; locked: boolean; onParam: (patch: ParamPatch) => void; open: boolean; onOpen: () => void; digits?: number; pm?: string }) {
   if (!p) return <td className="mm-empty" />;
   return (
     <td>
@@ -29,6 +31,7 @@ export function Cell({ p, id, label, locked, onParam, open, onOpen, digits }: { 
         <button type="button" className={`mm-fitmark ${p.fit ? 'on' : 'off'}`} data-testid={`${id}-fit`} aria-pressed={p.fit} aria-label={`${label} ${p.fit ? '擬合中，按一下改為固定' : '固定，按一下改為擬合'}`} disabled={locked} onClick={() => onParam({ fit: !p.fit })}>{p.fit ? '(fit)' : '(fix)'}</button>
         <Num label={`${label} 值`} testId={`${id}-value`} value={p.value} disabled={locked} bold={p.fit} digits={digits} onChange={v => onParam({ value: v })} />
         <button type="button" className="mm-more" aria-expanded={open} aria-label={`${label} 上下限`} data-testid={`${id}-bounds`} onClick={onOpen}>{open ? '▴' : '▾'}</button>
+        {pm && <span className="mm-pm" data-testid={`${id}-pm`}>{pm}</span>}
       </span>
     </td>
   );
@@ -47,6 +50,11 @@ export interface ModelEditorProps {
   onOpenSettings: () => void;
   /** Several layers: the layer list shows the substrate, so the editor does not repeat it. */
   hideSubstrate?: boolean;
+  /** Several layers or one: the layer list has the thickness (and its limits), so the editor does not repeat it. */
+  hideThickness?: boolean;
+  /** ± of the last 擬合 and the layer this editor belongs to. */
+  unc?: Uncertainty | null;
+  layerIndex?: number;
   onParam: (osc: string | null, param: string, patch: ParamPatch) => void;
   onThickness: (patch: Partial<MModel['thickness']>) => void;
   onType: (osc: string, type: OscType) => void;
@@ -65,6 +73,7 @@ export function ModelEditor(p: ModelEditorProps) {
   const toggleFree = (k: string) => setFreeOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const t = m.thickness;
   const eps = (id: string) => m.eps.find(e => e.id === id);
+  const pmOf = (id: string) => (p.unc ? pmText(uncParam(p.unc, p.layerIndex ?? 0, id)) : '');
   const epsCell = (id: string, label: string, digits?: number) => {
     const q = eps(id)!, key = `eps:${id}`;
     return (
@@ -74,6 +83,7 @@ export function ModelEditor(p: ModelEditorProps) {
           <button type="button" className={`mm-fitmark ${q.fit ? 'on' : 'off'}`} data-testid={`eps-${id}-fit`} aria-pressed={q.fit} aria-label={`${label} ${q.fit ? '擬合中，按一下改為固定' : '固定，按一下改為擬合'}`} disabled={locked} onClick={() => p.onParam(null, id, { fit: !q.fit })}>{q.fit ? '(fit)' : '(fix)'}</button>
           <Num label={`${label} 值`} testId={`eps-${id}-value`} value={q.value} disabled={locked} bold={q.fit} digits={digits} onChange={v => p.onParam(null, id, { value: v })} />
           <button type="button" className="mm-more" aria-expanded={openKeys.has(key)} aria-label={`${label} 上下限`} data-testid={`eps-${id}-bounds`} onClick={() => toggle(key)}>{openKeys.has(key) ? '▴' : '▾'}</button>
+          {pmOf(key) && <span className="mm-pm" data-testid={`eps-${id}-pm`}>{pmOf(key)}</span>}
         </span>
         {openKeys.has(key) && <Bounds p={q} id={`eps-${id}`} label={label} locked={locked} onParam={patch => p.onParam(null, id, patch)} />}
       </div>
@@ -81,8 +91,8 @@ export function ModelEditor(p: ModelEditorProps) {
   };
   return (
     <div className="mm-editor" aria-label="模型" data-testid="osc-editor">
-      <section className="mm-block" aria-label="膜厚、基板與氧化層">
-        <div className="mm-field">
+      {!(p.hideThickness && p.hideSubstrate) && <section className="mm-block" aria-label="膜厚、基板與氧化層">
+        {!p.hideThickness && <div className="mm-field">
           <span className="mm-lab">膜厚 (nm)</span>
           <span className="mm-cell">
             <button type="button" className={`mm-fitmark ${t.fit ? 'on' : 'off'}`} data-testid="d-fit" aria-pressed={t.fit} aria-label={`膜厚 ${t.fit ? '擬合中，按一下改為固定' : '固定，按一下改為擬合'}`} disabled={locked} onClick={() => p.onThickness({ fit: !t.fit })}>{t.fit ? '(fit)' : '(fix)'}</button>
@@ -92,9 +102,9 @@ export function ModelEditor(p: ModelEditorProps) {
           {openKeys.has('d') && (
             <span className="mm-bounds">下限 <Num label="膜厚 下限" testId="d-min" digits={2} value={t.min} disabled={locked} onChange={v => p.onThickness({ min: v })} />　上限 <Num label="膜厚 上限" testId="d-max" digits={2} value={t.max} disabled={locked} onChange={v => p.onThickness({ max: v })} /></span>
           )}
-        </div>
+        </div>}
         {!p.hideSubstrate && <div className="mm-field mm-wide"><span className="mm-lab">基板與氧化層</span><span data-testid="substrate-text">{p.substrateText}</span> <button type="button" className="mm-link" onClick={p.onOpenSettings}>修改…</button></div>}
-      </section>
+      </section>}
       <section className="mm-block" aria-label="ε∞ 與極點">
         {epsCell('eps_inf', 'ε∞')}
         {epsCell('uv_amp', 'UV 極點 振幅')}
@@ -151,7 +161,7 @@ export function ModelEditor(p: ModelEditorProps) {
               <React.Fragment key={o.id}>
                 <tr data-testid={id}>
                   <td>{i + 1}</td><td>{typeSel}</td>
-                  {cols.map((k, c) => k ? <Cell key={c} p={get(k)} id={`${id}-${k}`} label={`${label} ${get(k)?.name ?? k}`} locked={locked} open={openKeys.has(`${o.id}:${k}`)} onOpen={() => toggle(`${o.id}:${k}`)} onParam={patch => p.onParam(o.id, k, patch)} /> : <td key={c} className="mm-empty" />)}
+                  {cols.map((k, c) => k ? <Cell key={c} p={get(k)} id={`${id}-${k}`} label={`${label} ${get(k)?.name ?? k}`} locked={locked} open={openKeys.has(`${o.id}:${k}`)} onOpen={() => toggle(`${o.id}:${k}`)} pm={pmOf(`${o.id}:${k}`)} onParam={patch => p.onParam(o.id, k, patch)} /> : <td key={c} className="mm-empty" />)}
                   {actions}
                 </tr>
                 {open.length > 0 && <tr className="mm-boundrow"><td /><td colSpan={6}>{open.map(q => <Bounds key={q.id} p={q} id={`${id}-${q.id}`} label={q.name} locked={locked} onParam={patch => p.onParam(o.id, q.id, patch)} />)}</td></tr>}

@@ -7,6 +7,8 @@ import { AutofitStopped, startAutofit } from '../autofit/client';
 import { describeSite } from '../autofit/importData';
 import { download, efitLayerTag, efitNkCsv, nkCsv, peaksByHeight, psiDeltaCsv, solutionView, summaryText, UNDETERMINED_FILE_SUFFIX, unusableReason } from '../autofit/exports';
 import type { AutofitResult, ThicknessScan } from '../autofit/types';
+import { uncThickness } from '../autofit/uncertainty';
+import { valueWithPm } from '../components/UncertaintyBits';
 import { UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { ModelLibraryModal } from '../components/ModelLibraryModal';
 import { SampleStackPanel } from '../components/SampleStackPanel';
@@ -28,6 +30,11 @@ interface SiteRun { label: string; status: 'waiting' | 'running' | 'done' | 'err
 const fmt = (v: number, d = 2) => (Number.isFinite(v) ? v.toFixed(d) : '—');
 const baseName = (name: string) => name.replace(/\.[^.]+$/, '');
 
+/** 「60.94 ± 0.03」 for the thickness of a layer of the result on screen; undefined when there is no ± (an old result, an earlier candidate, a result that is out of date, B-spline, 僅供參考). */
+function thicknessPm(cur: AutofitResult, sol: number, stale: boolean, layer: number): string | undefined {
+  const e = !stale && sol === 0 ? uncThickness(cur.uncertainty, layer) : undefined;
+  return e?.status === 'ok' ? valueWithPm(e, x => fmt(x)) : undefined;
+}
 export default function AutoPage({ shared, active, onResult, onSendToManual }: { shared: SharedProject; active: boolean; onResult?: (r: AutofitResult | null, sol?: number) => void; onSendToManual?: (r: AutofitResult, sol: number) => void }) {
   const { compute, siteData, notices, setNotices } = shared;
   const { project, setProject } = compute;
@@ -243,9 +250,10 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const resultChips: string[] | null = cur && !busy ? (() => {
     const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
     const stackLayers = st ? st.solutions[solShown].layers : null;
+    const thk = (i: number, nm: number) => thicknessPm(cur, solShown, stale, i) ?? fmt(nm);
     const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；符合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考')
-      : stackLayers ? `膜厚 ${stackLayers.length === 1 ? `${fmt(stackLayers[0].thicknessNm)} nm` : stackLayers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}`
-      : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
+      : stackLayers ? `膜厚 ${stackLayers.length === 1 ? `${thk(0, stackLayers[0].thicknessNm)} nm` : stackLayers.map((l, i) => `第 ${i + 1} 層 ${thk(i, l.thicknessNm)} nm`).join('、')}`
+      : `膜厚 ${thk(0, v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
     const tags = [v.thicknessUndetermined ? '僅供參考' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
     return [th, `MSE ${fmt(v.mse, 3)}`, pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無', `警示 ${cur.warnings.length} 個${stale ? '（結果未更新，請重新擬合）' : ''}`, ...tags];
   })() : null;
@@ -255,10 +263,10 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const useOverlap = () => { const o = cover?.overlap; if (!o) return; setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: o[0], fitWavelengthMax: o[1] } })); };
 
   // the thickness each layer card shows after a fit (and 結果未更新，請重新擬合 once a setting changed)
-  const cardFit: ({ nm: number; note?: string } | null)[] | undefined = cur && !busy ? project.layers.map((_, i) => {
+  const cardFit: ({ nm: number; note?: string; pm?: string } | null)[] | undefined = cur && !busy ? project.layers.map((_, i) => {
     const v = solutionView(cur, solShown);
-    if (cur.stack) { const l = cur.stack.solutions[solShown]?.layers[i]; return l && cur.stack.solutions[solShown].layers.length === project.layers.length ? { nm: l.thicknessNm, note: cur.stack.nonUnique ? '候選解' : undefined } : null; }
-    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法唯一決定，僅供參考') : noRange ? '僅供參考（沒填膜厚範圍）' : undefined } : null;
+    if (cur.stack) { const l = cur.stack.solutions[solShown]?.layers[i]; return l && cur.stack.solutions[solShown].layers.length === project.layers.length ? { nm: l.thicknessNm, note: cur.stack.nonUnique ? '候選解' : undefined, pm: thicknessPm(cur, solShown, stale, i) } : null; }
+    return i === 0 && project.layers.length === 1 ? { nm: v.thicknessNm, pm: thicknessPm(cur, solShown, stale, 0), note: v.thicknessUndetermined ? (v.scan ? UNDETERMINED_BY_SPECTRUM : '無法唯一決定，僅供參考') : noRange ? '僅供參考（沒填膜厚範圍）' : undefined } : null;
   }) : undefined;
   const scanShown: ThicknessScan | null = cur && project.layers.length === 1 ? (cur.scan ?? pick?.scan ?? null) : null;
   const scanView: ScanView | null = scanShown ? { scan: scanShown, pickedNm: pick && !cur?.scan ? pick.nm : null, busy, onPick: nm => refitAt(nm, scanShown), onGoRange: () => goRange(scanShown) } : null;

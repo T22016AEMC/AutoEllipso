@@ -29,6 +29,7 @@ import { HC, Problem } from './problem';
 import { rangeOptions, runAutofit } from './target';
 import { AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_OPTIONS, LayerSpec, OscKindName, PsiDeltaPoint } from './types';
 import { ncsFromPsiDelta } from './kernel';
+import type { Uncertainty } from './uncertainty';
 
 // ───────────────────────── model (the oscillator table) ─────────────────────────
 export type OscType = MixedKind | 'free';
@@ -448,7 +449,7 @@ export type ManualStageId = (typeof MANUAL_STAGES)[number]['id'];
 export const STAGE_IDS = MANUAL_STAGES.map(s => s.id) as ManualStageId[];
 
 export interface ManualSettings { kk: boolean; oscKind: OscKindName; oscCount: number | null }
-export interface ManualSnapshot { model: MModel | null; /** Several layers or a layer that is not an oscillator table: the layers (model is then null). */ layers?: MLayer[]; genosc?: GenOscSummary; fitted: boolean; epsRms?: { eps1: number; eps2: number } | null }
+export interface ManualSnapshot { /** ± of the fit the snapshot was taken after (only when it was fitted and not edited since). */ uncertainty?: Uncertainty | null; model: MModel | null; /** Several layers or a layer that is not an oscillator table: the layers (model is then null). */ layers?: MLayer[]; genosc?: GenOscSummary; fitted: boolean; epsRms?: { eps1: number; eps2: number } | null }
 export interface ManualCandidate { id: string; name: string; stage: number; snapshot: ManualSnapshot }
 export type GenOscSummary = Omit<GenOscOut, 'model' | 'target'>;
 export interface ManualFitState {
@@ -470,6 +471,8 @@ export interface ManualFitState {
   restoreLayers?: MLayer[] | null;
   /** The table was fitted to the measured Ψ/Δ on the last step (and not edited since). */
   fitted?: boolean;
+  /** ± of the last 擬合 (uncertainty.ts). Cleared by every edit (withLayers); the page also hides it while the inputs are out of date. */
+  uncertainty?: Uncertainty | null;
   epsRms?: { eps1: number; eps2: number } | null;
   /** The ε target of the table when it is not the B-spline's (fixed thickness, no transparent region: KK B-spline). */
   target?: { n: number[]; k: number[] } | null;
@@ -643,7 +646,7 @@ export function initialSettings(layerModel: string | undefined, count: number | 
   return { kk: false, oscKind: kind, oscCount: kind === layerModel ? count ?? null : null };
 }
 export const snapshotOf = (st: ManualFitState): ManualSnapshot => (st.layers
-  ? { model: null, layers: plain(st.layers), genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null }
+  ? { model: null, layers: plain(st.layers), genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null, ...(st.fitted && st.uncertainty ? { uncertainty: plain(st.uncertainty) } : {}) }
   : { model: st.model ? plain(st.model) : null, genosc: st.genosc, fitted: !!st.fitted, epsRms: st.epsRms ?? null });
 export function restoreSnapshot(st: ManualFitState, c: ManualCandidate): ManualFitState {
   const layers = c.snapshot.layers ? plain(c.snapshot.layers) : undefined;

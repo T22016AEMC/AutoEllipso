@@ -1,5 +1,6 @@
 /** Downloads of an auto-fit result: n/k, Ψ/Δ measured vs model, SEA E-FIT-NK, summary. */
 import { g15 } from '../semilab/exportSea';
+import { uncertaintyLines } from './uncertainty';
 import { MODEL_LABEL } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
@@ -124,6 +125,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(r.thicknessUndetermined && r.scan ? `膜厚：${UNDETERMINED_BY_SPECTRUM}（目前採用 ${r.thicknessNm.toFixed(2)} nm，是掃描中 MSE 最低的；僅供參考）${rangeText}` : r.thicknessUndetermined ? `膜厚：無法唯一決定，僅供參考（數值 ${r.thicknessNm.toFixed(2)} nm 僅供參考）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
     L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
   }
+  if (r.uncertainty && sol === 0) L.push(...uncertaintyLines(r.uncertainty, i => `第 ${i + 1} 層`));
   // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
   const scanLines = (s: ThicknessScan) => {
     L.push(`膜厚掃描：有。範圍 ${s.rangeNm[0].toFixed(1)}–${s.rangeNm[1].toFixed(1)} nm（來源：${s.rangeSource === 'user' ? '使用者在該層填的範圍' : '沒有填範圍，用預設範圍'}）；${s.curve.length} 個膜厚，每個膜厚固定、所有波長的 n、k 放開，用 KK 一致的 B-spline（另加 Drude 項）；掃描時每 ${s.subsample} 個波長取 1 個、節點 ${s.nodeSpacingEv} eV；採用 ${s.adoptedNm.toFixed(2)} nm（MSE 最低 ${s.minMse.toFixed(3)}）`);

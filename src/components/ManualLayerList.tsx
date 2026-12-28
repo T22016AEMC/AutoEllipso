@@ -1,4 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
+import { uncThickness, type Uncertainty } from '../autofit/uncertainty';
+import { pmText } from './UncertaintyBits';
 import type { MLayer, MLayerType, MThickness } from '../autofit/manualFit';
 import { LAYER_TYPE_LABEL, thicknessOf } from '../autofit/manualStack';
 import { Num } from './ManualModelEditor';
@@ -20,11 +22,15 @@ export interface LayerListProps {
   onAdd: () => void;
   /** Why 新增層 cannot be used (null = it can). */
   addBlocked: string | null;
+  /** ± of the last 擬合 (shown next to the thickness), or null. */
+  unc?: Uncertainty | null;
 }
 
 /** The layers of the model, top → bottom, one row each; the last row is the substrate and oxide layer. */
 export function LayerList(p: LayerListProps) {
   const n = p.layers.length;
+  const [openD, setOpenD] = useState<Set<string>>(new Set());
+  const toggleD = (k: string) => setOpenD(s => { const x = new Set(s); if (x.has(k)) x.delete(k); else x.add(k); return x; });
   return (
     <div className="mm-layers" data-testid="layer-list" aria-label="層">
       <table className="mm-table mm-layertable">
@@ -49,7 +55,10 @@ export function LayerList(p: LayerListProps) {
                   <span className="mm-cell">
                     <button type="button" className={`mm-fitmark ${t.fit ? 'on' : 'off'}`} data-testid={`${id}-d-fit`} aria-pressed={t.fit} aria-label={`第 ${i + 1} 層膜厚 ${t.fit ? '擬合中，按一下改為固定' : '固定，按一下改為擬合'}`} disabled={p.locked} onClick={() => p.onThickness(i, { fit: !t.fit })}>{t.fit ? '(fit)' : '(fix)'}</button>
                     <Num label={`第 ${i + 1} 層膜厚 值`} testId={`${id}-d-value`} value={t.value} disabled={p.locked} bold={t.fit} digits={2} onChange={v => p.onThickness(i, { value: v })} />
+                    <button type="button" className="mm-more" aria-expanded={openD.has(l.id)} aria-label={`第 ${i + 1} 層膜厚 上下限`} data-testid={`${id}-d-bounds`} onClick={e => { e.stopPropagation(); toggleD(l.id); }}>{openD.has(l.id) ? '▴' : '▾'}</button>
+                    {pmText(uncThickness(p.unc, i)) && <span className="mm-pm mm-pm-inline" data-testid={`${id}-d-pm`}>{pmText(uncThickness(p.unc, i))}</span>}
                   </span>
+                  {openD.has(l.id) && <span className="mm-bounds" onClick={e => e.stopPropagation()}>下限 <Num label={`第 ${i + 1} 層膜厚 下限`} testId={`${id}-d-min`} digits={2} value={t.min} disabled={p.locked} onChange={v => p.onThickness(i, { min: v })} />　上限 <Num label={`第 ${i + 1} 層膜厚 上限`} testId={`${id}-d-max`} digits={2} value={t.max} disabled={p.locked} onChange={v => p.onThickness(i, { max: v })} /></span>}
                 </td>
                 <td className="mm-actions">
                   <button type="button" data-testid={`${id}-up`} aria-label={`第 ${i + 1} 層上移`} disabled={p.locked || i === 0} onClick={e => { e.stopPropagation(); p.onMove(i, -1); }}>上移</button>

@@ -22,6 +22,7 @@ import { KK_SPACINGS_EV, runKkSpline } from './kkSpline';
 import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registryTable } from './layerModels';
 import { boundedLsq } from './lsq';
 import { kkDeviation } from './reliability';
+import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
 import { Layered } from './layered';
 import {
   AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerFit, LayerSpec, ModelKey, ParamSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
@@ -52,6 +53,12 @@ export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: {
 }
 
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
+  const res = runAutofitCore(points, options, hooksIn);
+  attachUncertainty(res, points);   // ± after the fit; a failure there leaves the result as it is
+  return res;
+}
+
+function runAutofitCore(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
   const layers = options.layers?.length ? options.layers : [DEFAULT_LAYER];
   // a film that absorbs over the whole range gets the thickness scan (absorbScan.ts) on the main page's layers (a model is chosen);
   // the old layer description (no model) keeps its old behaviour
@@ -354,7 +361,9 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   const main = b.layers[mainLayer];
   const compensating = layers.length > 1 && layers.some((l, i) => !plansB[i].fixed && (freeAbsorbing(l) || (!!l.model && l.start === 'user' && (l.params ?? []).some(q => q.id === 'k0' && q.fit))));
   const layerFits = attach ? b.layers.map(l => l.fit).filter((f): f is LayerFit => !!f) : undefined;
+  const uncertainty = stackUncertainty(P, bestItem.plans, bestItem.L, bestItem.x, { mse: b.mse, thicknessReference: nonUnique || !!compensating });
   return {
+    ...(uncertainty ? { uncertainty } : {}),
     model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
     wavelengthNm: Array.from(P.wl), n: main.n, k: main.k, peaks: b.peaks, points: b.points,
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,

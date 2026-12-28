@@ -11,6 +11,8 @@ import { MODEL_LABEL, isOscModel, oscCountOf } from '../autofit/layerModels';
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
+import { uncParam, uncThickness, type Uncertainty } from '../autofit/uncertainty';
+import { pmSuffix, UncertaintyNotes, valueWithPm } from '../components/UncertaintyBits';
 import { angleColor } from './anglePalette';
 import { ThicknessScanChart } from './ThicknessScanChart';
 
@@ -50,12 +52,15 @@ export interface ScanView {
 }
 
 /** 「擬合參數」: read-only table of the fitted parameters, one oscillator per row; values on a limit are marked. 編輯參數 / 到手動擬合調整 sit here. */
-function FitParams({ r, onEdit, toManual, stale }: { r: AutofitResult; onEdit?: () => void; toManual?: ToManual; stale?: boolean }) {
+function FitParams({ r, onEdit, toManual, stale, unc }: { r: AutofitResult; onEdit?: () => void; toManual?: ToManual; stale?: boolean; unc?: Uncertainty }) {
   const fits = (r.layerFits ?? []).filter(f => f.params.length);
-  const cell = (q: { value: number; min: number; max: number; fit: boolean } | undefined, d = 4) => {
+  let layerNo = 0;   // the layer of the table being drawn (± is looked up by layer and parameter)
+  const cell = (q: { id?: string; value: number; min: number; max: number; fit: boolean } | undefined, d = 4) => {
     if (!q) return <td />;
     const b = q.fit ? onBound(q.value, q.min, q.max) : null;
-    return <td className={`${b ? 'uf-atbound' : ''}${q.fit ? '' : ' uf-notfit'}`} title={b ? `停在${b === 'min' ? '下限' : '上限'}` : q.fit ? undefined : '固定（不擬合）'}>{fmt(q.value, d)}{b ? (b === 'min' ? ' ↓' : ' ↑') : ''}</td>;
+    const u = q.fit && q.id ? uncParam(unc, layerNo, q.id) : undefined;
+    const txt = u?.status === 'ok' && u.pm !== undefined ? valueWithPm(u, v => fmt(v, d)) : fmt(q.value, d);
+    return <td className={`${b ? 'uf-atbound' : ''}${q.fit ? '' : ' uf-notfit'}`} data-testid={u ? 'af-param-pm' : undefined} title={b ? `停在${b === 'min' ? '下限' : '上限'}` : q.fit ? undefined : '固定（不擬合）'}>{txt}{b ? (b === 'min' ? ' ↓' : ' ↑') : u?.status === 'undetermined' ? ' （無法判定）' : ''}</td>;
   };
   return (
     <div className="uf-fitparams" data-testid="af-param-tables">
@@ -68,13 +73,14 @@ function FitParams({ r, onEdit, toManual, stale }: { r: AutofitResult; onEdit?: 
       </div>
       {toManual?.disabled && <div className="sl-muted" style={{ fontSize: 11 }} data-testid="af-to-manual-why">「到手動擬合調整」不能用：{toManual.reason}</div>}
       {fits.map((f, i) => {
+        layerNo = (r.layerFits ?? []).indexOf(f);
         const osc = isOscModel(f.model), kind = f.model;
         const get = (id: string) => f.params.find(q => q.id === id);
         const n = osc ? oscCountOf(kind as OscKindName, f.params) : 0;
         const tc = kind === 'tauc-lorentz';
         return (
           <details key={i} open={i === 0} className="uf-fitparams-layer">
-            <summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {fmt(f.thicknessNm, 2)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
+            <summary>第 {i + 1} 層 {MODEL_LABEL[f.model]}：膜厚 {thicknessLine(unc, layerNo, f.thicknessNm)} nm（範圍 {fmt(f.thicknessRange[0], 1)}–{fmt(f.thicknessRange[1], 1)}）</summary>
             {osc ? <>
               <table className="sl-table uf-fitparams-table" data-testid="af-param-common"><thead><tr><th>ε∞</th><th>UV 極點 振幅</th><th>UV 極點 能量 (eV)</th><th>IR 極點 振幅</th></tr></thead>
                 <tbody><tr>{cell(get('eps_inf'))}{cell(get('uv_amp'))}{cell(get('uv_e'))}{cell(get('ir_amp'))}</tr></tbody></table>
@@ -88,6 +94,12 @@ function FitParams({ r, onEdit, toManual, stale }: { r: AutofitResult; onEdit?: 
       <div className="sl-muted" style={{ fontSize: 11 }}>↓ ↑ ＝ 停在下限／上限，數值可能受限制；灰字＝固定、沒有擬合。</div>
     </div>
   );
+}
+
+/** 膜厚 with its ±, or the plain number when there is none. */
+function thicknessLine(unc: Uncertainty | undefined, layer: number, v: number): string {
+  const e = uncThickness(unc, layer);
+  return e?.status === 'ok' ? valueWithPm(e, x => fmt(x, 2)) : fmt(v, 2);
 }
 
 export interface ToManual { disabled: boolean; reason: string; go: () => void }
@@ -109,6 +121,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       ...per.map(({ a, c, pts }) => ({ name: `${a}° 計算`, color: c, kind: 'line' as const, x: pts.map(p => p.wavelengthNm), y: pts.map(p => (key === 'psi' ? p.psiCalc : p.deltaCalc)) })),
     ];
   };
+  const unc = sol === 0 && !stale ? full.uncertainty : undefined;   // ± belongs to the best solution, and to the settings it was fitted with
   const shownLayer = st ? st.solutions[sol].layers[layerShown] : null;
   const nk = shownLayer ? { w: r.wavelengthNm, n: shownLayer.n, k: shownLayer.k } : nkCurve(r);
   const undetermined = r.thicknessUndetermined;
@@ -136,15 +149,15 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       {r.warnings.length > 0 && <div data-testid="af-warnings">{r.warnings.map((w, i) => <div key={i} className="sl-warnbox" role="alert" data-code={w.code}>⚠ {w.message}{w.detail && <div style={{ fontWeight: 400, fontSize: 12 }}>{w.detail}</div>}</div>)}</div>}
       <div className="sl-cards">
         {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${MODEL_LABEL[l.model]}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
-            <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined}>{fmt(l.thicknessNm, 2)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
-            <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}</div>
-            {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>)
+            <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined} data-testid="af-layer-thickness-value">{thicknessLine(unc, i, l.thicknessNm)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
+            <div className="sub">{l.fixed ? '固定' : `範圍 ${fmt(l.range.lo, 1)}–${fmt(l.range.hi, 1)} nm${l.range.user ? '（你設定的）' : ''}`}{pmSuffix(uncThickness(unc, i)) && `　${pmSuffix(uncThickness(unc, i))}`}</div>
+            {l.cauchy && <div className="sub" data-testid="af-cauchy-ab">{cauchyText(l.cauchy)}</div>}</div>).concat(unc?.total ? [<div key="total" className="sl-stat" data-testid="af-total-thickness"><div className="label">總膜厚</div><div className="value">{unc.total.status === 'ok' ? valueWithPm({ value: unc.total.value, status: 'ok', pm: unc.total.pm, role: 'thickness' }, v => fmt(v, 2)) : fmt(unc.total.value, 2)} nm</div><div className="sub">{unc.total.status === 'bound' ? '停在邊界' : unc.total.status === 'undetermined' ? '無法判定' : unc.total.status === 'reference' ? '僅供參考' : '各層共變異數合成'}</div></div>] : [])
           : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
           {undetermined && r.scan ? <><div className="value" style={{ color: 'var(--warn)', fontSize: 15 }} data-testid="af-undetermined">{UNDETERMINED_BY_SPECTRUM}</div>
               <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）{refTag}</div>
               <div className="sub" data-testid="af-scan-intervals">符合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
             : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法唯一決定，僅供參考</div><div className="sub">僅供參考</div></>
-            : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm{refTag}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `初始值（Cauchy） ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+            : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined} data-testid="af-thickness-value">{thicknessLine(unc, 0, r.thicknessNm)} nm{refTag}{pmSuffix(uncThickness(unc, 0)) && <span style={{ fontSize: 12 }}>（{pmSuffix(uncThickness(unc, 0))}）</span>}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `初始值（Cauchy） ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
           {peaks.length ? <>
@@ -162,13 +175,14 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           {r.cauchy && <div className="sub">透明波段 ≥ {r.cauchy.transparentMinNm} nm</div>}
           <div className="sub">{fmt(r.seconds, 1)} s</div></div>
       </div>
+      <UncertaintyNotes u={unc} testId="af-unc" />
       {st && st.solutions.length > 1 && <div style={{ marginTop: 10 }}>
         <div className="sl-step-title">候選解（點選查看曲線與 n/k）</div>
         <table className="sl-table" data-testid="af-candidates"><thead><tr><th>#</th>{st.solutions[0].layers.map((l, i) => <th key={i}>第 {i + 1} 層 {l.name} (nm)</th>)}<th>MSE</th><th>主要吸收峰</th></tr></thead>
           <tbody>{st.solutions.map((c, i) => { const p = peaksByHeight(c.peaks)[0]; return <tr key={i} className={i === sol ? 'sl-row-active' : ''} style={{ cursor: 'pointer' }} onClick={() => setSol(i)} data-testid="af-candidate">
             <td>{i + 1}</td>{c.layers.map((l, j) => <td key={j}>{fmt(l.thicknessNm, 2)}</td>)}<td>{fmt(c.mse, 3)}</td><td>{p ? `${fmt(p.wavelengthNm, 1)} nm／${fmt(p.k, 4)}` : '無'}</td></tr>; })}</tbody></table>
       </div>}
-      {full.layerFits?.some(f => f.params.length) ? <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} />
+      {full.layerFits?.some(f => f.params.length) ? <FitParams r={full} onEdit={onEditParams} toManual={toManual} stale={stale} unc={unc} />
         : toManual && <div className="uf-fitparams" data-testid="af-to-manual-row">
           <div className="uf-fitparams-head"><span className="uf-fitparams-actions"><button type="button" data-testid="af-to-manual" disabled={toManual.disabled} title={toManual.disabled ? toManual.reason : '把這個結果送到手動擬合頁，接著手動調整'} onClick={toManual.go}>到手動擬合調整</button></span></div>
           {toManual.disabled && <div className="sl-muted" style={{ fontSize: 11 }} data-testid="af-to-manual-why">「到手動擬合調整」不能用：{toManual.reason}</div>}

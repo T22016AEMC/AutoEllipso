@@ -10,6 +10,8 @@ import {
   totalThickness, withLayers, withParamPatch, withThicknessPatch, type StackEval,
 } from '../autofit/manualStack';
 import type { AutofitResult } from '../autofit/types';
+import { uncThickness, type Uncertainty } from '../autofit/uncertainty';
+import { pmSuffix, UncertaintyNotes, UncMeaning, UncPoorTag, valueWithPm } from './UncertaintyBits';
 import { useManualFitRun } from '../hooks/useManualFitRun';
 import type { EllipsometryDataPoint, EllipsometryProject } from '../types/ellipsometry';
 import { autoOf, coverageOf, dataProblemOf, manualOptionsOf, pointsOf } from '../unified/autoBridge';
@@ -74,6 +76,9 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
 
   const sig = useMemo(() => signature(points, stepOptions(signOpts, st.settings), 'final'), [points, signOpts, st.settings]);
   const stale = useMemo(() => staleStages(st, sig), [st, sig]);
+  // ± of the last 擬合: only while nothing changed since (an edit clears it in the state; changed data or settings clear it here)
+  const unc: Uncertainty | null = st.fitted && st.uncertainty && !stale.length ? st.uncertainty : null;
+  useEffect(() => { if (st.uncertainty && stale.length) apply({ ...stRef.current, uncertainty: undefined }); }, [!!st.uncertainty, stale.length]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   // known n/k layers must cover the wavelengths of the fit (same message and button as the auto page)
   const cover = useMemo(() => coverageOf(project, nkRanges(layers).map(({ i, a, b }) => ({ i, a, b })), layers.length > 1), [project, layers]);
@@ -183,11 +188,11 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   }
   const comparison = useMemo(() => {
     if (!compare || !ctx) return null;
-    const rows: { name: string; id: string; cand: ManualCandidate | null; s: ReturnType<typeof summarizeStack> }[] = [];
-    if (layers.length) rows.push({ name: '目前', id: 'now', cand: null, s: summarizeStack(ctx, layers) });
-    for (const c of st.candidates) { const ls = snapshotLayers(c.snapshot); if (ls) { try { rows.push({ name: c.name, id: c.id, cand: c, s: summarizeStack(ctx, ls) }); } catch { /* skip */ } } }
+    const rows: { name: string; id: string; cand: ManualCandidate | null; s: ReturnType<typeof summarizeStack>; u: Uncertainty | null }[] = [];
+    if (layers.length) rows.push({ name: '目前', id: 'now', cand: null, s: summarizeStack(ctx, layers), u: unc });
+    for (const c of st.candidates) { const ls = snapshotLayers(c.snapshot); if (ls) { try { rows.push({ name: c.name, id: c.id, cand: c, s: summarizeStack(ctx, ls), u: c.snapshot.fitted ? c.snapshot.uncertainty ?? null : null }); } catch { /* skip */ } } }
     return rows;
-  }, [compare, ctx, layers, st.candidates]);
+  }, [compare, ctx, layers, st.candidates, unc]);
   const manyLayersCmp = !!comparison?.some(r => r.s.thicknessesNm.length > 1);
 
   // ── charts: the same panel and colours as the auto-fit page; the model curves come from the layers as they are ──
@@ -221,10 +226,12 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
 
   const selLayer = layers[sel];
   const addBlocked = layers.length >= MAX_LAYERS ? `已有 ${MAX_LAYERS} 層，最多 ${MAX_LAYERS} 層；要再加請先刪除一層。` : null;
+  const dText = (i: number) => { const e = uncThickness(unc, i), v = thicknessOf(layers[i]).value; return e?.status === 'ok' ? valueWithPm(e, showThickness) : `${showThickness(v)}${e?.status === 'reference' ? '（僅供參考）' : pmSuffix(e) ? `（${pmSuffix(e)}）` : ''}`; };
+  const totalText = () => { const t = unc?.total; return t?.status === 'ok' ? valueWithPm({ value: t.value, status: 'ok', pm: t.pm, role: 'thickness' }, showThickness) : `${showThickness(totalThickness(layers))}${t && (t.status === 'bound' || t.status === 'undetermined') ? `（${t.status === 'bound' ? '停在邊界' : '無法判定'}）` : ''}`; };
   const metrics = live && layers.length ? (
     layers.length === 1
-      ? <span data-testid="live-thickness">膜厚 {showThickness(thicknessOf(layers[0]).value)} nm</span>
-      : <span data-testid="live-thickness">{layers.map((l, i) => `第 ${i + 1} 層 ${showThickness(thicknessOf(l).value)} nm`).join('、')}；總膜厚 {showThickness(totalThickness(layers))} nm</span>
+      ? <span data-testid="live-thickness">膜厚 {dText(0)} nm</span>
+      : <span data-testid="live-thickness">{layers.map((l, i) => `第 ${i + 1} 層 ${dText(i)} nm`).join('、')}；總膜厚 {totalText()} nm</span>
   ) : null;
 
   return (
@@ -254,10 +261,12 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
           <button type="button" className="mp-btn" data-testid="candidate-save" disabled={locked} onClick={saveCandidate}>儲存候選</button>
           <button type="button" className="mp-btn" data-testid="candidate-compare" disabled={locked || !st.candidates.length} onClick={() => setCompare(true)}>比較候選（{st.candidates.length}）</button>
         </span>}
+        {hasModel && live && <UncMeaning u={unc} testId="manual-unc-meaning" />}
         {hasModel && live && <span className="mp-metrics" role="status" aria-label="目前模型的結果" data-testid="live-metrics">
           <b data-testid="live-mse">MSE {live.mse.toFixed(3)}</b>
           {metrics}
           <span>擬合中的參數 {nFit} 個</span>
+          <UncPoorTag u={unc} testId="manual-unc-poor" />
         </span>}
       </div>
       {!fromAuto.layers && fromAuto.reason && autoResult && <p className="mp-note" data-testid="from-auto-why">「從自動擬合帶入」不能用：{fromAuto.reason}</p>}
@@ -270,6 +279,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
       {!problem && !cover && blocked && hasModel && <p role="alert" className="mp-alert" data-testid="manual-blocked">{blocked}</p>}
       {absorbHint && <p role="status" className="mp-alert" data-testid="manual-multiabsorb">{MULTI_ABSORB_HINT}</p>}
       {hasModel && !problem && !calcProblem && nFree === 0 && <p role="status" className="mp-note" data-testid="manual-nofit">{fitBlocked}</p>}
+      {unc && <UncertaintyNotes u={unc} testId="manual-unc" compact />}
 
       {!hasModel ? (
         <div className="mp-empty" data-testid="manual-empty">
@@ -285,12 +295,11 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
       ) : (
         <div className="mp-main">
           <div className="mp-model" data-testid="model-area">
-            <LayerList layers={layers} selected={sel} locked={locked} substrateText={substrateText} onOpenSettings={onOpenSettings} addBlocked={addBlocked} {...list} />
-            {selLayer?.type === 'osc' && <ModelEditor model={selLayer.model} locked={locked} substrateText={substrateText} onOpenSettings={onOpenSettings} hideSubstrate {...handlers} />}
-            {selLayer?.type === 'cauchy' && <CauchyEditor layer={selLayer} locked={locked}
-              onParam={(id, patch) => editLayers(`p:${selLayer.id}:${id}:${Object.keys(patch).join(',')}`, replaceLayer(cur(), sel, withParamPatch(selLayer, id, patch)))}
-              onThickness={patch => list.onThickness(sel, patch)} />}
-            {selLayer?.type === 'nk' && <NkEditor layer={selLayer} locked={locked} onThickness={patch => list.onThickness(sel, patch)}
+            <LayerList layers={layers} selected={sel} locked={locked} substrateText={substrateText} onOpenSettings={onOpenSettings} addBlocked={addBlocked} unc={unc} {...list} />
+            {selLayer?.type === 'osc' && <ModelEditor model={selLayer.model} locked={locked} substrateText={substrateText} onOpenSettings={onOpenSettings} hideSubstrate hideThickness unc={unc} layerIndex={sel} {...handlers} />}
+            {selLayer?.type === 'cauchy' && <CauchyEditor layer={selLayer} locked={locked} unc={unc} layerIndex={sel}
+              onParam={(id, patch) => editLayers(`p:${selLayer.id}:${id}:${Object.keys(patch).join(',')}`, replaceLayer(cur(), sel, withParamPatch(selLayer, id, patch)))} />}
+            {selLayer?.type === 'nk' && <NkEditor layer={selLayer} locked={locked}
               onImport={nk => editLayers('nk', replaceLayer(cur(), sel, { ...selLayer, nk, name: !selLayer.name || selLayer.name === '已知 n/k' || selLayer.name === selLayer.nk.name ? nk.name : selLayer.name }), true)} />}
           </div>
           <div className="mp-chart" data-testid="chart-area">
@@ -309,7 +318,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
             <div className="mw-body">
               <table className="mm-table" data-testid="compare-table"><thead><tr><th>名稱</th>{manyLayersCmp ? <><th>各層膜厚 (nm)</th><th>總膜厚 (nm)</th></> : <th>膜厚 (nm)</th>}<th>MSE</th><th>主要吸收峰</th><th /></tr></thead>
                 <tbody>{(comparison ?? []).map(r => <tr key={r.id}><td>{r.name}</td>
-                  {manyLayersCmp ? <><td>{r.s.thicknessesNm.map(showThickness).join(' / ')}</td><td>{showThickness(r.s.totalNm)}</td></> : <td>{showThickness(r.s.totalNm)}</td>}
+                  {manyLayersCmp ? <><td>{r.s.thicknessesNm.map((v, i) => { const e = uncThickness(r.u, i); return e?.status === 'ok' ? valueWithPm(e, showThickness) : showThickness(v); }).join(' / ')}</td><td data-testid="compare-total">{r.u?.total?.status === 'ok' ? valueWithPm({ value: r.u.total.value, status: 'ok', pm: r.u.total.pm, role: 'thickness' }, showThickness) : showThickness(r.s.totalNm)}</td></> : <td data-testid="compare-d">{(() => { const e = uncThickness(r.u, 0); return e?.status === 'ok' ? valueWithPm(e, showThickness) : showThickness(r.s.totalNm); })()}</td>}
                   <td>{r.s.mse.toFixed(3)}</td>
                   <td>{r.s.peak ? `${r.s.peak.wavelengthNm.toFixed(1)} nm／k ${showParam(r.s.peak.k)}` : '無'}</td>
                   <td>{r.cand && <button type="button" data-testid="candidate-restore" onClick={() => restoreCandidate(r.cand!)}>還原</button>}</td></tr>)}</tbody></table>

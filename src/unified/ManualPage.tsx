@@ -8,6 +8,7 @@ import type { ManualFitState } from '../autofit/manualFit';
 import { evaluateStackState, hasModel as stateHasModel, layersOf, rangeOfLayers } from '../autofit/manualStack';
 import type { AutofitResult } from '../autofit/types';
 import { ExpertFittingPanel } from '../components/ExpertFittingPanel';
+import { signature, staleStages, stepOptions } from '../autofit/manualFit';
 import { ModelLibraryModal } from '../components/ModelLibraryModal';
 import { TopToolbar } from '../components/TopToolbar';
 import { exportProjectJson } from '../data/export';
@@ -39,6 +40,9 @@ export default function ManualPage({ shared, active, autoResult, autoSol = 0 }: 
     try { ev = evaluateStackState(pointsOf(project), manualOptionsOf(project, rangeOfLayers(layers)), st); } catch (e) { alert(`無法計算：${(e as Error).message}`); return; }
     if (!ev?.result) return;
     const cur = ev.result, bad = unusableReason(cur), sfx = bad ? UNDETERMINED_FILE_SUFFIX : '';
+    // ± of the last 擬合, only while nothing changed since (the same rule as the screen)
+    const signOpts = st.layers ? manualOptionsOf(project, null) : manualOptionsOf(project);
+    if (st.fitted && st.uncertainty && !staleStages(st, signature(pointsOf(project), stepOptions(signOpts, st.settings), 'final')).length) cur.uncertainty = st.uncertainty;
     const li = Math.min(selLayer, layers.length - 1), lay = cur.stack?.solutions[0].layers[li];
     if (kind === 'nk') download(`${name}_nk${sfx}.csv`, nkCsv(cur));
     if (kind === 'psi') download(`${name}_Psi_Delta_fit${sfx}.csv`, psiDeltaCsv(cur));

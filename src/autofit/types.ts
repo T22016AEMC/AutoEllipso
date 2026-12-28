@@ -1,4 +1,5 @@
 /** Public types of the unified auto-fit engine (src/autofit). */
+import type { Uncertainty } from './uncertainty';
 
 /** One measured point. Angles may have different wavelength lists. */
 export interface PsiDeltaPoint { wavelengthNm: number; aoiDeg: number; psiDeg: number; deltaDeg: number }
@@ -137,6 +138,8 @@ export interface AutofitResult {
   scan?: ThicknessScan;
   /** The Cauchy step found no transparent region (thickness scanned or fixed): k is free at every wavelength. */
   fullBandAbsorbing?: boolean;
+  /** ± (90 % confidence interval) of the fitted parameters, calculated after the fit (uncertainty.ts). Absent in results from before it existed. */
+  uncertainty?: Uncertainty;
   /** B-spline with KK on: every node spacing tried. */
   kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
 }

@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import type { MCauchyLayer, MNkLayer, MParam, MThickness } from '../autofit/manualFit';
 import { nkSummaryText, readNkFile } from '../autofit/nkFile';
+import { uncParam, type Uncertainty } from '../autofit/uncertainty';
 import { Bounds, Cell, Num, type ParamPatch } from './ManualModelEditor';
+import { pmText } from './UncertaintyBits';
 
 /** Thickness with its limits (the same boxes and test ids as the oscillator table's). */
 export function ThicknessField({ t, locked, onThickness }: { t: MThickness; locked: boolean; onThickness: (patch: Partial<MThickness>) => void }) {
@@ -20,16 +22,15 @@ export function ThicknessField({ t, locked, onThickness }: { t: MThickness; lock
 }
 
 /** Cauchy layer: n = A + B/λ² + C/λ⁴ (λ in µm), k = 0; C is fixed at 0 until it is released. */
-export function CauchyEditor({ layer, locked, onParam, onThickness }: { layer: MCauchyLayer; locked: boolean; onParam: (id: string, patch: ParamPatch) => void; onThickness: (patch: Partial<MThickness>) => void }) {
+export function CauchyEditor({ layer, locked, onParam, unc, layerIndex = 0 }: { layer: MCauchyLayer; locked: boolean; onParam: (id: string, patch: ParamPatch) => void; unc?: Uncertainty | null; layerIndex?: number }) {
   const [open, setOpen] = useState<Set<string>>(new Set());
   const toggle = (k: string) => setOpen(s => { const n = new Set(s); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   return (
     <div className="mm-editor" aria-label="Cauchy 層" data-testid="cauchy-editor">
-      <section className="mm-block"><ThicknessField t={layer.thickness} locked={locked} onThickness={onThickness} /></section>
       <table className="mm-table" aria-label="Cauchy 參數">
         <thead><tr>{layer.params.map(p => <th key={p.id}>{p.name}</th>)}</tr></thead>
         <tbody>
-          <tr>{layer.params.map((p: MParam) => <Cell key={p.id} p={p} id={`cauchy-${p.id}`} label={p.id} locked={locked} digits={p.id === 'A' ? 4 : 5} open={open.has(p.id)} onOpen={() => toggle(p.id)} onParam={patch => onParam(p.id, patch)} />)}</tr>
+          <tr>{layer.params.map((p: MParam) => <Cell key={p.id} p={p} id={`cauchy-${p.id}`} label={p.id} locked={locked} digits={p.id === 'A' ? 4 : 5} open={open.has(p.id)} onOpen={() => toggle(p.id)} pm={unc ? pmText(uncParam(unc, layerIndex, p.id)) : ''} onParam={patch => onParam(p.id, patch)} />)}</tr>
           {layer.params.some(p => open.has(p.id)) && <tr className="mm-boundrow"><td colSpan={3}>{layer.params.filter(p => open.has(p.id)).map(p => <Bounds key={p.id} p={p} id={`cauchy-${p.id}`} label={p.id} locked={locked} onParam={patch => onParam(p.id, patch)} />)}</td></tr>}
         </tbody>
       </table>
@@ -39,7 +40,7 @@ export function CauchyEditor({ layer, locked, onParam, onThickness }: { layer: M
 }
 
 /** Known n/k layer: the table from a file (n, k fixed); only the thickness is fitted. */
-export function NkEditor({ layer, locked, onImport, onThickness }: { layer: MNkLayer; locked: boolean; onImport: (nk: MNkLayer['nk']) => void; onThickness: (patch: Partial<MThickness>) => void }) {
+export function NkEditor({ layer, locked, onImport }: { layer: MNkLayer; locked: boolean; onImport: (nk: MNkLayer['nk']) => void }) {
   const input = useRef<HTMLInputElement>(null);
   const [error, setError] = useState('');
   const has = layer.nk.wavelengthNm.length > 0;
@@ -51,7 +52,6 @@ export function NkEditor({ layer, locked, onImport, onThickness }: { layer: MNkL
   };
   return (
     <div className="mm-editor" aria-label="已知 n/k 層" data-testid="nk-editor">
-      <section className="mm-block"><ThicknessField t={layer.thickness} locked={locked} onThickness={onThickness} /></section>
       <div className="mm-add">
         <input ref={input} type="file" accept=".csv,.txt,.dat,.nk,.tsv,text/plain,text/csv" style={{ display: 'none' }} data-testid="nk-layer-file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
         <button type="button" data-testid="nk-layer-import" disabled={locked} onClick={() => input.current?.click()}>{has ? '換一個 n/k 檔…' : '匯入 n/k 檔…'}</button>
