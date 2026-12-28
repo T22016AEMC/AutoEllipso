@@ -7,6 +7,7 @@
  */
 
 import React from 'react';
+import { useEscClose } from './useEscClose';
 import {
   SlidersHorizontal,
   Flame,
@@ -60,6 +61,7 @@ export const FittingStrategyModal: React.FC<FittingStrategyModalProps> = ({
   points=[],aois=[],
   substrate,ambient,onUpdateSubstrate,stepwise=false,
 }) => {
+  useEscClose(isOpen, onClose, isFitting);   // a fit is running: the window stays
   if (!isOpen) return null;
 
   const sampleStructure = config.sampleStructure ?? 'single_layer';

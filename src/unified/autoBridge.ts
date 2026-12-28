@@ -112,6 +112,42 @@ export function fitRangeOf(p: EllipsometryProject): [number, number] | null {
   return [p.fittingConfig.fitWavelengthMin ?? d.wavelengthMin, p.fittingConfig.fitWavelengthMax ?? d.wavelengthMax];
 }
 
+/** A wavelength as the messages show it: one decimal at most, no trailing ".0" (210.04 → 210, 240.0 → 240). */
+const wlText = (x: number) => String(Number(x.toFixed(1)));
+
+export interface NkCoverage {
+  /** What the user is told (the fit cannot start while it holds). */
+  message: string;
+  /** The wavelength range that every known-n/k file and the fit have in common, with enough measured points; null = nothing usable in common. */
+  overlap: [number, number] | null;
+}
+/**
+ * Known n/k files that do not cover the wavelengths the fit uses (the data points inside the fit range and the chosen angles).
+ * The engine would stop with 「已知 n/k … 不含 …」 at the first point outside the file; this says it before the fit.
+ * With several known-n/k layers the common range of all files is the overlap. Nothing is cut or extrapolated here:
+ * the fit range changes only when the user presses the button that offers the overlap.
+ */
+export function nkCoverage(p: EllipsometryProject): NkCoverage | null {
+  if (!p.experimentData?.points.length) return null;
+  const o = engineOptionsOf(p), lo0 = o.fitMinNm ?? -Infinity, hi0 = o.fitMaxNm ?? Infinity, want = o.aois && o.aois.length ? o.aois : null;
+  const wls = pointsOf(p).filter(q => q.wavelengthNm >= lo0 && q.wavelengthNm <= hi0 && (!want || want.some(a => Math.abs(a - q.aoiDeg) < 1e-6))).map(q => q.wavelengthNm);
+  if (!wls.length) return null;
+  const lo = wls.reduce((a, b) => Math.min(a, b)), hi = wls.reduce((a, b) => Math.max(a, b)), tol = 1e-9;
+  const files: { i: number; a: number; b: number }[] = [];
+  p.layers.forEach((l, i) => {
+    const a = autoOf(l), t = a.model === 'nk' ? a.nk : undefined;
+    if (t && t.wavelengthNm.length) files.push({ i, a: t.wavelengthNm.reduce((x, y) => Math.min(x, y)), b: t.wavelengthNm.reduce((x, y) => Math.max(x, y)) });
+  });
+  const short = files.filter(f => f.a > lo + tol || f.b < hi - tol);
+  if (!short.length) return null;
+  const oLo = Math.max(lo, ...files.map(f => f.a)), oHi = Math.min(hi, ...files.map(f => f.b));
+  const inside = new Set(wls.filter(w => w >= oLo - tol && w <= oHi + tol)).size;
+  const overlap: [number, number] | null = oLo < oHi && inside >= 10 ? [oLo, oHi] : null;
+  const many = p.layers.length > 1;
+  const said = short.map(f => `${many ? `第 ${f.i + 1} 層的 ` : ''}n/k 檔只有 ${wlText(f.a)}–${wlText(f.b)} nm`).join('；');
+  return { message: `${said}，擬合波長是 ${wlText(lo)}–${wlText(hi)} nm。${overlap ? '' : (oLo < oHi ? `重疊的範圍裡量測點太少（${inside} 個），不能使用。` : '兩者沒有重疊，這個 n/k 檔不能用在這份資料。')}`, overlap };
+}
+
 /** Why the fit cannot start (null = it can). Same checks as the engine, so the message is the engine's. */
 export function problemOf(p: EllipsometryProject): string | null {
   if (!p.experimentData?.points.length) return '先匯入 Ψ/Δ 檔';
@@ -122,7 +158,7 @@ export function problemOf(p: EllipsometryProject): string | null {
     const specs = layerSpecsOf(p);
     checkLayers(specs);
     for (const [i, s] of specs.entries()) if (s.start === 'user' && isOscModel(s.model) && !(s.params ?? []).some(q => q.id === 'A1')) throw new Error(`第 ${i + 1} 層：振子表是空的。`);
-    return null;
+    return nkCoverage(p)?.message ?? null;
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
 
@@ -155,9 +191,10 @@ export function inputSignature(p: EllipsometryProject): string {
 }
 
 // ── settings that differ from the defaults (the one-line summary) ──
+const wlShown = (x: number | undefined) => (x === undefined || !Number.isFinite(x) ? '—' : String(Number(x.toFixed(1))));
 export function changedSettings(p: EllipsometryProject): string[] {
   const s = settingsOf(p), o = engineOptionsOf(p), d = p.experimentData, out: string[] = [];
-  if (o.fitMinNm !== null || o.fitMaxNm !== null) out.push(`波長 ${o.fitMinNm ?? d?.wavelengthMin ?? '—'}–${o.fitMaxNm ?? d?.wavelengthMax ?? '—'} nm`);
+  if (o.fitMinNm !== null || o.fitMaxNm !== null) out.push(`波長 ${wlShown(o.fitMinNm ?? d?.wavelengthMin)}–${wlShown(o.fitMaxNm ?? d?.wavelengthMax)} nm`);
   if (o.aois) out.push(`角度 ${o.aois.map(a => `${a}°`).join('、')}`);
   if (s.transparentMinNm !== AUTO_DEFAULTS.transparentMinNm) out.push(`透明波段下限 ${s.transparentMinNm} nm`);
   if (s.thicknessMinNm !== AUTO_DEFAULTS.thicknessMinNm || s.thicknessMaxNm !== AUTO_DEFAULTS.thicknessMaxNm) out.push(`膜厚搜尋 ${s.thicknessMinNm}–${s.thicknessMaxNm} nm`);
@@ -227,11 +264,12 @@ const OLD_ONLY: { key: keyof EllipsometryProject['fittingConfig']; label: string
   { key: 'finalPhysicalModelSelection', label: '目標物理模型（改在各層的模型選單）' }, { key: 'psiWeight', label: 'Ψ 權重' }, { key: 'deltaWeight', label: 'Δ 權重' },
   { key: 'oscillatorComplexity', label: '振子複雜度' }, { key: 'enableAdaptiveModel', label: '自適應模型' }, { key: 'enablePhysicalConstraints', label: '物理限制' },
 ];
-export function adoptProject(p: EllipsometryProject, blank: EllipsometryProject['fittingConfig']): { project: EllipsometryProject; notes: string[] } {
+export function adoptProject(p: EllipsometryProject, blank: EllipsometryProject['fittingConfig'], builtIn = false): { project: EllipsometryProject; notes: string[] } {
   const notes: string[] = [];
   const multi = p.layers.length > 1;
   const layers = p.layers.map(l => l.auto ? l : { ...l, auto: (multi && l.modelId === 'cauchy' ? { ...DEFAULT_AUTO_LAYER, model: 'cauchy', start: 'user' } : { ...DEFAULT_AUTO_LAYER }) as AutoLayerSettings });
-  if (p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：Cauchy 層用你存的數值當起點，其他層用「自動」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「自動」（引擎自己找起點）；原本存的參數仍留在檔內供手動擬合使用。');
+  // a built-in example is not an old project file: its layers are set up here, so there is nothing to tell
+  if (!builtIn && p.layers.some(l => !l.auto)) notes.push(multi ? '舊專案的各層已轉成新設定：Cauchy 層用你存的數值當起點，其他層用「自動」；請檢查各層的模型。' : '舊專案的膜層已轉成模型「自動」（引擎自己找起點）；原本存的參數仍留在檔內供手動擬合使用。');
   const cfg = p.fittingConfig as unknown as Record<string, unknown>, ref = blank as unknown as Record<string, unknown>;
   const skipped = OLD_ONLY.filter(o => cfg[o.key as string] !== undefined && JSON.stringify(cfg[o.key as string]) !== JSON.stringify(ref[o.key as string])).map(o => o.label);
   if (skipped.length) notes.push(`這個專案有只適用舊計算的設定，新的自動擬合不使用它們：${[...new Set(skipped)].join('、')}。`);

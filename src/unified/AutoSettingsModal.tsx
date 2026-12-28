@@ -5,8 +5,9 @@
 import React from 'react';
 import { SlidersHorizontal, RotateCcw } from 'lucide-react';
 import { isOscModel } from '../autofit/layerModels';
-import { parseCsv, toNumber } from '../semilab/csv';
+import { nkSummaryText, readNkFile } from '../autofit/nkFile';
 import { DropZone } from '../semilab/DropZone';
+import { useEscClose } from '../components/useEscClose';
 import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
 import { autoOf, AUTO_DEFAULTS, defaultOxide, fitRangeOf, layerHasRange, resetSettings, settingsOf, transparentWarning, WAVELENGTH_RANGE_PROBLEM } from './autoBridge';
 
@@ -31,6 +32,7 @@ const Row = ({ title, hint, children }: { title: string; hint?: React.ReactNode;
 
 export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { open: boolean; onClose: () => void; project: EllipsometryProject; onChange: (f: (p: EllipsometryProject) => EllipsometryProject) => void; busy: boolean }) {
   const [subErr, setSubErr] = React.useState<string | null>(null);
+  useEscClose(open, onClose, busy);   // a fit is running: the window stays as it is
   if (!open) return null;
   const s = settingsOf(project), d = project.experimentData, cfg = project.fittingConfig;
   const set = (patch: Partial<AutoFitSettings>) => onChange(p => ({ ...p, autoFit: { ...p.autoFit, ...patch } }));
@@ -43,12 +45,12 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
   // a layer with its own lower and upper limit already says where to look: the range here would be a second, conflicting setting
   const rangeLocked = project.layers.length > 0 && project.layers.every(layerHasRange);
   const oxide = project.substrate.oxide?.enabled ? project.substrate.oxide.thicknessNm : 0;
+  const substrateTable = project.substrate.measured?.tables[0]?.points ?? [];
   const loadSubstrate = async (files: File[]) => {
     setSubErr(null);
     try {
-      const rows = parseCsv(await files[0].text()).map(r => r.map(toNumber)).filter(r => r.length >= 3 && r.slice(0, 3).every(Number.isFinite));
-      if (rows.length < 5) throw new Error('需要至少 5 列「波長 (nm)、n、k」。');
-      const measured: NonNullable<Substrate['measured']> = { kind: 'nk', source: files[0].name, ambient: project.ambient, tables: [{ points: rows.map(r => ({ wavelength: r[0], n: r[1], k: r[2] })) }] };
+      const f = readNkFile(await files[0].text(), files[0].name);
+      const measured: NonNullable<Substrate['measured']> = { kind: 'nk', source: f.name, ambient: project.ambient, tables: [{ points: f.wavelengthNm.map((w, i) => ({ wavelength: w, n: f.n[i], k: f.k[i] })) }] };
       onChange(p => ({ ...p, substrate: { ...p.substrate, measured } }));
     } catch (e) { setSubErr(e instanceof Error ? e.message : String(e)); }
   };
@@ -96,7 +98,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
             <N value={oxide} label="氧化層 (nm)" onCommit={v => v !== undefined && v >= 0 && onChange(p => ({ ...p, substrate: { ...p.substrate, oxide: defaultOxide(v) } }))} />
           </Row>
           <Row title="實測基板 n/k" hint={project.substrate.measured ? undefined : '預設用程式內建的 Si-final。要用自己量的裸晶圓，匯入 CSV：波長 (nm)、n、k。'}>
-            <span>{project.substrate.measured ? `使用「${project.substrate.measured.source}」` : 'Si-final（程式內建）'}</span>
+            <span data-testid="substrate-summary">{project.substrate.measured ? (substrateTable.length ? `使用${nkSummaryText(project.substrate.measured.source, { wavelengthNm: substrateTable.map(q => q.wavelength), n: substrateTable.map(q => q.n), k: substrateTable.map(q => q.k) })}` : `使用「${project.substrate.measured.source}」`) : 'Si-final（程式內建）'}</span>
             {project.substrate.measured && <button type="button" onClick={() => onChange(p => ({ ...p, substrate: { ...p.substrate, measured: undefined } }))} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700">改回 Si-final</button>}
             <span style={{ minWidth: 240 }}><DropZone compact title="匯入基板 n/k 檔" hint="CSV：波長 (nm)、n、k" testId="af-substrate" accept=".csv,.txt" onFiles={f => void loadSubstrate(f)} /></span>
             {subErr && <span className="text-rose-300" role="alert">{subErr}</span>}

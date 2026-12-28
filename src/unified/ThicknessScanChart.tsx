@@ -50,7 +50,7 @@ export function ThicknessScanChart({ scan, adoptedNm, pickedNm, stale, busy, onP
         <text x={M.l + pw / 2} y={H - 6} textAnchor="middle" fontSize="12" fill="#1F2D33">膜厚 (nm)</text>
         <text transform={`translate(14 ${M.t + ph / 2}) rotate(-90)`} textAnchor="middle" fontSize="12" fill="#1F2D33">MSE</text>
       </svg>
-      <ul className="sl-legend"><li><i className="dot" style={{ background: '#15803d' }} />MSE ≤ 最低值的 {scan.goodRatio} 倍（綠底：合的膜厚區間）</li><li><i className="dot" style={{ background: '#64748b' }} />其他膜厚</li><li><i style={{ background: '#0f766e', height: 3 }} />目前採用的膜厚</li></ul>
+      <ul className="sl-legend"><li><i className="dot" style={{ background: '#15803d' }} />MSE ≤ 最低值的 {scan.goodRatio} 倍（綠底：符合的膜厚區間）</li><li><i className="dot" style={{ background: '#64748b' }} />其他膜厚</li><li><i style={{ background: '#0f766e', height: 3 }} />目前採用的膜厚</li></ul>
     </figure>
   );
 }

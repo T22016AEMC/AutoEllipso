@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { BookOpen, X, CheckCircle2, Compass, Info, Database } from 'lucide-react';
 import { modelRegistry } from '../modelRegistry/registry';
 import { materialRegistry } from '../materialRegistry/materialRegistry';
+import { useEscClose } from './useEscClose';
 
 interface ModelLibraryModalProps {
   isOpen: boolean;
@@ -12,6 +13,7 @@ export const ModelLibraryModal: React.FC<ModelLibraryModalProps> = ({ isOpen, on
   const [activeTab, setActiveTab] = useState<'models' | 'materials'>('models');
   const [selectedModelId, setSelectedModelId] = useState<string>('gaussian');
   const [selectedMaterialId, setSelectedMaterialId] = useState<string>('mat_sio2');
+  useEscClose(isOpen, onClose);
 
   const allModels = useMemo(() => modelRegistry.getAll(), []);
   const allMaterials = useMemo(() => materialRegistry.getAll(), []);

@@ -142,7 +142,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
           : <div className="sl-stat" data-testid="af-thickness"><div className="label">膜厚</div>
           {undetermined && r.scan ? <><div className="value" style={{ color: 'var(--warn)', fontSize: 15 }} data-testid="af-undetermined">{UNDETERMINED_BY_SPECTRUM}</div>
               <div className="sub">目前採用 {fmt(r.thicknessNm, 2)} nm（MSE 最低的膜厚）{refTag}</div>
-              <div className="sub" data-testid="af-scan-intervals">合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
+              <div className="sub" data-testid="af-scan-intervals">符合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
             : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法唯一決定，僅供參考</div><div className="sub">僅供參考</div></>
             : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined}>{fmt(r.thicknessNm, 2)} nm{refTag}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `初始值（Cauchy） ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
@@ -180,7 +180,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       {scanView && <div style={{ marginTop: 10 }} data-testid="af-scan">
         <div className="sl-step-title">膜厚掃描</div>
         {scanView.scan.rangeSource === 'default' && <div className="uf-scan-note" role="note" data-testid="af-scan-range-hint" style={{ borderColor: 'var(--warn)', background: '#fffbeb' }}>
-          <b>{FILL_RANGE_HINT}。</b>沒有填範圍時掃描 {scanView.scan.rangeNm[0]}–{scanView.scan.rangeNm[1]} nm，合的膜厚可能有好幾段。
+          <b>{FILL_RANGE_HINT}。</b>沒有填範圍時掃描 {scanView.scan.rangeNm[0]}–{scanView.scan.rangeNm[1]} nm，符合的膜厚可能有好幾段。
           <button type="button" className="uf-linkbtn" data-testid="af-goto-range" onClick={scanView.onGoRange}>跳到該層的膜厚欄位</button></div>}
         <div className="uf-scan-note" data-testid="af-scan-summary">
           {undetermined ? <><b>{UNDETERMINED_BY_SPECTRUM}。</b>MSE ≤ 最低值 {scanView.scan.goodRatio} 倍（{fmt(scanView.scan.goodRatio * scanView.scan.minMse, 2)}）的膜厚：{scanView.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm。不能只靠這份光譜說哪一個是真的；用 TEM、XRR 或已知膜厚確認。</>

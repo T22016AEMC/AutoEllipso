@@ -1,3 +1,4 @@
+import {useEscClose} from './useEscClose';
 import {AutomaticResultDiagnostics} from './AutomaticResultDiagnostics';
 import {FitAssessmentSummary} from './FitAssessmentSummary';
 import {automaticParameterStability,defaultOpticalExport} from '../fitting/fitPresentation';
@@ -51,6 +52,7 @@ export const FinalFitResultModal: React.FC<FinalFitResultModalProps> = ({
   onExportParametersJson,
   freeForm,
 }) => {
+  useEscClose(isOpen, onClose);
   if (!isOpen) return null;
   const fittingResult=automatic?{...rawFittingResult,parameterStability:automaticParameterStability(rawFittingResult)}:rawFittingResult;
 

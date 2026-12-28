@@ -9,7 +9,7 @@ import { MODEL_KEYS, MODEL_LABEL, OSC_MAX, isOscModel, oscCountOf, resizeGenOsc 
 import type { ModelKey } from '../autofit/types';
 import { materialRegistry } from '../materialRegistry/materialRegistry';
 import { modelRegistry } from '../modelRegistry/registry';
-import { parseCsv, toNumber } from '../semilab/csv';
+import { nkSummaryText, readNkFile } from '../autofit/nkFile';
 import type { AutoLayerSettings, EllipsometryProject, Layer, ParameterValue, Substrate } from '../types/ellipsometry';
 import { autoOf, defaultOxide, hasTable, layerWithModel, onBound, opticalFixed, releaseOptical, toParamValues } from './autoBridge';
 
@@ -23,7 +23,7 @@ const MODEL_HINT: Record<ModelKey, string> = {
   drude: '自由載子（金屬或重摻雜）。',
   multi_oscillator: '混合振子（ε∞ 加 Lorentz 振子）。',
   custom: '自訂模型（折射率加指數吸收）。',
-  nk: '已知的 n、k（CSV：波長 nm、n、k）。這一層的 n、k 固定，只擬合膜厚。',
+  nk: '已知的 n、k（CSV：波長、n、k；也讀 Semilab E-FIT-NK）。這一層的 n、k 固定，只擬合膜厚。',
 };
 const inp = 'bg-slate-900 border border-slate-700 rounded px-1.5 py-0.5 text-slate-100 font-mono text-[11px] focus:outline-none focus:border-cyan-500';
 
@@ -105,9 +105,8 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
     setNkError(null);
     if (!file) return;
     try {
-      const rows = parseCsv(await file.text()).map(r => r.map(toNumber)).filter(r => r.length >= 3 && r.slice(0, 3).every(Number.isFinite));
-      if (rows.length < 5) throw new Error('需要至少 5 列「波長 (nm)、n、k」。');
-      onUpdateLayer(setAuto({ nk: { name: file.name, wavelengthNm: rows.map(r => r[0]), n: rows.map(r => r[1]), k: rows.map(r => r[2]) } }));
+      const f = readNkFile(await file.text(), file.name);
+      onUpdateLayer(setAuto({ nk: { name: f.name, wavelengthNm: f.wavelengthNm, n: f.n, k: f.k } }));
     } catch (e) { setNkError(e instanceof Error ? e.message : String(e)); }
   };
 
@@ -126,7 +125,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           <div className="flex items-end gap-2">
             <label className="flex-1 min-w-0 text-[11px] font-bold text-slate-200">這一層的模型
               <select aria-label="這一層的模型" data-testid="layer-model" value={m} onChange={e => changeModel(e.target.value as ModelKey)} className="mt-1 w-full bg-slate-900 border border-cyan-700/70 text-cyan-200 font-medium rounded px-2 py-1 text-xs">
-                {MODEL_KEYS.filter(k => k !== 'multi_oscillator' && k !== 'nk').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
+                {MODEL_KEYS.filter(k => k !== 'multi_oscillator').map(k => <option key={k} value={k}>{MODEL_LABEL[k]}</option>)}
               </select></label>
             {isOscModel(m) && <label className="text-[11px] font-bold text-slate-200">振子數
               <select aria-label="振子數" data-testid="osc-count" value={user ? count : (a.oscCount ?? '')} onChange={e => changeCount(e.target.value === '' ? null : Number(e.target.value))} className="mt-1 block bg-slate-900 border border-slate-700 text-slate-100 rounded px-2 py-1 text-xs">
@@ -137,7 +136,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           <div className="flex items-start gap-1.5 text-[11px] text-slate-400"><Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" /><span>{MODEL_HINT[m]}</span></div>
           {m === 'nk' && <div className="text-[11px] space-y-1">
             <label className="block text-slate-300">匯入已知 n/k 檔<input type="file" accept=".csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="mt-1 block w-full text-slate-300" /></label>
-            {a.nk ? <div className="text-slate-300">已匯入「{a.nk.name}」：{a.nk.wavelengthNm.length} 列，{Math.min(...a.nk.wavelengthNm)}–{Math.max(...a.nk.wavelengthNm)} nm</div> : <div className="text-amber-300">尚未匯入 n/k 檔。</div>}
+            {a.nk ? <div className="text-slate-300" data-testid="nk-summary">已匯入{nkSummaryText(a.nk.name, a.nk)}</div> : <div className="text-amber-300">尚未匯入 n/k 檔；要先匯入才能擬合。</div>}
             {nkError && <div className="text-rose-300" role="alert">{nkError}</div>}
           </div>}
         </div>

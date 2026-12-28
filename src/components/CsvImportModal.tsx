@@ -3,6 +3,7 @@
  * Allows uploading spectroscopic CSV data, mapping columns, selecting delimiters,
  * overriding fixed angles of incidence, and previewing mapped data.
  */
+import { useEscClose } from './useEscClose';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Upload,
@@ -146,6 +147,7 @@ export const CsvImportModal: React.FC<CsvImportModalProps> = ({
     ? `波長欄標頭「${wavelengthHeader}」看起來是波數（cm⁻¹）。程式不會自動換算；請確認上方單位與欄位是否正確（目前單位：${mapping.wavelengthUnit === 'um' ? 'μm' : 'nm'}）。`
     : null;
 
+  useEscClose(isOpen, onClose, !!inspectResult);   // a file is read and not used yet: Esc does not throw it away
   if (!isOpen) return null;
 
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {

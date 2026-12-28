@@ -6,6 +6,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { MODEL_LABEL, isOscModel } from '../autofit/layerModels';
 import type { ParameterValue, Layer } from '../types/ellipsometry';
 import { autoOf, hasTable } from './autoBridge';
+import { useEscClose } from '../components/useEscClose';
 
 /** A number box: 4 decimals while idle (full precision kept), exact number on focus, only typing changes it. */
 function NumBox({ value, onChange, label, digits = 4 }: { value: number; onChange: (v: number) => void; label: string; digits?: number }) {
@@ -36,6 +37,9 @@ export function AutoParamModal({ open, layers, layerId, disabled, onClose, onApp
   const m = l ? autoOf(l).model : 'auto';
   const table = hasTable(m);
   const params = useMemo(() => (l ? Object.values(l.parameters) : []), [l]);
+  // Esc closes the window only when nothing was edited (an unapplied edit is not thrown away by a key) and no fit is running
+  const edited = !!l && !!base && JSON.stringify(l) !== JSON.stringify(base);
+  useEscClose(open, onClose, edited || !!disabled);
   if (!open || !l || !base) return null;
   const setParam = (pid: string, patch: Partial<ParameterValue>) => setDraft({ ...l, parameters: { ...l.parameters, [pid]: { ...l.parameters[pid], ...patch } } });
   const setStart = (pid: string, v: number) => setParam(pid, { current: v, initial: v });

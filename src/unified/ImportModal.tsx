@@ -10,6 +10,7 @@ import { download } from '../autofit/exports';
 import { describeSite, DEFAULT_AOI, importBytes, ImportedSite, ImportNeedsMapping, ImportOk, withAoi } from '../autofit/importData';
 import { seToCsv } from '../autofit/seFile';
 import { ColumnMapper } from './AutoResult';
+import { useEscClose } from '../components/useEscClose';
 
 export interface ImportedData { fileName: string; sites: ImportedSite[]; notes: string[] }
 const fmt = (v: number, d = 1) => (Number.isFinite(v) ? v.toFixed(d) : '—');
@@ -35,6 +36,7 @@ export function ImportModal({ open, onClose, onImported, initialFile }: { open: 
 
   const sites = useMemo(() => (data ? (data.needsAoi ? withAoi(data.sites, aoi) : data.sites) : []), [data, aoi]);
   const info = useMemo(() => (sites.length ? describeSite(sites[0].points) : null), [sites]);
+  useEscClose(open, onClose, !!file || !!data || !!mapping);   // a file is loaded and not used yet: Esc does not throw it away
   if (!open) return null;
   const name = file ? file.name.replace(/\.[^.]+$/, '') : '';
 

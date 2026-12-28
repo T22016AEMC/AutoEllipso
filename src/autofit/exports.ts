@@ -127,7 +127,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
   const scanLines = (s: ThicknessScan) => {
     L.push(`膜厚掃描：有。範圍 ${s.rangeNm[0].toFixed(1)}–${s.rangeNm[1].toFixed(1)} nm（來源：${s.rangeSource === 'user' ? '使用者在該層填的範圍' : '沒有填範圍，用預設範圍'}）；${s.curve.length} 個膜厚，每個膜厚固定、所有波長的 n、k 放開，用 KK 一致的 B-spline（另加 Drude 項）；掃描時每 ${s.subsample} 個波長取 1 個、節點 ${s.nodeSpacingEv} eV；採用 ${s.adoptedNm.toFixed(2)} nm（MSE 最低 ${s.minMse.toFixed(3)}）`);
-    L.push(`合的膜厚區間（MSE ≤ 最低值的 ${s.goodRatio} 倍，${(s.goodRatio * s.minMse).toFixed(3)}）：${s.intervals.map(v => `${v.loNm.toFixed(1)}–${v.hiNm.toFixed(1)} nm`).join('、')}`);
+    L.push(`符合的膜厚區間（MSE ≤ 最低值的 ${s.goodRatio} 倍，${(s.goodRatio * s.minMse).toFixed(3)}）：${s.intervals.map(v => `${v.loNm.toFixed(1)}–${v.hiNm.toFixed(1)} nm`).join('、')}`);
   };
   if (r.scan) {
     scanLines(r.scan);

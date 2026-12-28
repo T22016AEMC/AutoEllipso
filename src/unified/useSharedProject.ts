@@ -39,7 +39,7 @@ export function useSharedProject() {
 
   const newProject = useCallback((t: Template) => {
     const base = t === 'sio2_multi' ? createMultiAoiSiO2OnSiProject() : t === 'sio2' ? createSiO2OnSiProject() : t === 'tio2' ? createTiO2OnSiProject() : createAutoProject();
-    const adopted = t === 'blank' ? { project: base, notes: [] } : adoptProject(base, createBlankProject().fittingConfig);
+    const adopted = t === 'blank' ? { project: base, notes: [] } : adoptProject(base, createBlankProject().fittingConfig, true);
     setEpoch(e => e + 1);
     setSiteData(null); setNotices(adopted.notes);
     setProject(adopted.project);

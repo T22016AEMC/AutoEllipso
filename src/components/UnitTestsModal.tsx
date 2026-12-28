@@ -7,6 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { CheckCircle2, XCircle, Play, RotateCcw, X, ShieldCheck } from 'lucide-react';
 import type { TestResult } from '../tests/unitTests';
 import { ComputationClient } from '../workers/client';
+import { useEscClose } from './useEscClose';
 
 interface UnitTestsModalProps {
   isOpen: boolean;
@@ -18,6 +19,7 @@ export const UnitTestsModal: React.FC<UnitTestsModalProps> = ({
   onClose,
 }) => {
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  useEscClose(isOpen, onClose, isRunning);   // the tests are running: the window stays
   const client=useRef(new ComputationClient());
   const [testResults, setTestResults] = useState<TestResult[]>([]);
 

@@ -12,6 +12,7 @@ import type { AutoNk } from './OpticalConstantsPanel';
 import { VisualizerPanel } from './VisualizerPanel';
 import { ModelEditor, showParam, showThickness } from './ManualModelEditor';
 import { ManualWizard } from './ManualWizard';
+import { useEscClose } from './useEscClose';
 import { editorHandlers } from './manualEditing';
 
 interface Props {
@@ -41,6 +42,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   const [, setTick] = useState(0);
   const [candidateName, setCandidateName] = useState('候選');
   const [wizard, setWizard] = useState(false), [compare, setCompare] = useState(false);
+  useEscClose(compare, () => setCompare(false));
   const [stamp, setStamp] = useState(0);
   const runner = useManualFitRun();
   const lastEdit = useRef({ key: '', at: 0 });

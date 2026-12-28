@@ -76,7 +76,7 @@ function runLegacy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   if (range) {
     const atBound = onBound(res.thicknessNm, range.lo, range.hi);
     res.thicknessRange = { ...range, atBound };
-    if (res.scan) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最合的膜厚）；這是在你填的範圍內的結果，不是只靠光譜決定的。`);
+    if (res.scan) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最符合的膜厚）；這是在你填的範圍內的結果，不是只靠光譜決定的。`);
     if (atBound) res.warnings.push({ code: 'bound', message: BOUND_MESSAGE, detail: `範圍 ${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm，結果 ${res.thicknessNm.toFixed(2)} nm。` });
   } else res.thicknessRange = null;
   return res;
@@ -466,7 +466,7 @@ function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial
     // the start (n, k and thickness) came from the thickness scan of a film that absorbs over the whole range
     res.scan = base.scan; res.fullBandAbsorbing = true; res.thicknessUndetermined = base.thicknessUndetermined;
     res.notes.unshift(...base.notes);
-    if (range) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最合的膜厚）。`);
+    if (range) res.notes.push(`${RANGE_DECIDES}（${range.lo.toFixed(2)}–${range.hi.toFixed(2)} nm 內最符合的膜厚）。`);
   }
   res.notes.unshift(`自動初始值：先用 B-spline 求這份資料的 n、k（膜厚 ${base.thicknessNm.toFixed(2)} nm、MSE ${base.mse.toFixed(2)}），把「${MODEL_LABEL[l.model!]}」開著擬合的參數擬合到該 n、k，再擬合量測的 Ψ/Δ（膜厚限制在 B-spline 膜厚的 0.7–1.3 倍）。`);
   res.seconds += base.seconds;

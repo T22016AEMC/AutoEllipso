@@ -8,6 +8,7 @@ import {defaultOpticalExport} from '../fitting/fitPresentation';
 
 import React from 'react';
 import { APP_VERSION,BUILD_COMMIT } from '../version';
+import { useEscClose } from './useEscClose';
 import {
   FolderOpen,
   Save,
@@ -75,6 +76,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [showNewMenu, setShowNewMenu] = React.useState(false);
   const [showExportMenu, setShowExportMenu] = React.useState(false);
   const [showAbout, setShowAbout] = React.useState(false);
+  const closeAbout = React.useCallback(() => setShowAbout(false), []);
+  useEscClose(showAbout, closeAbout);
   const [showAdvancedMenu, setShowAdvancedMenu] = React.useState(false);
   const isAggressive = (project.fittingConfig.fittingStrategy ?? 'aggressive') === 'aggressive';
 

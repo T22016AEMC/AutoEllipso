@@ -15,7 +15,7 @@ import type { AutoNk } from '../components/OpticalConstantsPanel';
 import { VisualizerPanel } from '../components/VisualizerPanel';
 import { exportProjectJson } from '../data/export';
 import type { EllipsometryDataPoint, Layer, Substrate, VisualizationSettings } from '../types/ellipsometry';
-import { applyFit, autoOf, changedSettings, transparentWarning, emaxOfProject, inputSignature, layerWithModel, MAX_LAYERS, newAutoLayer, opticalFixed, optionsOf, pointsOf, problemOf, releaseOptical, resetSettings } from './autoBridge';
+import { applyFit, autoOf, changedSettings, transparentWarning, emaxOfProject, inputSignature, layerWithModel, MAX_LAYERS, newAutoLayer, nkCoverage, opticalFixed, optionsOf, pointsOf, problemOf, releaseOptical, resetSettings } from './autoBridge';
 import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
@@ -46,6 +46,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   const [solIdx, setSolIdx] = useState(0);   // the candidate shown in the result (the charts on the right follow it)
   const [busy, setBusy] = useState(false);
   const [resultSig, setResultSig] = useState<string | null>(null);
+  const [runSig, setRunSig] = useState<string | null>(null);   // the input of the last run: its error stays on screen only while the input is still the same
   // thickness picked on the scan curve: the fit that follows is a fixed-thickness fit, and the curve stays on screen with the pick marked
   const [pick, setPick] = useState<{ nm: number; scan: ThicknessScan } | null>(null);
   const [pendingPick, setPendingPick] = useState<{ nm: number; scan: ThicknessScan } | null>(null);
@@ -60,10 +61,6 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   useEffect(() => {
     if (project.layers.some(l => !l.auto)) setProject(p => ({ ...p, layers: p.layers.map(l => (l.auto ? l : { ...l, auto: autoOf(l) })) }));
     // 「混合振子」 is no longer a model of the auto page (any mix of oscillators is the manual page's table): an old project's layer goes back to 自動
-    if (project.layers.some(l => autoOf(l).model === 'nk')) {
-      setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'nk' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
-      setNotices([...notices, '「已知 n/k 檔」暫時不提供；那一層改回「自動」。']);
-    }
     if (project.layers.some(l => autoOf(l).model === 'multi_oscillator')) {
       setProject(p => ({ ...p, layers: p.layers.map(l => (autoOf(l).model === 'multi_oscillator' ? layerWithModel(l, 'auto', null, emaxOfProject(p)) : l)) }));
       setNotices([...notices, '這個專案用了「混合振子」，自動擬合已不提供；那一層改回「自動」。要混合多種振子，請到「手動擬合」建立模型。']);
@@ -108,7 +105,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     const c = stopRef.current;
     stopRef.current = null;
     if (c) { c.stopped = true; c.stop(); }
-    setBusy(false); setRuns([]); setShownRun(0); setSolIdx(0); setResultSig(null); setPick(null); setPendingPick(null);
+    setBusy(false); setRuns([]); setShownRun(0); setSolIdx(0); setResultSig(null); setRunSig(null); setPick(null); setPendingPick(null);
   };
   const lastEpoch = useRef(shared.epoch);
   useLayoutEffect(() => { if (lastEpoch.current === shared.epoch) return; lastEpoch.current = shared.epoch; resetRun(); });   // eslint-disable-line react-hooks/exhaustive-deps
@@ -118,7 +115,11 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     if (busy || problemOf(project)) return;
     const seq = ++runSeq.current, live = () => seq === runSeq.current;
     setPick(picked);
-    const p = project, options = optionsOf(p), list = sites;
+    const p = project, list = sites;
+    setRunSig(inputSignature(p));
+    let options: ReturnType<typeof optionsOf>;
+    try { options = optionsOf(p); }
+    catch (e) { setRuns([{ label: list[0]?.label ?? '', status: 'error', error: e instanceof Error ? e.message : String(e) }]); setShownRun(0); return; }   // the message is shown, not swallowed
     setBusy(true); t0.current = Date.now();
     const ctl = { stop: () => {}, stopped: false };
     stopRef.current = ctl;
@@ -136,7 +137,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         next[i] = { ...next[i], status: 'done', result, workerMs };
         if (i === 0) {
           // the fit of site 1 (the project's own data) is written back: thickness and the parameter table of every layer
-          setProject(prev => { const out = { ...prev, layers: applyFit(prev.layers, result) }; setResultSig(inputSignature(out)); return out; });
+          setProject(prev => { const out = { ...prev, layers: applyFit(prev.layers, result) }; const s = inputSignature(out); setResultSig(s); setRunSig(s); return out; });
         }
       } catch (e) {
         if (!live()) return;
@@ -238,12 +239,20 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
   }, [cur, solShown, stale, noRange]);
 
   // one line under the toolbar: the result in short (undetermined / non-unique / unusable are said, not only the numbers)
-  const resultLine = cur && !busy ? (() => {
+  // each chip is a complete piece of text (a bracket opened in a chip is closed in the same chip)
+  const resultChips: string[] | null = cur && !busy ? (() => {
     const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
-    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考') : st ? `膜厚 ${st.solutions[solShown].layers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}` : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
+    const stackLayers = st ? st.solutions[solShown].layers : null;
+    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；符合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考')
+      : stackLayers ? `膜厚 ${stackLayers.length === 1 ? `${fmt(stackLayers[0].thicknessNm)} nm` : stackLayers.map((l, i) => `第 ${i + 1} 層 ${fmt(l.thicknessNm)} nm`).join('、')}`
+      : `膜厚 ${fmt(v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
     const tags = [v.thicknessUndetermined ? '僅供參考' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);
-    return `${th}；MSE ${fmt(v.mse, 3)}；${pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無'}；警示 ${cur.warnings.length} 個${tags.length ? `；${tags.join('；')}` : ''}${stale ? '（結果未更新，請重新擬合）' : ''}`;
+    return [th, `MSE ${fmt(v.mse, 3)}`, pk ? `主要吸收峰 ${fmt(pk.wavelengthNm, 1)} nm／${fmt(pk.k, 3)}` : '主要吸收峰 無', `警示 ${cur.warnings.length} 個${stale ? '（結果未更新，請重新擬合）' : ''}`, ...tags];
   })() : null;
+  // a fit that failed: the message is on this row (not only in the table of sites below the fold); it goes away when the input changes or a new fit starts
+  const failures = !busy && runSig !== null && runSig === sig ? runs.map((r, i) => ({ r, i })).filter(({ r }) => r.status === 'error') : [];
+  const cover = useMemo(() => (info ? nkCoverage(project) : null), [project, info]);
+  const useOverlap = () => { const o = cover?.overlap; if (!o) return; setProject(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: o[0], fitWavelengthMax: o[1] } })); };
 
   // the thickness each layer card shows after a fit (and 結果未更新，請重新擬合 once a setting changed)
   const cardFit: ({ nm: number; note?: string } | null)[] | undefined = cur && !busy ? project.layers.map((_, i) => {
@@ -284,6 +293,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         <span data-testid="af-changed">{changed.length ? <>已改設定：{changed.join('；')} <button type="button" data-testid="af-reset" className="uf-linkbtn" onClick={() => setProject(resetSettings)} disabled={busy}>恢復預設</button></> : '擬合設定：預設'}</span>
         {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明波段下限低於資料最短波長：{transparentWarning(project)}</span>}
         {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
+        {cover?.overlap && <button type="button" className="uf-linkbtn" data-testid="af-use-overlap" disabled={busy} onClick={useOverlap}>改用重疊的波長範圍</button>}
         {fixedLayers.map(({ l, i }) => <span key={l.id} className="uf-fixed-note" role="status" data-testid="af-fixed-note">
           {project.layers.length > 1 ? `第 ${i + 1} 層` : ''}{l.thicknessFit ? '折射率已固定，只會擬合膜厚' : '折射率與膜厚都已固定，沒有可擬合的參數'}
           <button type="button" data-testid="af-release-fit" disabled={busy} onClick={() => updateLayer(releaseOptical(l))} className="rounded border border-amber-700 bg-white text-amber-900">放開擬合</button></span>)}
@@ -292,10 +302,14 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
       </div>
       {notices.length > 0 && <div className="uf-notices ui1-surface" role="status" data-testid="af-notices">{notices.map((n, i) => <span key={i}>ℹ {n}</span>)}<button type="button" className="uf-linkbtn" onClick={() => setNotices([])}>知道了</button></div>}
       {compute.error && <div role="alert" className="uf-notices ui1-surface text-red-400">{compute.error}</div>}
-      {(busy || resultLine) && <div className="uf-resultrow ui1-surface" role="status" data-testid="af-result-row">
+      {failures.length > 0 && <div className="uf-resultrow uf-errorrow ui1-surface" role="alert" data-testid="af-error">
+        {failures.slice(0, 3).map(({ r, i }) => <span key={i} className="uf-errtext">{runs.length > 1 ? `第 ${i + 1} 點（${r.label}）` : ''}擬合失敗：{r.error}</span>)}
+        {failures.length > 3 && <span className="uf-errtext">另有 {failures.length - 3} 點也失敗，原因在下方「各點結果」。</span>}
+      </div>}
+      {(busy || resultChips) && <div className="uf-resultrow ui1-surface" role="status" data-testid="af-result-row">
         {busy ? <span className="text-cyan-300" data-testid="af-progress">擬合中：{progressText(runs)}　已用 {Math.floor((Date.now() - t0.current) / 1000)} 秒</span>
           : <>
-            {resultLine!.split('；').map((t, i) => <span key={i} className="uf-chip" data-testid={i === 0 ? 'af-result-line' : undefined}>{t}</span>)}
+            {resultChips!.map((t, i) => <span key={i} className="uf-chip" data-testid={i === 0 ? 'af-result-line' : undefined}>{t}</span>)}
             <span className="uf-menu">
               <button type="button" data-testid="af-row-download" aria-expanded={menuOpen} onClick={() => setMenuOpen(v => !v)}>下載 ▾</button>
               {menuOpen && <div className="uf-menu-list" role="menu">{downloads.map(d => <button key={d.id} type="button" role="menuitem" data-testid={`af-row-${d.id}`} disabled={d.disabled} onClick={() => { d.onClick(); setMenuOpen(false); }}>{d.label}</button>)}</div>}
