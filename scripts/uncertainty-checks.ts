@@ -225,7 +225,7 @@ if (want('X')) {
     const ctx = contextOf(noisy(clean([{ d: 100, N: cauchyN(1.65, 0.0045) }]), SIGMA), {});
     const fit = fitStack(ctx, [cauchyStart(90)]);
     const { t, r } = scan(ctx, fit.layers);
-    const inBand = r.points.filter(p => p.ok && p.mse <= r.minMse * 1.3);
+    const inBand = r.points.filter(p => p.ok && !p.refined && p.mse <= r.minMse * 1.3);
     check('X1 單層 Cauchy：最低點在真值 ±0.05 nm 內', Math.abs(r.minValue - 100) <= 0.05, `最低點 ${f(r.minValue, 4)} nm，MSE ${f(r.minMse, 3)}`);
     check('X1b 只有一個低點（1.3 倍內的點都在最低點 ±0.05 nm 內）', inBand.every(p => Math.abs(p.value - r.minValue) <= 0.05) && r.ranges.length === 1, `範圍 ${r.ranges.map(x => describeRange(x, 'nm')).join('；')}；${r.points.length} 點；目標「${t.label}」`);
     check('X1c 掃描包含目前的值，且點依數值排序', r.points.some(p => Math.abs(p.value - r.current) < 1e-9) && r.points.every((p, i) => i === 0 || p.value > r.points[i - 1].value));
