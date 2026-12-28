@@ -11,11 +11,15 @@
  * d  the threshold: gain just above and just below 10 %
  * e  not applied: surface roughness on, Cauchy target, Gaussian model; fixed thickness and a range are kept; a stop leaves the normal result
  * f  「-0.00000」 is shown as 「0.00000」
+ * g  the adoption conditions: 2 angles (65/75°) still adopted; 1 angle (also when only one is selected out of three): no refit, result
+ *    untouched, the note only when MSE > 1.5 or a warning; the ± condition (≤ 5 % of the new thickness) on the judging function and
+ *    end to end (kept result, reminder text, summary line)
  */
 import { genOscModel, mixedOscModel, type EpsModel } from '../src/autofit/dispersion';
 import { nkCsv, psiDeltaCsv, summaryText } from '../src/autofit/exports';
-import { LONGWAVE_GAIN, longwaveControl, longwaveFit, problemOfResult, withLongwaveCheck } from '../src/autofit/longwave';
-import { longwaveAdoptedNote, longwaveKeptNote } from '../src/autofit/longwaveText';
+import { LONGWAVE_GAIN, longwaveControl, longwaveFit, longwaveThicknessOk, problemOfResult, withLongwaveCheck } from '../src/autofit/longwave';
+import { LONGWAVE_INSUFFICIENT_NOTE, LONGWAVE_MAX_PM, LONGWAVE_SINGLE_ANGLE_NOTE, longwaveAdoptedNote, longwaveInsufficientNote, longwaveKeptNote, longwaveSingleAngleNote } from '../src/autofit/longwaveText';
+import type { Uncertainty } from '../src/autofit/uncertainty';
 import { fixed } from '../src/autofit/numfmt';
 import { HC } from '../src/autofit/problem';
 import { runAutofit } from '../src/autofit/target';
@@ -38,9 +42,9 @@ const CAUCHY: Nfn = wl => new Complex(1.9 + 0.01 * (1000 / wl) ** 2, 0);
 const LORENTZ2 = epsN(genOscModel('lorentz', 2), [...UV, 1.2, 3.9, 0.5, 0.5, 2.9, 0.4]);
 const LORENTZ1 = epsN(genOscModel('lorentz', 1), [...UV, 0.8, 4.5, 0.3]);
 const GAUSS_DRUDE = epsN(mixedOscModel(['gaussian', 'drude']), [...UV, 0.9, 4.0, 0.6, 0.15, 0.1]);
-const synth = (N: Nfn, d: number, sigma: number, seed: number): PsiDeltaPoint[] => {
+const synth = (N: Nfn, d: number, sigma: number, seed: number, aois: number[] = AOIS): PsiDeltaPoint[] => {
   const g = rngOf(seed), rad = Math.PI / 180, out: PsiDeltaPoint[] = [];
-  for (const aoi of AOIS) for (const wl of WL) {
+  for (const aoi of aois) for (const wl of WL) {
     const si = getSiliconOpticalConstants(wl), r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: N(wl), name: 'f' }], new Complex(si.n, si.k), wl, aoi);
     const two = 2 * r.psiDeg * rad + sigma * g(), dl = ((r.deltaDeg % 360) + 360) % 360 * rad + sigma * g() / Math.sin(2 * r.psiDeg * rad);
     out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: two / 2 / rad, deltaDeg: dl / rad });
@@ -122,6 +126,54 @@ if (want('e')) {
   longwaveControl.enabled = true;
   const full = runAutofit(B1, { layers: [spec()] }, { onPartial: r => { partial = r; } });
   check('e7 檢查前先交出完整的原結果（含 ±），停止時可保留', partial !== null && (partial as AutofitResult).uncertainty !== undefined && (partial as AutofitResult).longwave === undefined && full.longwave?.adopted === true);
+}
+
+if (want('g')) {
+  // g1: two angles (65/75°): the free-k result is adopted as with three
+  for (const [tag, N, d, seed] of [['g1a 膜四 60 nm', LORENTZ2, 60, 7361], ['g1b 膜四 100 nm', LORENTZ2, 100, 7362], ['g1c 膜六 100 nm', GAUSS_DRUDE, 100, 7563]] as const) {
+    const pts = synth(N, d, 0.001, seed, [65, 75]), on = run(pts), off = run(pts, {}, false), pm = pmOf(on);
+    check(`${tag}（65/75°）：採用`, on.longwave?.adopted === true && !on.longwave.refused, `MSE ${off.mse.toFixed(2)} → ${on.mse.toFixed(2)}，膜厚 ${off.thicknessNm.toFixed(3)} → ${on.thicknessNm.toFixed(3)}，± ${pm?.toFixed(3)}（${pm === undefined ? '' : (100 * pm / on.thicknessNm).toFixed(2)} %）`);
+    const err = Math.abs(on.thicknessNm - d);
+    check(`${tag}：誤差 ≤ 2 × ± 或 ≤ 0.2 %`, pm !== undefined && (err <= 2 * pm || err <= 0.002 * d), `誤差 ${err.toFixed(3)} nm（${(100 * err / d).toFixed(3)} %）`);
+  }
+  // g2: one angle (75°): no refit, the result is the normal one bit for bit
+  for (const [tag, N, d, seed] of [['g2a 膜四 60 nm', LORENTZ2, 60, 7364], ['g2b 膜六 60 nm', GAUSS_DRUDE, 60, 7566]] as const) {
+    const pts = synth(N, d, 0.001, seed, [75]), on = run(pts), off = run(pts, {}, false);
+    check(`${tag}（75°）：維持原結果，與關掉檢查逐位相同`, on.longwave?.singleAngle === true && on.longwave.adopted === false && strip(on) === strip(off) && nkCsv(on) === nkCsv(off) && psiDeltaCsv(on) === psiDeltaCsv(off) && noSec(on.uncertainty) === noSec(off.uncertainty), `膜厚 ${on.thicknessNm.toFixed(3)}，MSE ${on.mse.toFixed(3)}`);
+    const shown = longwaveSingleAngleNote(on) !== null, due = on.mse > 1.5 || on.warnings.length > 0;
+    check(`${tag}：「只用 1 個角度」那句只在 MSE > 1.5 或有警示時出現`, shown === due && (!shown || longwaveSingleAngleNote(on) === LONGWAVE_SINGLE_ANGLE_NOTE), `MSE ${on.mse.toFixed(2)}，警示 ${on.warnings.length} 個，${shown ? '顯示' : '不顯示'}`);
+  }
+  // the angles that took part in the fit count, not those in the file: three in the file, one selected
+  const three = synth(LORENTZ2, 100, 0.001, 7320), sel = run(three, { aois: [75] }), selOff = run(three, { aois: [75] }, false);
+  check('g3 檔案有 3 個角度、只選 75°：當單角度，不重擬合', sel.longwave?.singleAngle === true && strip(sel) === strip(selOff), `膜厚 ${sel.thicknessNm.toFixed(3)}`);
+  const two = run(three, { aois: [65, 75] });
+  check('g4 檔案有 3 個角度、選 2 個：照常檢查', two.longwave !== undefined && !two.longwave.singleAngle);
+  // the note decision on made-up results (the fit itself does not matter here)
+  const base = run(A, {}, false), lw = { adopted: false as const, singleAngle: true };
+  const mk = (mse: number, warn: boolean): AutofitResult => ({ ...base, mse, warnings: warn ? [{ code: 'mse', message: 'x' }] : [], longwave: lw });
+  check('g5 單角度的字句：MSE ≤ 1.5 且沒警示 → 不顯示；MSE > 1.5 → 顯示；有警示 → 顯示', longwaveSingleAngleNote(mk(1.5, false)) === null && longwaveSingleAngleNote(mk(1.501, false)) === LONGWAVE_SINGLE_ANGLE_NOTE && longwaveSingleAngleNote(mk(1.0, true)) === LONGWAVE_SINGLE_ANGLE_NOTE);
+  check('g6 單角度的摘要行：只在字句顯示時寫', summaryText(mk(1.0, false), { fileName: 'x' }).includes('長波吸收檢查') === false && summaryText(mk(2.0, false), { fileName: 'x' }).includes(`長波吸收檢查：沒有做；${LONGWAVE_SINGLE_ANGLE_NOTE}`));
+
+  // g7: condition c on the judging function
+  const U = (status: string, pm?: number, role = 'thickness'): Uncertainty => ({ entries: [{ label: '膜厚', layer: 0, role, value: 100, status, pm }] } as unknown as Uncertainty);
+  const ok = (f: boolean, d: number, u: Uncertainty | null) => longwaveThicknessOk(f, d, u).ok;
+  check('g7a ± ≤ 新膜厚的 5 %（含剛好 5 %）→ 符合', LONGWAVE_MAX_PM === 0.05 && ok(false, 100, U('ok', 4.99)) && ok(false, 100, U('ok', 5)));
+  check('g7b ± > 5 % → 不符合', !ok(false, 100, U('ok', 5.01)) && !ok(false, 60, U('ok', 3.1)) && !ok(false, 100, U('ok', 8.05)));
+  check('g7c 沒有 ±、無法判定、停在邊界、不是有限數、算不出 ± → 不符合', !ok(false, 100, U('undetermined')) && !ok(false, 100, U('bound', 1)) && !ok(false, 100, U('ok')) && !ok(false, 100, U('ok', NaN)) && !ok(false, 100, null) && !ok(false, 100, { entries: [] } as unknown as Uncertainty) && !ok(false, 100, U('reference', 1)));
+  check('g7d 膜厚本來就固定 → 這條不適用', ok(true, 100, U('fixed')) && ok(true, 100, null));
+  // g8: end to end, the same rule with the threshold pushed so that a film that is adopted at 5 % is refused
+  const pts = B1, on = run(pts), off = run(pts, {}, false), pmOn = pmOf(on)!;
+  longwaveControl.maxPm = pmOn / on.thicknessNm * 0.5;
+  let ref: AutofitResult;
+  try { ref = run(pts); } finally { longwaveControl.maxPm = LONGWAVE_MAX_PM; }
+  check('g8a 條件 a 成立、c 不成立：維持原結果（與關掉檢查逐位相同）', ref.longwave?.adopted === false && ref.longwave.refused !== undefined && strip(ref) === strip(off) && nkCsv(ref) === nkCsv(off) && psiDeltaCsv(ref) === psiDeltaCsv(off) && noSec(ref.uncertainty) === noSec(off.uncertainty), `MSE 降低 ${(100 * (ref.longwave?.gain ?? NaN)).toFixed(1)} %，新膜厚 ${ref.longwave?.other?.thicknessNm.toFixed(3)}，新 ± ${ref.longwave?.refused?.newPm?.toFixed(3)}`);
+  check('g8b 結果區寫提醒（不是警示）', longwaveInsufficientNote(ref) === LONGWAVE_INSUFFICIENT_NOTE && LONGWAVE_INSUFFICIENT_NOTE === '長波可能有吸收，但這份資料不足以重新決定膜厚，目前的 ± 可能偏小。建議增加量測角度。' && ref.warnings.length === off.warnings.length && longwaveKeptNote(ref) === null && longwaveAdoptedNote(ref) === null && longwaveSingleAngleNote(ref) === null);
+  const txt = summaryText(ref, { fileName: 'x' });
+  check('g8c 摘要 TXT 寫沒採用的原因', /長波吸收檢查：採用原假設（透明波段 k = 0）的結果；不假設長波透明：膜厚 \d+\.\d{3} nm、MSE \d+\.\d{3}（MSE 降低 [\d.]+%，但新膜厚的 ± [\d.]+ nm，超過新膜厚的 5%，這份資料不足以重新決定膜厚，未採用/.test(txt), txt.split('\r\n').find(l => l.startsWith('長波'))?.slice(0, 120));
+  check('g8d 同一份資料、5 % 的條件下：照常採用，沒有提醒', on.longwave?.adopted === true && longwaveInsufficientNote(on) === null, `± ${pmOn.toFixed(3)}（${(100 * pmOn / on.thicknessNm).toFixed(2)} %）`);
+  // the ± missing / on a limit: the same refusal with the text for "cannot be decided"
+  const none: AutofitResult = { ...ref, longwave: { adopted: false, other: ref.longwave!.other, gain: ref.longwave!.gain, refused: {} } };
+  check('g8e 新 ± 無法判定：摘要寫「無法判定或停在邊界」', summaryText(none, { fileName: 'x' }).includes('新膜厚的 ± 無法判定或停在邊界'));
 }
 
 if (want('f')) {

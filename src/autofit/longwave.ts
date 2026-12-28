@@ -6,8 +6,15 @@
  * So after the normal fit finishes, the result is the start of ONE more fit: thickness, n and every k node the data touches are free
  * (k ≥ 0), the transparent band included (the same parameter set as the roughness layer's B-spline fit, roughAuto.ts splineFreeSetup).
  *
- *  - MSE down by LONGWAVE_GAIN or more: the free-k result replaces the normal one (thickness, n, k, Ψ/Δ, MSE, ±, exports).
- *  - Less: the normal result stays exactly as it was (numbers and CSV unchanged); the free-k thickness and MSE are only reported.
+ * The free-k result replaces the normal one (thickness, n, k, Ψ/Δ, MSE, ±, exports) only when ALL of these hold:
+ *  a. its MSE is down by LONGWAVE_GAIN or more;
+ *  b. at least 2 incidence angles took part in the fit (the angles left after the selection, not those in the file). With 1 angle no
+ *     refit is made at all: the normal result stays as it was;
+ *  c. the new thickness has a ± that is at most LONGWAVE_MAX_PM of the new thickness (no ±, "undetermined" or a ± on a limit does not
+ *     count). A thickness that is held fixed is exempt. Basis: single-angle synthetic data, 24 sets, 18 of them got a worse thickness with
+ *     free k, the largest deviation 21 %; a ± above 5 % means the data cannot fix the thickness.
+ *  - Otherwise the normal result stays exactly as it was (numbers and CSV unchanged); the free-k thickness and MSE are only reported
+ *    (for c the result says the data are not enough to decide the thickness again).
  *  - A refit that fails, ends on the thickness limits, does not converge, or is stopped leaves the normal result as it was.
  *
  * Not applied to: KK B-spline, the thickness scan of an absorbing film, several layers, Cauchy, oscillators, known n/k, nor to a result
@@ -15,13 +22,14 @@
  * Partial release of the long-wave nodes was tried and rejected: its ± came out up to 12 times too small.
  */
 import { LIMITS, type Hooks } from './engine';
-import { LONGWAVE_GAIN, LONGWAVE_STAGE } from './longwaveText';
+import { LONGWAVE_GAIN, LONGWAVE_MAX_PM, LONGWAVE_STAGE } from './longwaveText';
 import { LsqStopped } from './lsq';
 import { findPeaksFn } from './peaks';
 import { HC, Problem } from './problem';
 import { kkDeviation, maxJump } from './reliability';
 import { refitFree, splineFreeSetup, splineFreeUncertainty, type RoughOut, type SplineFree } from './roughAuto';
 import { splineAt } from './spline';
+import type { Uncertainty } from './uncertainty';
 import { DEFAULT_OPTIONS, type AutofitResult, type AutofitWarning, type PsiDeltaPoint } from './types';
 
 /**
@@ -29,7 +37,7 @@ import { DEFAULT_OPTIONS, type AutofitResult, type AutofitWarning, type PsiDelta
  * Basis: on 48 synthetic films (6 dispersion models, 30 / 60 / 100 / 300 nm, noise σ = 0.001 and 0.003) the cases whose MSE fell by less
  * than 10 % had a normal-fit thickness error of about 0.2 % or less.
  */
-export { LONGWAVE_GAIN, LONGWAVE_STAGE };
+export { LONGWAVE_GAIN, LONGWAVE_MAX_PM, LONGWAVE_STAGE };
 /** Quick pass (speed only): a probe of this many residual evaluations is run first; a gain below LONGWAVE_QUICK_GAIN ends the check there. Otherwise the full refit runs from the normal result as if there had been no probe. */
 export const LONGWAVE_QUICK_NFEV = 12;
 export const LONGWAVE_QUICK_GAIN = 0.02;
@@ -38,7 +46,18 @@ export const LONGWAVE_PEAK_MIN_K = 0.01;
 /** Most residual evaluations of the whole refit; a refit that uses them all has not converged. */
 export const LONGWAVE_MAX_NFEV = 300;
 /** For the checks and the acceptance runs only: `enabled: false` is the behaviour from before the check existed; `quick: false` runs every refit in full. */
-export const longwaveControl = { enabled: true, quick: true };
+export const longwaveControl = { enabled: true, quick: true, maxPm: LONGWAVE_MAX_PM };
+
+/**
+ * Condition c: is the ± of the free-k thickness good enough for the free-k result to be adopted? A fixed thickness is exempt; otherwise
+ * the ± must exist (status 'ok', a finite number) and be at most `maxPm` × the new thickness. `pm`: that ± when it exists.
+ */
+export function longwaveThicknessOk(thicknessFixed: boolean, thicknessNm: number, u: Uncertainty | null | undefined, maxPm = LONGWAVE_MAX_PM): { ok: boolean; pm?: number } {
+  if (thicknessFixed) return { ok: true };
+  const e = u?.entries.find(q => q.role === 'thickness' && q.mix === undefined);
+  const pm = e?.status === 'ok' && e.pm !== undefined && Number.isFinite(e.pm) ? e.pm : undefined;
+  return { ok: pm !== undefined && pm <= maxPm * thicknessNm, pm };
+}
 
 export function longwaveApplies(res: AutofitResult): boolean {
   if (res.mixed || res.stack || res.scan || res.kkSpline || res.fullBandAbsorbing || res.thicknessUndetermined) return false;
@@ -90,6 +109,8 @@ export function withLongwaveCheck(points: readonly PsiDeltaPoint[], res: Autofit
   const t0 = Date.now();
   try {
     const P = problemOfResult(points, res);
+    // b: one angle (the ones that took part in the fit): no refit; the result is untouched, the flag only lets the screen say so when the fit is poor
+    if (P.aois.length < 2) return { ...res, longwave: { adopted: false, singleAngle: true } };
     hooks.onProgress?.({ stage: LONGWAVE_STAGE, fraction: 0.97 });
     const fit = longwaveFit(P, res, hooks, longwaveControl.quick);
     if (!fit) return res;
@@ -100,6 +121,11 @@ export function withLongwaveCheck(points: readonly PsiDeltaPoint[], res: Autofit
     if (!sane) return res;
     const other = { thicknessNm: xx[0], mse: out.mse };
     if (!(out.mse <= res.mse * (1 - LONGWAVE_GAIN))) return { ...res, seconds: secs, longwave: { adopted: false, other, gain } };
+    // c: the ± of the free-k thickness, before anything is replaced; when it cannot be calculated the normal result stays
+    let u: Uncertainty | null = null;
+    try { u = splineFreeUncertainty(P, res, free, out, false); } catch (e) { if (e instanceof LsqStopped) return res; u = null; }
+    const okPm = longwaveThicknessOk(res.thicknessFixed, xx[0], u, longwaveControl.maxPm);
+    if (!okPm.ok || !u) return { ...res, seconds: secs, longwave: { adopted: false, other, gain, refused: { newPm: okPm.pm } } };
     const sp = res.spline!, K = free.K, G = free.G;
     const nCoef = Array.from(xx.subarray(1, 1 + K)), kCoef = Array.from(xx.subarray(1 + K, 1 + 2 * K));
     const nk = out.L.nkOf(xx, 0), wMin = P.wl[0], wMax = P.wl[P.wl.length - 1], tr = res.cauchy!.transparentMinNm;
@@ -111,9 +137,7 @@ export function withLongwaveCheck(points: readonly PsiDeltaPoint[], res: Autofit
       warnings: nw.warnings, notes: [...res.notes], kk: nw.kk, maxJumpN: nw.jump, seconds: secs,
       longwave: { adopted: true, other: { thicknessNm: res.thicknessNm, mse: res.mse }, gain },
     };
-    // ± with every freed node in the Jacobian; when it cannot be calculated the normal result stays (never a result with the old ± on new numbers)
-    const u = splineFreeUncertainty(P, res, free, out, false);
-    if (!u) return res;
+    // ± with every freed node in the Jacobian (never a result with the old ± on new numbers)
     next.uncertainty = u;
     return next;
   } catch (e) {

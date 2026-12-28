@@ -160,6 +160,13 @@ export interface LongwaveInfo {
   other?: { thicknessNm: number; mse: number };
   /** MSE decrease of the free-k fit against the normal fit (0.086 = 8.6 %). Present with `other`. */
   gain?: number;
+  /** Only one incidence angle took part in the fit: the check was not run (a single angle cannot tell the thickness from absorption at long wavelengths). */
+  singleAngle?: boolean;
+  /**
+   * The MSE fell by LONGWAVE_GAIN or more but the free-k thickness was not adopted: its ± is missing, is on a limit or is larger than
+   * LONGWAVE_MAX_PM of the new thickness (the data cannot fix the thickness). `newPm`: that ± (nm) when there is one.
+   */
+  refused?: { newPm?: number };
 }
 
 /** The thickness of a mixed layer (surface roughness or interface layer) in a result. */
