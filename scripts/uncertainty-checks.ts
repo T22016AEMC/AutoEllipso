@@ -12,6 +12,7 @@
  * X  uniqueness check (src/autofit/uniqueness.ts)
  */
 import { contextOf, newManualFit, plain, type MLayer, type MModel, epsParams, makeOsc } from '../src/autofit/manualFit';
+import { defaultScanRange, describeRange, rangesWithin, scanProblem, scanValues, uniqTargets, uniquenessCsv, uniquenessScan, type UniqPoint } from '../src/autofit/uniqueness';
 import { evaluateStack, fitStack, layersUncertainty, newCauchyLayer, newNkLayer, oscLayerOf, runManualStep, stateWithLayers, layersOf, thicknessOf } from '../src/autofit/manualStack';
 import { entryText, formatPm, tCritical, tCdf, type Uncertainty } from '../src/autofit/uncertainty';
 import type { PsiDeltaPoint } from '../src/autofit/types';
@@ -198,6 +199,82 @@ if (want('W')) {
   const back = JSON.parse(JSON.stringify(out));
   check('W8 存檔再開（JSON）：± 與當時完全相同', JSON.stringify(back.uncertainty) === JSON.stringify(out.uncertainty));
   void layersOf;
+}
+
+// ── X: uniqueness check ──
+if (want('X')) {
+  console.log('── X: uniqueness check ──');
+  seed = 777;
+  const scan = (ctx: ReturnType<typeof contextOf>, layers: MLayer[], idx = 0, n = 21) => {
+    const t = uniqTargets(layers)[idx], [lo, hi] = defaultScanRange(t);
+    return { t, r: uniquenessScan(ctx, layers, t, lo, hi, n) };
+  };
+  const cauchyStart = (d: number) => newCauchyLayer({ name: '膜', thickness: { value: d, min: 1, max: 2000, fit: true }, A: 1.6, B: 0.005 });
+
+  // X1 single Cauchy: one low point at the true thickness
+  {
+    const ctx = contextOf(noisy(clean([{ d: 100, N: cauchyN(1.65, 0.0045) }]), SIGMA), {});
+    const fit = fitStack(ctx, [cauchyStart(90)]);
+    const { t, r } = scan(ctx, fit.layers);
+    const inBand = r.points.filter(p => p.ok && p.mse <= r.minMse * 1.3);
+    check('X1 單層 Cauchy：最低點在真值 ±0.05 nm 內', Math.abs(r.minValue - 100) <= 0.05, `最低點 ${f(r.minValue, 4)} nm，MSE ${f(r.minMse, 3)}`);
+    check('X1b 只有一個低點（1.3 倍內的點都在最低點 ±0.05 nm 內）', inBand.every(p => Math.abs(p.value - r.minValue) <= 0.05) && r.ranges.length === 1, `範圍 ${r.ranges.map(x => describeRange(x, 'nm')).join('；')}；${r.points.length} 點；目標「${t.label}」`);
+    check('X1c 掃描包含目前的值，且點依數值排序', r.points.some(p => Math.abs(p.value - r.current) < 1e-9) && r.points.every((p, i) => i === 0 || p.value > r.points[i - 1].value));
+    check('X1d 沒有找到更低的解（目前已是最低）', r.lower === null);
+    const csv = uniquenessCsv(r), rows = csv.replace(/^\ufeff/, '').trim().split('\r\n');
+    check('X1e CSV：表頭 ＋ 每點一列，欄位是 參數值、MSE、其他擬合參數', rows.length === r.points.length + 1 && rows[0].split(',').length === 2 + r.points[0].others.length && r.points[0].others.length === 2, rows[0]);
+    console.log(`   X1 時間 ${f(r.seconds, 2)} s`);
+  }
+  // X2 absorbing thin film over the whole band, thickness and the oscillator fitted together, a noisier measurement
+  {
+    const mk = (d: number, amp: number, e0: number, w: number, fitEps: boolean): MModel => ({ eps: epsParams([2.0, 0, 11, 0], 6.2, 'absorbing').map(p => ({ ...p, fit: fitEps && p.id === 'eps_inf' })), oscs: [makeOsc('gaussian', 6.2, 'absorbing', [amp, e0, w])], thickness: { value: d, min: 1, max: 200, fit: true }, variant: 'absorbing' });
+    const c0 = contextOf(clean([{ d: 10, N: cauchyN(1.5, 0) }]), {});
+    const ev = evaluateStack(c0, [oscLayerOf(mk(3, 3, 2.5, 1.5, false))]);
+    const nkMap = new Map(ev.wavelengthNm.map((w, i) => [Math.round(w), new Complex(ev.n[i], ev.k[i])]));
+    const ctx = contextOf(noisy(clean([{ d: 3, N: wl => nkMap.get(Math.round(wl))! }]), 0.005), {});
+    const fit = fitStack(ctx, [oscLayerOf(mk(2.6, 2.7, 2.4, 1.4, true))]);
+    const { r } = scan(ctx, fit.layers);
+    const inBand = r.points.filter(p => p.ok && p.mse <= r.minMse * 1.3), rg = r.ranges[0];
+    check('X2 全波段吸收的薄膜（膜厚與振子一起擬合）：曲線顯示 MSE 幾乎相同的範圍（≥ 3 個掃描點在最低值 1.3 倍內，且含真值 3 nm）', inBand.length >= 3 && !!rg && rg.lo <= 3 && rg.hi >= 3, r.ranges.map(x => describeRange(x, 'nm')).join('；') + `；擬合膜厚 ${f(thicknessOf(fit.layers[0]).value, 3)} nm，最低 MSE ${f(r.minMse, 3)}`);
+  }
+  // X3 the model sits in another local minimum: the scan finds the lower solution
+  {
+    const ctx = contextOf(noisy(clean([{ d: 400, N: cauchyN(1.65, 0.0045) }]), SIGMA), {});
+    const stuck = fitStack(ctx, [cauchyStart(310)]), good = fitStack(ctx, [cauchyStart(380)]);
+    check('X3 前提：從 310 nm 開始擬合會停在另一個局部極小（MSE 遠高於全域最低）', stuck.mse > 20 * good.mse, `局部 ${f(stuck.mse, 2)}（${f(thicknessOf(stuck.layers[0]).value, 1)} nm）、全域 ${f(good.mse, 2)}（${f(thicknessOf(good.layers[0]).value, 1)} nm）`);
+    const { t, r } = scan(ctx, stuck.layers);
+    check('X3b 找到比目前低 ≥1% 的解，並提出（lower）', !!r.lower && r.lower.mse <= r.currentMse * 0.99, r.lower ? `目前 MSE ${f(r.currentMse, 2)} → ${f(r.lower.mse, 2)}（膜厚 ${f(r.lower.value, 1)} nm）` : '沒有');
+    const again = r.lower ? fitStack(ctx, r.lower.layers) : null;
+    check('X3c 「改用這個解」的模型把被掃描的參數放回 fit，再擬合會到真值附近', !!again && !!r.lower && uniqTargets(r.lower.layers).some(q => q.key === t.key) && Math.abs(thicknessOf(again.layers[0]).value - 400) < 0.1, again ? `再擬合 ${f(thicknessOf(again.layers[0]).value, 3)} nm，MSE ${f(again.mse, 3)}` : '');
+  }
+  // X4 the model is untouched: after a full run and after a stop
+  {
+    const ctx = contextOf(noisy(clean([{ d: 100, N: cauchyN(1.65, 0.0045) }]), SIGMA), {});
+    const fit = fitStack(ctx, [cauchyStart(90)]), before = JSON.stringify(fit.layers);
+    const { t } = scan(ctx, fit.layers);
+    check('X4 完整跑完後，模型與掃描前逐位相同', JSON.stringify(fit.layers) === before);
+    let seen = 0, stopped = '';
+    try { uniquenessScan(ctx, fit.layers, t, ...defaultScanRange(t), 21, { onProgress: () => { seen++; }, shouldStop: () => seen >= 3 }); } catch (e) { stopped = (e as Error).name; }
+    check('X4b 跑到一半停止（丟出 AbortError）後，模型與掃描前逐位相同', stopped === 'AbortError' && JSON.stringify(fit.layers) === before, `停止在第 ${seen} 點後：${stopped}`);
+  }
+  // X5 nothing else to fit: the scan is the model evaluated at each value
+  {
+    const ctx = contextOf(noisy(clean([{ d: 100, N: cauchyN(1.65, 0.0045) }]), SIGMA), {});
+    const l = newCauchyLayer({ name: '膜', thickness: { value: 101, min: 1, max: 2000, fit: true }, A: 1.65, B: 0.0045 });
+    if (l.type !== 'cauchy') throw new Error('x');
+    l.params = l.params.map(p => ({ ...p, fit: false }));
+    const { r } = scan(ctx, [l]);
+    check('X5 沒有其他擬合參數也能掃描；最低點在真值附近', r.points.length >= 21 && r.points.every(p => p.ok && p.others.length === 0) && Math.abs(r.minValue - 100) <= 5.1, `最低點 ${f(r.minValue, 2)} nm，範圍 ${r.ranges.map(x => describeRange(x, 'nm')).join('；')}`);
+  }
+  // X6 small functions
+  {
+    const v = scanValues(50, 150, 21, 101.3), t = uniqTargets([cauchyStart(101.3)])[0];
+    check('X6 掃描值：21 點加目前的值、已排序；現值剛好在格點上時不重複', v.length === 22 && v.includes(101.3) && scanValues(50, 150, 21, 100).length === 21);
+    const mk = (m: number[]): UniqPoint[] => m.map((mse, i) => ({ value: i, mse, ok: true, others: [] }));
+    const g = rangesWithin(mk([9, 5, 1.2, 1, 1.25, 4, 1.1, 8]));
+    check('X6b 1.3 倍內的範圍：分段列出、貼到掃描邊緣的標示開放', g.ranges.length === 2 && g.ranges[0].lo === 2 && g.ranges[0].hi === 4 && g.ranges[1].lo === 6 && !g.ranges[0].openLow && !g.ranges[1].openHigh, JSON.stringify(g.ranges));
+    check('X6c 掃描範圍檢查：超出上下限、反向、點數不合都有說明', !!scanProblem(t, 0.1, 150, 21) && !!scanProblem(t, 150, 50, 21) && !!scanProblem(t, 50, 150, 3) && scanProblem(t, 50, 150, 21) === null);
+  }
 }
 
 console.log(failures ? `\n${failures} 項失敗` : '\n全部通過');

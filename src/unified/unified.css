@@ -325,6 +325,19 @@
 .mp-chart .visualizer-panel .view-controls, .mp-chart .visualizer-panel .plot-zoom { margin-bottom: 2px; }
 .mp-chart .visualizer-panel .plot-tabs { margin-bottom: 4px; }
 
+/* 唯一性檢查 window */
+.uq-box { width: min(760px, 100%); }
+.uq-lead { margin: 0 0 8px; font-size: 12.5px; }
+.uq-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin-bottom: 8px; }
+.uq-form label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--text-muted); }
+.uq-form select, .uq-form input { min-height: 30px; border: 1px solid var(--input-border); border-radius: 8px; padding: 2px 8px; background: #fff; color: var(--text); font: inherit; font-size: 13px; }
+.uq-form input { width: 110px; font-family: var(--font-data); }
+.uq-form select { min-width: 230px; }
+.uq-chart { display: block; width: 100%; height: auto; max-height: 300px; border: 1px solid var(--card-border); border-radius: 10px; background: #fff; }
+.uq-fact { margin: 6px 0 0; font-size: 13px; }
+.uq-lower { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.uq-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+
 /* manual page: what ± means (one line, left of the metrics) and the poor-fit tag (right of them) */
 .mp-unc-meaning { flex: 1 1 590px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }
 .mp-poor-tag { padding: 1px 8px; border-radius: 999px; background: #fef3c7; border: 1px solid #f59e0b; color: #92400e; font-size: 12px; font-weight: 600; white-space: nowrap; }

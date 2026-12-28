@@ -236,7 +236,7 @@ export function fitStack(ctx: Ctx, layers: readonly MLayer[], hooks: Hooks = {})
 
 // ───────────────────────── ± of the fit (uncertainty.ts) ─────────────────────────
 /** Names of the parameters of the layers, in the order of the parameter vector (x = per layer: thickness, then its parameters). */
-function uncParams(layers: readonly MLayer[]): UncParam[] {
+export function uncParams(layers: readonly MLayer[]): UncParam[] {
   const out: UncParam[] = [], many = layers.length > 1;
   layers.forEach((l, i) => {
     const pre = many ? `第 ${i + 1} 層` : '';
@@ -251,6 +251,12 @@ function uncParams(layers: readonly MLayer[]): UncParam[] {
     }
   });
   return out;
+}
+/** MSE of the layers as they are, counted with `nFree` free parameters (a scan that holds one parameter fixed keeps the count of the model it started from, so its points compare). */
+export function stackMseWith(ctx: Ctx, layers: readonly MLayer[], nFree: number): number {
+  const b = build(layers), L = new Layered(ctx.P, b.mls), r = L.f(Float64Array.from(b.x));
+  let S = 0; for (let i = 0; i < r.length; i++) S += r[i] * r[i];
+  return Number.isFinite(S) ? L.mse(S, nFree) : Infinity;
 }
 /** ± of the layers at their current values (call it right after a fit). Null when it cannot be calculated; never throws. */
 export function layersUncertainty(ctx: Ctx, layers: readonly MLayer[], mse?: number): Uncertainty | null {

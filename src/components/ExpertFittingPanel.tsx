@@ -21,6 +21,7 @@ import { ModelEditor, showParam, showThickness } from './ManualModelEditor';
 import { CauchyEditor, NkEditor } from './ManualLayerEditors';
 import { LayerList } from './ManualLayerList';
 import { ManualWizard } from './ManualWizard';
+import { UniquenessDialog } from './UniquenessDialog';
 import { useEscClose } from './useEscClose';
 import { editorHandlers } from './manualEditing';
 
@@ -56,7 +57,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   const undoRef = useRef<ManualFitState[]>([]), redoRef = useRef<ManualFitState[]>([]);
   const [, setTick] = useState(0);
   const [candidateName, setCandidateName] = useState('候選');
-  const [wizard, setWizard] = useState(false), [compare, setCompare] = useState(false);
+  const [wizard, setWizard] = useState(false), [compare, setCompare] = useState(false), [uniq, setUniq] = useState(false);
   useEscClose(compare, () => setCompare(false));
   const [stamp, setStamp] = useState(0);
   const runner = useManualFitRun();
@@ -243,6 +244,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
           <button type="button" className="mp-btn primary" data-testid="btn-fit" disabled={locked || !hasModel || !!fitBlocked} title={fitBlocked ?? undefined} onClick={() => void fit()}>擬合</button>
           <button type="button" className="mp-btn" data-testid="btn-restore" disabled={locked || !restore} onClick={restoreParams}>還原</button>
           {runner.busy && <button type="button" className="mp-btn stop" data-testid="stage-stop" onClick={runner.stop}>停止</button>}
+          <button type="button" className="mp-btn" data-testid="btn-uniqueness" disabled={locked || !hasModel || !!calcProblem} title={calcProblem ?? '固定一個參數、重新擬合其餘參數，看 MSE 怎麼變（不改動目前的模型）'} onClick={() => setUniq(true)}>唯一性檢查</button>
         </span>
         <span className="mp-group">
           <button type="button" className="mp-btn" data-testid="undo" disabled={locked || !undoRef.current.length} onClick={doUndo}>復原</button>
@@ -325,6 +327,11 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
             </div>
           </div>
         </div>
+      )}
+      {uniq && (
+        <UniquenessDialog layers={layers} onClose={() => setUniq(false)}
+          buildInput={(targetKey, lo, hi, n) => ({ points, options: signOpts, state: plain(withoutCandidates(ensureLayers(stRef.current))), targetKey, lo, hi, n })}
+          onUse={ls => { commit(withLayers(stRef.current, plain(ls), { fitted: false })); setInfo('已改用唯一性檢查找到的解（參數已更新，可按「擬合」再細修；「復原」回到原來的參數）。'); setError(''); }} />
       )}
       {wizard && (
         <ManualWizard points={points} optionsFor={optionsFor} initial={wizardInitial} substrateText={substrateText} onOpenSettings={onOpenSettings}
