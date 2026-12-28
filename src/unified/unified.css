@@ -153,7 +153,7 @@
 .mp-muted { color: var(--text-muted); }
 .mp-main { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; }
 .mp-model { flex: 1 1 0; min-height: 120px; overflow-y: auto; border: 1px solid var(--card-border); border-radius: var(--radius-control, 10px); background: var(--card, #fff); padding: 8px 10px; }
-.mp-chart { flex: 0 0 clamp(290px, 49vh, 520px); min-height: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-control, 10px); background: var(--card, #fff); display: flex; }
+.mp-chart { flex: 0 0 clamp(290px, 47vh, 520px); min-height: 0; overflow: hidden; border: 1px solid var(--card-border); border-radius: var(--radius-control, 10px); background: var(--card, #fff); display: flex; }
 .mp-chart > .visualizer-panel { flex: 1 1 auto; min-width: 0; height: 100%; max-width: none; width: 100%; padding: 6px 10px; overflow: auto; }
 .mp-empty { margin: 24px auto; max-width: 760px; text-align: center; }
 .mp-empty h2 { font-size: 16px; margin: 0 0 6px; }
@@ -314,6 +314,16 @@
 /* ± of the last 擬合 (src/autofit/uncertainty.ts): a small line under a parameter box, or after the thickness box in the layer list */
 .mm-pm { display: inline; margin-left: 2px; font-size: 10.5px; line-height: 1.2; color: var(--text-muted); font-family: var(--font-data); white-space: nowrap; }
 .mm-pm.mm-pm-inline { display: inline; margin-left: 4px; }
+
+/* Manual page chart: each plot keeps a height in which its axis numbers and title are whole (the panel scrolls for the residual row on a short screen); the coordinate box follows each canvas (VisualizerPanel fitHeight). */
+.mp-chart > .visualizer-panel { display: flex; flex-direction: column; flex-wrap: nowrap; overflow-x: hidden; overflow-y: auto; }
+.mp-chart > .visualizer-panel > .flex-1 { flex: 1 0 auto; min-height: 0; overflow: visible; }
+.mp-chart .visualizer-panel .plot-grid { flex: 1 0 215px; min-height: 215px; grid-template-rows: minmax(0, 1fr); gap: 8px; }
+.mp-chart .visualizer-panel .plot-grid.h-44 { flex: 0 0 170px; height: 170px; min-height: 0; }
+.mp-chart .visualizer-panel .plot-card { aspect-ratio: auto; height: 100%; padding: 4px 8px; min-height: 0; }
+.mp-chart .visualizer-panel .plot-canvas { min-height: 60px; }
+.mp-chart .visualizer-panel .view-controls, .mp-chart .visualizer-panel .plot-zoom { margin-bottom: 2px; }
+.mp-chart .visualizer-panel .plot-tabs { margin-bottom: 4px; }
 
 /* manual page: what ± means (one line, left of the metrics) and the poor-fit tag (right of them) */
 .mp-unc-meaning { flex: 1 1 590px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--text-muted); }

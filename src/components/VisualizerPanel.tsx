@@ -39,6 +39,8 @@ interface VisualizerPanelProps {
   angleColors?: boolean;
   /** Auto-fit page: n, k of the result on screen (null = none yet) for the n/k tab. Unset = the tab reads the project's fittingResult as before. */
   autoNk?: AutoNk | null;
+  /** Manual page: the plot's coordinate box follows the shape of its canvas (no blank band above and below, axis numbers and title inside). Unset = the fixed 640 × 240 box as before. */
+  fitHeight?: boolean;
 }
 
 export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
@@ -56,8 +58,33 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
   calcState,
   angleColors,
   autoNk,
+  fitHeight,
 }) => {
   const panelRef = useRef<HTMLElement>(null);
+  // fitHeight: the height of each plot's coordinate box (width stays 640, so text and line widths keep their size) from the shape of its canvas
+  const [plotHeights, setPlotHeights] = useState<Record<string, number>>({});
+  const measurePlots = useRef<() => void>(() => {});
+  measurePlots.current = () => {
+    const els = Array.from(panelRef.current?.querySelectorAll<HTMLElement>('.plot-canvas[data-plot]') ?? []);
+    setPlotHeights(old => {
+      const next = { ...old }; let changed = false;
+      for (const el of els) {
+        const w = el.clientWidth, h = el.clientHeight, id = el.dataset.plot!;
+        if (!(w > 60 && h > 60)) continue;
+        const v = Math.max(120, Math.min(700, Math.round(640 * h / w)));
+        if (next[id] !== v) { next[id] = v; changed = true; }
+      }
+      return changed ? next : old;
+    });
+  };
+  // after every render (a plot may have just appeared) and whenever the panel changes size
+  useEffect(() => { if (fitHeight) measurePlots.current(); });
+  useEffect(() => {
+    if (!fitHeight || !panelRef.current) return;
+    const ro = new ResizeObserver(() => measurePlots.current());
+    ro.observe(panelRef.current);
+    return () => ro.disconnect();
+  }, [fitHeight]);
   const [opticalTab, setOpticalTab] = useState(false);
   const clipPrefix = useId();
   // Keep labels and measured points readable in CSS pixels without touching plot data/scales.
@@ -73,7 +100,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
     charts?.forEach(svg => observer.observe(svg));
     resize();
     return () => observer.disconnect();
-  }, [settings.activeTab, settings.showResiduals, opticalTab]);
+  }, [settings.activeTab, settings.showResiduals, opticalTab, plotHeights]);
 
   const [hoverData, setHoverData] = useState<{
     wavelength: number;
@@ -206,6 +233,10 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
     dataKind: 'psi' | 'delta' | 'residual_psi' | 'residual_delta'
   ) => {
     const [yMin,yMax]=manualY[dataKind]??spectrumAxes[dataKind]!.range;
+    // fitHeight: this plot's own coordinate box (see above); otherwise the fixed one
+    const height = fitHeight ? plotHeights[dataKind] ?? 240 : 240;
+    const innerHeight = height - padding.top - padding.bottom;
+    const scaleY = (val: number, lo: number, hi: number) => padding.top + innerHeight - ((val - lo) / (hi - lo)) * innerHeight;
     const isRes=dataKind==='residual_psi'||dataKind==='residual_delta';
     const hasCalc=displayPoints.some(p=>(dataKind==='residual_psi'?p.psiResidual:dataKind==='residual_delta'?p.deltaResidual:dataKind==='psi'?p.psiCalc:p.deltaCalc)!==undefined);
     const noResidual=calcState!==undefined&&isRes&&!hasCalc;
@@ -293,7 +324,7 @@ export const VisualizerPanel: React.FC<VisualizerPanelProps> = ({
         </div>
 
         {/* SVG Plot */}
-        <div className="plot-canvas relative flex-1 min-h-[180px]">
+        <div className="plot-canvas relative flex-1 min-h-[180px]" data-plot={dataKind}>
           <svg
             viewBox={`0 0 ${width} ${height}`}
             className="w-full h-full cursor-crosshair overflow-visible select-none"

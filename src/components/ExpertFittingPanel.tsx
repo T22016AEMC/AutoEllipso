@@ -305,7 +305,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
           <div className="mp-chart" data-testid="chart-area">
             <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={runner.busy} points={chartPoints} angles={project.experimentData?.angles || [70]}
               settings={project.visualizationSettings} onUpdateSettings={v => onChange(p => ({ ...p, visualizationSettings: v }))} activeFitAois={project.fittingConfig.activeFitAois}
-              calcState={live ? (stale.length ? 'stale' : 'fresh') : 'none'} angleColors autoNk={autoNk} onToggleFitAoi={toggleAoi}
+              calcState={live ? (stale.length ? 'stale' : 'fresh') : 'none'} angleColors fitHeight autoNk={autoNk} onToggleFitAoi={toggleAoi}
               onSelectAllFitAois={all => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, activeFitAois: all ? [...(p.experimentData?.angles ?? [])] : (p.experimentData?.angles ?? []).slice(0, 1) } }))} />
           </div>
         </div>
