@@ -45,6 +45,10 @@ interface SampleStackPanelProps {
   /** Auto-fit page: the thickness each layer got in the last fit (null = none) and whether the settings changed since (the result is old). */
   fitInfo?: ({ nm: number; note?: string; pm?: string } | null)[];
   fitStale?: boolean;
+  /** Auto-fit page: the surface roughness layer (effective medium) on top of the first layer; off unless the user switches it on. */
+  surfaceRoughness?: boolean;
+  onSurfaceRoughness?: (on: boolean) => void;
+  roughnessDisabled?: boolean;
 }
 
 export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
@@ -65,6 +69,9 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
   autoPage,
   fitInfo,
   fitStale,
+  surfaceRoughness,
+  onSurfaceRoughness,
+  roughnessDisabled,
 }) => {
   const isSingleLayer = !autoPage && sampleStructure === 'single_layer';
   const primaryLayer = layers[0] || {
@@ -138,6 +145,10 @@ export const SampleStackPanel: React.FC<SampleStackPanelProps> = ({
             <span>Multi-Layer</span>
           </button>
         </div>}
+        {autoPage && onSurfaceRoughness && <label className="flex items-start gap-1.5 text-xs text-slate-200" data-testid="af-surface-roughness-label" title="最上層材料與 50% 空氣的 Bruggeman EMA，只擬合厚度（起點 2 nm、範圍 0–50 nm）。先做一般擬合，再把粗糙層與膜厚、色散參數一起擬合一次。">
+          <input type="checkbox" data-testid="af-surface-roughness" checked={!!surfaceRoughness} disabled={roughnessDisabled} onChange={e => onSurfaceRoughness(e.target.checked)} />
+          <span>表面粗糙層<span className="block text-[10px] text-slate-400">EMA，只擬合厚度；不計入膜厚</span></span>
+        </label>}
         {autoPage && <div className="text-[11px] text-slate-400">最多 {MAX_LAYERS} 層，由上到下。最多一層「有吸收」。</div>}
       </div>
 

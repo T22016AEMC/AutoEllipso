@@ -132,6 +132,8 @@ export interface AutoFitSettings {
   /** Thickness scan range of a layer left on 自動 (nm). */
   thicknessMinNm: number;
   thicknessMaxNm: number;
+  /** Surface roughness layer (effective medium) added after the normal fit. Absent = off. */
+  surfaceRoughness?: boolean;
 }
 
 export interface Substrate {

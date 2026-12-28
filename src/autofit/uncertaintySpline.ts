@@ -54,7 +54,7 @@ export function bsplineEpsModel(e0: number, h: number, K: number): EpsModel {
 }
 
 /** A model with the angle offset (deg) as the last parameter. */
-class WithShift implements UncModel {
+export class WithShift implements UncModel {
   constructor(private inner: Layered, private P: Problem) {}
   get m() { return this.inner.m; }
   mse(S: number, nFree: number) { return this.inner.mse(S, nFree); }

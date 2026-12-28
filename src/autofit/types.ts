@@ -39,6 +39,8 @@ export interface AutofitOptions {
   layers?: LayerSpec[];
   /** B-spline with the Kramers–Kronig relation on (single layer, model 自動). false/absent = the plain B-spline. */
   kkSpline?: boolean;
+  /** Auto page: after the normal fit add a surface roughness layer (effective medium, thickness only) and refit everything together. Absent = off. */
+  surfaceRoughness?: boolean;
 }
 
 export type TargetModel = 'auto' | 'cauchy' | 'genosc';
@@ -142,6 +144,8 @@ export interface AutofitResult {
   uncertainty?: Uncertainty;
   /** Surface roughness layer and interface layers (effective medium) of this result, when any is on. Absent: none. */
   mixed?: MixedInfo;
+  /** Surface roughness on the auto page: MSE and thickness of the normal fit (without the roughness layer), for the two-line comparison. */
+  roughFit?: { mse: number; mseWithout: number; thicknessWithoutNm: number };
   /** B-spline with KK on: every node spacing tried. */
   kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
 }
@@ -204,6 +208,8 @@ export interface StackSolution {
   layers: StackLayerResult[];
   points: AutofitResult['points'];
   peaks: Peak[];
+  /** Surface roughness (nm) of this solution, when the auto page's roughness layer is on. */
+  roughnessNm?: number;
 }
 export interface StackInfo {
   /** Best solution first, then the other distinct solutions within 1.3 × the best MSE whose thickness differs > 10 %. */

@@ -23,6 +23,7 @@ import { ABSORBING, genOscTable, isOscModel, MODEL_LABEL, modelOfLayer, registry
 import { boundedLsq } from './lsq';
 import { kkDeviation } from './reliability';
 import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
+import { refitStack, roughReport, roughUnsupported, withSurfaceRoughness } from './roughAuto';
 import { kkUncertainty } from './uncertaintySpline';
 import { Layered } from './layered';
 import {
@@ -54,7 +55,8 @@ export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: {
 }
 
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
-  const res = runAutofitCore(points, options, hooksIn);
+  let res = runAutofitCore(points, options, hooksIn);
+  if (options.surfaceRoughness) res = withSurfaceRoughness(points, res, hooksIn);   // the single-film results; a stack result got its roughness layer inside runStack
   attachUncertainty(res, points);   // ± after the fit; a failure there leaves the result as it is
   return res;
 }
@@ -306,6 +308,14 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     notes.push(`${OSC_LABEL[kind]} 層：先用「自動」解出該層的 n、k，再從 ${r.starts} 組不同的起點（各層膜厚不同）各自逐一加入振子；${count === null ? `個數自動，最佳解用 ${items[0].count} 個` : `振子 ${count} 個`}，保留 MSE 最低者（MSE ${items[0].mse.toFixed(3)}）。每一組起點最後的 MSE：${r.ends.map(e => `${e.mse.toFixed(2)}（${e.count} 個）`).join('、')}。`);
     if (osc.reachedMax) notes.push(`自動個數已加到上限 ${GENOSC_MAX} 個仍未停止；採用 MSE 最低的個數。`);
   }
+  // surface roughness: the normal fit of every solution is the start of a refit with the roughness layer on top
+  const plain = items[0];
+  let roughOn = false;
+  if (options.surfaceRoughness) {
+    hooks.onProgress?.({ stage: '粗糙層：與膜厚、色散參數一起擬合', fraction: 0.97 });
+    const refit = items.map(it => { const o = refitStack(P, it, hooks.shouldStop); return o ? { ...it, mse: o.mse, x: o.x, L: o.L } : null; });
+    if (refit.every(r => r)) { items = (refit as SolItem[]).sort((a, b) => a.mse - b.mse); roughOn = true; }
+  }
   const sols = items.filter(e => e.mse <= NONUNIQUE_MSE_RATIO * items[0].mse);
   const main0 = layers.findIndex(l => (l.model ? freeAbsorbing(l) : l.kind === 'absorbing'));
   const mainLayer = Math.max(0, main0);
@@ -336,7 +346,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     return nkOfEps(re[0], im[0])[1];
   };
   const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
-  const solutions: StackSolution[] = sols.map(e => ({ mse: e.mse, layers: e.plans.map((_, i) => layerOut(e, i)), points: e.L.points(e.x), peaks: findPeaksFn(kAt(e), wMin, wMax) }));
+  const solutions: StackSolution[] = sols.map(e => ({ mse: e.mse, layers: e.plans.map((_, i) => layerOut(e, i)), points: e.L.points(e.x), peaks: findPeaksFn(kAt(e), wMin, wMax), ...(roughOn ? { roughnessNm: e.x[e.x.length - 1] } : {}) }));
   const nonUnique = solutions.length > 1;
   const warnings: AutofitWarning[] = [];
   if (nonUnique) warnings.push({ code: 'nonunique', message: NONUNIQUE_MESSAGE,
@@ -363,7 +373,7 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   const compensating = layers.length > 1 && layers.some((l, i) => !plansB[i].fixed && (freeAbsorbing(l) || (!!l.model && l.start === 'user' && (l.params ?? []).some(q => q.id === 'k0' && q.fit))));
   const layerFits = attach ? b.layers.map(l => l.fit).filter((f): f is LayerFit => !!f) : undefined;
   const uncertainty = stackUncertainty(P, bestItem.plans, bestItem.L, bestItem.x, { mse: b.mse, thicknessReference: nonUnique || !!compensating });
-  return {
+  const out: AutofitResult = {
     ...(uncertainty ? { uncertainty } : {}),
     model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
     wavelengthNm: Array.from(P.wl), n: main.n, k: main.k, peaks: b.peaks, points: b.points,
@@ -373,6 +383,11 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
     stack: { solutions, nonUnique, ...(compensating ? { thicknessCompensation: true } : {}), endPoints: ends, mainLayer, ...(osc ? { oscLayer: osc } : {}) },
     ...(layerFits && layerFits.length === layers.length ? { layerFits } : {}),
   };
+  if (options.surfaceRoughness) {
+    if (roughOn) roughReport(out, bestItem.x[bestItem.x.length - 1], b.mse, plain.mse, plain.x[plain.L.layers[mainLayer].dIdx]);
+    else roughUnsupported(out);
+  }
+  return out;
 }
 
 // ── B-spline with Kramers–Kronig on ──
@@ -471,7 +486,9 @@ function runFormulaFromSpline(points: readonly PsiDeltaPoint[], options: Partial
   const fixedD = ro.fixedThicknessNm && ro.fixedThicknessNm > 0 ? ro.fixedThicknessNm : null;
   const [dLo, dHi] = genOscDRange(base, range, fixedD);
   const user: LayerSpec = { ...l, start: 'user', thickness: { value: fixedD ?? base.thicknessNm, min: dLo, max: dHi, fit: !fixedD, search: !range && !fixedD }, params: table };
-  const res = runStack(points, opts, [user], hooks, true);
+  const noRough = !!(base.scan && opts.surfaceRoughness);   // the thickness scan of an absorbing film does not take a roughness layer
+  const res = runStack(points, noRough ? { ...opts, surfaceRoughness: undefined } : opts, [user], hooks, true);
+  if (noRough) roughUnsupported(res);
   res.options = { ...res.options, layers: [l] };
   res.warnings.unshift(...base.warnings.filter(w => w.code === 'transparent'));
   if (base.scan) {

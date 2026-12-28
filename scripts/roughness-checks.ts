@@ -11,19 +11,23 @@
  * d  Layered against a separately written transfer-matrix calculation (characteristic matrices), difference < 1e-9
  * e  ± includes the thicknesses of the mixed layers; without mixed layers nothing changes (bit for bit)
  * f  manual page: fit with a surface roughness layer, list editing, model file, project state, summary, uniqueness check
+ * g  auto page: roughness layer added after the normal fit (Cauchy, B-spline, oscillators, known n/k), KK not supported, off = unchanged, to the manual page
  */
 import { emaEps, bruggeman, bruggemanFull } from '../src/autofit/ema';
 import { cauchyModel, genOscModel, type EpsModel } from '../src/autofit/dispersion';
 import { Layered, type MixSpec, type ModelLayer } from '../src/autofit/layered';
 import { Problem } from '../src/autofit/problem';
 import { computeUncertainty, type UncParam } from '../src/autofit/uncertainty';
-import type { PsiDeltaPoint } from '../src/autofit/types';
+import type { AutofitOptions, AutofitResult, LayerSpec, PsiDeltaPoint } from '../src/autofit/types';
 import { Complex } from '../src/optics/complex';
 import { getSiliconOpticalConstants } from '../src/optics/materials';
 import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
 import { contextOf, newManualFit, plain, readManualFit, type MLayer } from '../src/autofit/manualFit';
 import { addLayerAbove, deleteLayer, duplicateLayer, evaluateStack, evaluateStackState, fitStack, freeCount, hasMixed, layersOf, layersToFileText, layersUncertainty, mixedInfoOf, moveLayer, newCauchyLayer, newNkLayer, parseLayersFile, retypeLayer, roughNotes, runManualStep, stateWithLayers, thicknessOf, totalThickness, uncParams, withMixPatch } from '../src/autofit/manualStack';
-import { summaryText } from '../src/autofit/exports';
+import { nkCsv, summaryText } from '../src/autofit/exports';
+import { runAutofit } from '../src/autofit/target';
+import { layersFromAuto } from '../src/autofit/manualStack';
+import { ROUGH_NO_GAIN_MESSAGE, ROUGH_UNSUPPORTED_MESSAGE } from '../src/autofit/roughness';
 import { defaultScanRange, uniqTargets, uniquenessScan } from '../src/autofit/uniqueness';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
@@ -370,6 +374,78 @@ if (want('f')) {
     check('f25 唯一性檢查：掃描表面粗糙層可執行、模型沒被改動', r.points.length >= 7 && r.points.every(p => p.ok) && JSON.stringify(fit.layers) === JSON.stringify(plain(fit.layers)), `範圍 ${r.ranges.map(g => `${g.lo.toFixed(2)}～${g.hi.toFixed(2)}`).join('、')} nm`);
   }
   void pts; void newNkLayer;
+}
+
+// ───────────────────────── g: auto page ─────────────────────────
+if (want('g')) {
+  const nz = (rough: number, d = 100, N = cauchyN(1.9, 0.01)): PsiDeltaPoint[] => {
+    const out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL) {
+      const si = getSiliconOpticalConstants(wl), n0 = N(wl), e = emaEps({ re: n0.re * n0.re - n0.im * n0.im, im: 2 * n0.re * n0.im }, { re: 1, im: 0 });
+      const m = Math.hypot(e.re, e.im), Nr = new Complex(Math.sqrt((m + e.re) / 2), Math.sqrt(Math.max(0, (m - e.re) / 2)));
+      const st = [...(rough > 0 ? [{ thicknessNm: rough, N: Nr, name: 'r' }] : []), { thicknessNm: d, N: n0, name: 'f' }];
+      const r = solveEllipsometryTMM(new Complex(1, 0), st, new Complex(si.n, si.k), wl, aoi);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg, deltaDeg: ((r.deltaDeg % 360) + 360) % 360 });
+    }
+    return out;
+  };
+  const sp = (o: Record<string, unknown>): LayerSpec => ({ kind: 'film', start: 'auto', expectedNm: null, tolPct: null, name: 'film', model: 'auto', ...o } as LayerSpec);
+  const data = nz(5), plainOf = (o: Partial<AutofitOptions>) => runAutofit(data, o), withOf = (o: Partial<AutofitOptions>) => runAutofit(data, { ...o, surfaceRoughness: true });
+  const noSec = (r: AutofitResult) => JSON.stringify(r, (k, v) => (k === 'seconds' ? undefined : v));
+  const ent = (r: AutofitResult, re: RegExp) => r.uncertainty?.entries.find(e => re.test(e.label));
+  const cau = [sp({ model: 'cauchy' })];
+  // g1: with the switch off nothing changes (same result, no mixed layer, no comparison)
+  const a0 = plainOf({ layers: cau }), a0b = runAutofit(data, { layers: cau, surfaceRoughness: undefined });
+  check('g1 粗糙層關閉：結果逐位相同、沒有 mixed／roughFit', noSec(a0) === noSec(a0b) && !a0.mixed && !a0.roughFit);
+  // g2: Cauchy, the roughness layer
+  const c1 = withOf({ layers: cau });
+  check('g2 Cauchy：膜厚與粗糙層回到 100／5 nm（0.1 nm 內），MSE 比沒有粗糙層低', Math.abs(c1.thicknessNm - 100) < 0.1 && Math.abs(c1.mixed!.surface!.thicknessNm - 5) < 0.1 && c1.mse < a0.mse, `${c1.thicknessNm.toFixed(3)} / ${c1.mixed!.surface!.thicknessNm.toFixed(3)}，MSE ${c1.mse.toFixed(3)} vs ${a0.mse.toFixed(3)}`);
+  check('g3 兩個 MSE 都記下：沒有粗糙層的值就是一般擬合的 MSE（逐位相同）', c1.roughFit!.mseWithout === a0.mse && c1.roughFit!.thicknessWithoutNm === a0.thicknessNm && c1.roughFit!.mse === c1.mse);
+  check('g4 ±：有膜厚與表面粗糙層的 ±', ent(c1, /^膜厚/)?.status === 'ok' && ent(c1, /粗糙/)?.status === 'ok' && ent(c1, /粗糙/)?.mix === 'rough');
+  check('g5 n／k 仍是膜本身的 n／k（Cauchy A、B 與真值 1.9、0.01 相近）', Math.abs(c1.cauchy!.A - 1.9) < 0.01 && Math.abs(c1.cauchy!.B - 0.01) < 0.002 && c1.n.length === a0.n.length);
+  // g6: B-spline (model 自動)
+  const b1 = withOf({ layers: [sp({})] });
+  check('g6 B-spline：膜厚與粗糙層（0.3 nm 內）、± 有粗糙層', Math.abs(b1.thicknessNm - 100) < 0.3 && Math.abs(b1.mixed!.surface!.thicknessNm - 5) < 0.3 && ent(b1, /粗糙/)?.status === 'ok', `${b1.thicknessNm.toFixed(3)} / ${b1.mixed?.surface?.thicknessNm.toFixed(3)}`);
+  // g7: oscillators (the right count)
+  const o1 = withOf({ layers: [sp({ model: 'gaussian', oscCount: 1 })] });
+  check('g7 Gaussian 1 個振子：粗糙層回到 5 nm（0.5 nm 內）', Math.abs(o1.mixed!.surface!.thicknessNm - 5) < 0.5 && Math.abs(o1.thicknessNm - 100) < 0.5, `${o1.thicknessNm.toFixed(3)} / ${o1.mixed?.surface?.thicknessNm.toFixed(3)}`);
+  // g8: known n/k, then two layers
+  const wl = Array.from({ length: 161 }, (_, i) => 280 + i * 9), nk = { wavelengthNm: wl, n: wl.map(w => 1.9 + 0.01 * (1000 / w) ** 2), k: wl.map(() => 0) };
+  const k1 = withOf({ layers: [sp({ model: 'nk', nk })] });
+  check('g8 已知 n/k：膜厚與粗糙層回到 100／5 nm（0.1 nm 內）', Math.abs(k1.thicknessNm - 100) < 0.1 && Math.abs(k1.mixed!.surface!.thicknessNm - 5) < 0.1, `${k1.thicknessNm.toFixed(3)} / ${k1.mixed?.surface?.thicknessNm.toFixed(3)}`);
+  const two = nz(5, 100, cauchyN(1.9, 0.01)), nk2 = { wavelengthNm: wl, n: wl.map(() => 1.46), k: wl.map(() => 0) };
+  void two; void nk2;
+  // g9: KK B-spline is not supported: said, not skipped silently, and the result is the normal one
+  const kk = withOf({ layers: [sp({})], kkSpline: true }), kk0 = plainOf({ layers: [sp({})], kkSpline: true });
+  check('g9 KK B-spline：寫「這個模型不支援粗糙層」，結果沒有混合層、與一般擬合相同', kk.warnings.some(w => w.message === ROUGH_UNSUPPORTED_MESSAGE) && !kk.mixed && kk.thicknessNm === kk0.thicknessNm && kk.mse === kk0.mse);
+  // g10: truth without roughness: near 0, the comparison says the data cannot show it
+  const z = runAutofit(nz(0), { layers: cau, surfaceRoughness: true });
+  check('g10 真值沒有粗糙層：粗糙層接近 0、膜厚在 0.1 nm 內、寫「MSE 幾乎沒有改善」', z.mixed!.surface!.thicknessNm < 0.5 && Math.abs(z.thicknessNm - 100) < 0.1 && z.warnings.some(w => w.message === ROUGH_NO_GAIN_MESSAGE), `${z.mixed!.surface!.thicknessNm.toFixed(3)} nm`);
+  // g11: to the manual page: the same thickness, roughness and MSE
+  const carry = (r: AutofitResult, why: string) => {
+    const c = layersFromAuto(r, 0);
+    if (!c.layers) { check(`g11 ${why}：帶到手動頁`, false, c.reason ?? ''); return; }
+    const ev = evaluateStack(contextOf(data, {}), c.layers), t0 = thicknessOf(c.layers[0]).value, s0 = c.layers[0].surface!;
+    check(`g11 ${why}：帶到手動頁後膜厚、粗糙層與 MSE 相同`, s0.on && Math.abs(t0 - r.thicknessNm) < 1e-9 && Math.abs(s0.thickness.value - r.mixed!.surface!.thicknessNm) < 1e-9 && Math.abs(ev.mse - r.mse) < 1e-6 * Math.max(1, r.mse), `手動 MSE ${ev.mse.toFixed(6)}，自動 ${r.mse.toFixed(6)}`);
+  };
+  carry(k1, '已知 n/k'); carry(o1, 'Gaussian');
+  // g12: summary and n/k CSV
+  const txt = summaryText(c1, { fileName: 'synthetic' }), nk0 = nkCsv(a0), nk1 = nkCsv(c1);
+  check('g12 摘要有表面粗糙層、兩個 MSE；n/k CSV 欄位與沒有粗糙層時相同', /表面粗糙層：\d/.test(txt) && txt.includes('粗糙層比較：有粗糙層 MSE') && nk1.split(/\r?\n/)[0] === nk0.split(/\r?\n/)[0]);
+  // g13: two layers (known n/k on both): the roughness layer is the top layer's material with air; thicknesses and roughness come back
+  {
+    const N1 = new Complex(1.9, 0), N2 = new Complex(1.46, 0), pts2: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const w of WL) {
+      const si = getSiliconOpticalConstants(w), e = emaEps({ re: 1.9 * 1.9, im: 0 }, { re: 1, im: 0 }), Nr = new Complex(Math.sqrt(e.re), 0);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: 4, N: Nr, name: 'r' }, { thicknessNm: 60, N: N1, name: 'a' }, { thicknessNm: 90, N: N2, name: 'b' }], new Complex(si.n, si.k), w, aoi);
+      pts2.push({ wavelengthNm: w, aoiDeg: aoi, psiDeg: r.psiDeg, deltaDeg: ((r.deltaDeg % 360) + 360) % 360 });
+    }
+    const tb = (n: number) => ({ wavelengthNm: wl, n: wl.map(() => n), k: wl.map(() => 0) });
+    const lay = [sp({ model: 'nk', nk: tb(1.9), rangeNm: [30, 100] }), sp({ model: 'nk', nk: tb(1.46), rangeNm: [50, 140] })];
+    const r2 = runAutofit(pts2, { layers: lay, surfaceRoughness: true });
+    const ds = r2.stack!.solutions[0].layers.map(l => l.thicknessNm);
+    check('g13 兩層（都是已知 n/k）：兩層膜厚與粗糙層回到 60／90／4 nm（0.2 nm 內），± 有粗糙層', Math.abs(ds[0] - 60) < 0.2 && Math.abs(ds[1] - 90) < 0.2 && Math.abs(r2.mixed!.surface!.thicknessNm - 4) < 0.2 && ent(r2, /粗糙/)?.status === 'ok', `${ds.map(v => v.toFixed(3)).join(' / ')}，粗糙層 ${r2.mixed?.surface?.thicknessNm.toFixed(3)}`);
+  }
 }
 
 console.log(failures ? `\n${failures} 項沒過` : '\n全部通過');

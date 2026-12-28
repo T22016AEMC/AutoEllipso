@@ -11,7 +11,7 @@ import { MODEL_LABEL, isOscModel, oscCountOf } from '../autofit/layerModels';
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
-import { uncParam, uncThickness, type Uncertainty } from '../autofit/uncertainty';
+import { uncParam, uncRough, uncThickness, type Uncertainty } from '../autofit/uncertainty';
 import { pmSuffix, UncertaintyNotes, valueWithPm } from '../components/UncertaintyBits';
 import { angleColor } from './anglePalette';
 import { ThicknessScanChart } from './ThicknessScanChart';
@@ -158,6 +158,8 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
               <div className="sub" data-testid="af-scan-intervals">符合的區間：{r.scan.intervals.map(v => `${fmt(v.loNm, 1)}–${fmt(v.hiNm, 1)}`).join('、')} nm</div></>
             : undetermined ? <><div className="value" style={{ color: 'var(--warn)' }}>無法唯一決定，僅供參考</div><div className="sub">僅供參考</div></>
             : <><div className="value" style={bad || noRange ? { color: 'var(--warn)' } : undefined} data-testid="af-thickness-value">{thicknessLine(unc, 0, r.thicknessNm)} nm{refTag}{pmSuffix(uncThickness(unc, 0)) && <span style={{ fontSize: 12 }}>（{pmSuffix(uncThickness(unc, 0))}）</span>}</div><div className="sub">{scanView?.pickedNm != null ? <span className="uf-picked" data-testid="af-picked-tag">你從曲線選的膜厚（已固定重新擬合）</span> : r.thicknessFixed ? '使用者固定' : r.scan && r.thicknessRange ? `${RANGE_DECIDES}（${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm）${r.thicknessRange.atBound ? '，停在邊界' : ''}` : r.thicknessRange ? `預計範圍 ${fmt(r.thicknessRange.lo, 1)}–${fmt(r.thicknessRange.hi, 1)} nm${r.thicknessRange.atBound ? '，停在邊界' : ''}` : `初始值（Cauchy） ${fmt(r.cauchy?.thicknessNm ?? NaN, 1)} nm`}</div></>}</div>}
+        {full.mixed?.surface && (() => { const e = uncRough(unc), t = full.mixed!.surface!, zero = t.thicknessNm <= t.lo + 1e-6; return <div className="sl-stat" data-testid="af-roughness"><div className="label">表面粗糙層</div><div className="value" data-testid="af-roughness-value">{e?.status === 'ok' && e.pm !== undefined ? valueWithPm(e, v => fmt(v, 2)) : fmt(t.thicknessNm, 2)} nm{zero ? '（停在邊界）' : ''}</div><div className="sub">不計入膜厚；最上層材料與 50% 空氣的 EMA，範圍 {fmt(t.lo, 0)}–{fmt(t.hi, 0)} nm</div></div>; })()}
+        {full.roughFit && <div className="sl-stat" data-testid="af-rough-compare"><div className="label">粗糙層比較</div><div className="sub">有粗糙層 MSE {fmt(full.roughFit.mse, 2)}；沒有粗糙層 MSE {fmt(full.roughFit.mseWithout, 2)}</div><div className="sub">採用有粗糙層的結果（沒有粗糙層時膜厚 {fmt(full.roughFit.thicknessWithoutNm, 2)} nm）</div></div>}
         <div className="sl-stat" data-testid="af-mse"><div className="label">MSE（手冊定義）</div><div className="value">{fmt(r.mse, 3)}</div><div className="sub">N、C、S ×1000</div></div>
         <div className="sl-stat" data-testid="af-peaks"><div className="label">k 峰（位置／高度）{st ? `：第 ${st.mainLayer + 1} 層` : ''}</div>
           {peaks.length ? <>

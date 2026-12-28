@@ -47,7 +47,8 @@ export function solutionView(r: AutofitResult, i: number): AutofitResult {
   const s = r.stack?.solutions[i];
   if (!r.stack || !s || i === 0) return r;
   const m = s.layers[r.stack.mainLayer];
-  return { ...r, mse: s.mse, points: s.points, peaks: s.peaks, n: m.n, k: m.k, thicknessNm: m.thicknessNm };
+  const mixed = r.mixed?.surface && s.roughnessNm !== undefined ? { ...r.mixed, surface: { ...r.mixed.surface, thicknessNm: s.roughnessNm } } : r.mixed;
+  return { ...r, mse: s.mse, points: s.points, peaks: s.peaks, n: m.n, k: m.k, thicknessNm: m.thicknessNm, ...(mixed ? { mixed } : {}) };
 }
 
 const TARGET_TEXT = { bspline: '自動（B-spline）', cauchy: 'Cauchy（透明波段，k = 0）', genosc: 'Gen-Osc', stack: '多層（各層類型決定）' } as const;
@@ -111,6 +112,7 @@ function mixedLines(r: AutofitResult): string[] {
     const atZero = !m.surface.fixed && m.surface.hi > m.surface.lo && m.surface.lo === 0 && Math.abs(m.surface.thicknessNm - m.surface.lo) <= 1e-6;
     if (atZero) L.push(`※ ${ROUGH_AT_ZERO_MESSAGE}`);
   }
+  if (r.roughFit) L.push(`粗糙層比較：有粗糙層 MSE ${r.roughFit.mse.toFixed(2)}；沒有粗糙層 MSE ${r.roughFit.mseWithout.toFixed(2)}（沒有粗糙層時膜厚 ${r.roughFit.thicknessWithoutNm.toFixed(3)} nm）；採用有粗糙層的結果`);
   m.interfaces.forEach((t, i) => { if (t) L.push(`${m.interfaces.length > 1 ? `第 ${i + 1} 層下方` : ''}介面層：${txt(t, uncIface(u, i))}（上下兩種材料各 50% 的 Bruggeman EMA；厚度計入總膜厚）`); });
   return L;
 }

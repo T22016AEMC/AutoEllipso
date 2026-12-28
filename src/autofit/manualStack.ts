@@ -526,6 +526,15 @@ function dlLayer(x: readonly number[], t: MThickness, name: string, fit = true):
  * the layer and the reason: nothing is approximated.
  */
 export function layersFromAuto(r: AutofitResult | null | undefined, sol = 0): { layers: MLayer[] | null; reason?: string; note?: string } {
+  const c = layersFromAutoPlain(r, sol), s = r?.mixed?.surface;
+  if (c.layers && s) {
+    // the auto page's surface roughness layer comes along: the same thickness, the same 0–50 nm range, fitted
+    const t = r?.stack?.solutions[sol]?.roughnessNm ?? s.thicknessNm;
+    c.layers = [{ ...c.layers[0], surface: { on: true, thickness: { value: t, min: s.lo, max: s.hi, fit: true } } }, ...c.layers.slice(1)];
+  }
+  return c;
+}
+function layersFromAutoPlain(r: AutofitResult | null | undefined, sol: number): { layers: MLayer[] | null; reason?: string; note?: string } {
   if (!r) return { layers: null, reason: '自動擬合頁還沒有結果。請先在自動擬合頁擬合一次。' };
   if (!r.stack) {
     const f = r.layerFits?.[0];

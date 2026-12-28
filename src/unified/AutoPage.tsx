@@ -338,7 +338,9 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         <div className="workspace uf-workspace flex overflow-hidden min-h-0" hidden={!info}>
           <SampleStackPanel autoPage onUpdateSubstrate={updateSubstrate} ambient={project.ambient} layers={project.layers} substrate={project.substrate}
             selectedLayerId={selected} onSelectLayer={setSelected} onAddLayer={addLayer} onDeleteLayer={deleteLayer} onDuplicateLayer={duplicateLayer}
-            onMoveLayerUp={i => move(i, -1)} onMoveLayerDown={i => move(i, 1)} fitInfo={cardFit} fitStale={stale} />
+            onMoveLayerUp={i => move(i, -1)} onMoveLayerDown={i => move(i, 1)} fitInfo={cardFit} fitStale={stale}
+            surfaceRoughness={!!project.autoFit?.surfaceRoughness} roughnessDisabled={busy}
+            onSurfaceRoughness={on => setProject(p => ({ ...p, autoFit: { ...p.autoFit, surfaceRoughness: on || undefined } }))} />
           <AutoParamPanel project={project} selectedTarget={selected} emax={emax} disabled={busy} onUpdateLayer={updateLayer} onUpdateSubstrate={updateSubstrate} onOpenParams={() => setParamOpen(true)} />
           <VisualizerPanel viewRevision={0} opticalProject={project} opticalBusy={busy || compute.busy} points={points} angles={project.experimentData?.angles || [70]}
             settings={project.visualizationSettings} onUpdateSettings={updateViz} activeFitAois={project.fittingConfig.activeFitAois}

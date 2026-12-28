@@ -180,6 +180,7 @@ export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'l
   return {
     ...DEFAULT_OPTIONS, transparentMinNm: s.transparentMinNm, fitMinNm: lo, fitMaxNm: hi, aois, nodeSpacingEv: s.nodeSpacingEv, fitAoiShift: s.fitAoiShift,
     thicknessMinNm: s.thicknessMinNm, thicknessMaxNm: s.thicknessMaxNm, oxideNm: oxideNmOf(p), substrate: substrateSpecOf(p), kkSpline: s.kk || undefined,
+    ...(s.surfaceRoughness ? { surfaceRoughness: true } : {}),
   };
 }
 /** Options of the step-by-step manual fit: the project's engine options and the film of its first layer (what the auto page builds for it). */
@@ -210,6 +211,7 @@ export function changedSettings(p: EllipsometryProject): string[] {
   if (s.thicknessMinNm !== AUTO_DEFAULTS.thicknessMinNm || s.thicknessMaxNm !== AUTO_DEFAULTS.thicknessMaxNm) out.push(`膜厚搜尋 ${s.thicknessMinNm}–${s.thicknessMaxNm} nm`);
   if (s.nodeSpacingEv !== null) out.push(`B-spline 間距 ${s.nodeSpacingEv} eV`);
   if (s.kk) out.push('KK 開');
+  if (s.surfaceRoughness) out.push('表面粗糙層 開');
   if (s.fitAoiShift) out.push('擬合入射角偏移（Angle Offset）');
   if (o.oxideNm > 0) out.push(`氧化層 ${o.oxideNm} nm`);
   if (o.substrate.kind === 'nk') out.push(`實測基板「${o.substrate.name}」`);
