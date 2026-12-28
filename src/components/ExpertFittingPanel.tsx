@@ -24,7 +24,7 @@ import { ManualWizard } from './ManualWizard';
 import { UniquenessDialog } from './UniquenessDialog';
 import { useEscClose } from './useEscClose';
 import { editorHandlers } from './manualEditing';
-import { ROUGH_AT_ZERO_MESSAGE as ROUGH_AT_ZERO, ROUGH_LIMIT_MESSAGE as ROUGH_LIMIT } from '../autofit/manualStack';
+import { ROUGH_AT_ZERO_MESSAGE as ROUGH_AT_ZERO, ROUGH_LIMIT_MESSAGE as ROUGH_LIMIT, ROUGH_OSC_NOTE } from '../autofit/manualStack';
 
 interface Props {
   project: EllipsometryProject;
@@ -238,13 +238,13 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   const mixText = (e: ReturnType<typeof uncRough>, v: number) => (e?.status === 'ok' ? valueWithPm(e, showThickness) : `${showThickness(v)}${pmSuffix(e) ? `（${pmSuffix(e)}）` : ''}`);
   const roughText = () => mixText(uncRough(unc), layers[0].surface!.thickness.value);
   const ifaceText = (i: number) => mixText(uncIface(unc, i), layers[i].iface!.thickness.value);
-  const rNotes = roughNotes(layers, !!st.fitted);
+  const rNotes = roughNotes(layers, !!st.fitted, uncRough(unc)?.pm);
   const metrics = live && layers.length ? (
     <>
       {layers.length === 1 && !ifaceOn
         ? <span data-testid="live-thickness">膜厚 {dText(0)} nm{surfaceOn ? '（不含粗糙層）' : ''}</span>
         : <span data-testid="live-thickness">{layers.map((l, i) => `${layers.length > 1 ? `第 ${i + 1} 層 ` : '膜厚 '}${dText(i)} nm`).join('、')}；總膜厚 {totalText()} nm{totalNote(ifaceOn, surfaceOn)}</span>}
-      {surfaceOn && <span data-testid="live-rough">表面粗糙層 {roughText()} nm{rNotes.atZero ? `；${ROUGH_AT_ZERO}` : ''}</span>}
+      {surfaceOn && <span data-testid="live-rough">表面粗糙層 {roughText()} nm{rNotes.atZero ? `；${ROUGH_AT_ZERO}` : ''}{rNotes.osc ? <span data-testid="manual-rough-osc">；{ROUGH_OSC_NOTE}</span> : null}</span>}
       {ifaceOn && <span data-testid="live-iface">{layers.map((l, i) => (l.iface?.on ? `${layers.length > 1 ? `第 ${i + 1} 層下方` : ''}介面層 ${ifaceText(i)} nm` : '')).filter(Boolean).join('、')}（厚度計入總膜厚）</span>}
     </>
   ) : null;

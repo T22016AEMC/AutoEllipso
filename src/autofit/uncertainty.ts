@@ -249,7 +249,8 @@ function compute(inp: UncInput): Uncertainty | null {
   let total: Uncertainty['total'] = null;
   const dsum = thick.reduce((a, i) => a + x[i], 0);
   if (thick.length > 1) {
-    const sts = thick.map(i => entries[i].status);
+    // an interface layer on its bound counts as fixed here: the total is worked out from the other thicknesses
+    const sts = thick.map(i => (inp.params[i].mix === 'iface' && entries[i].status === 'bound' ? 'fixed' as UncStatus : entries[i].status));
     const live = sts.filter(s => s !== 'fixed');
     if (live.length) {
       const st: UncStatus = live.includes('reference') ? 'reference' : live.includes('undetermined') ? 'undetermined' : live.includes('bound') ? 'bound' : 'ok';

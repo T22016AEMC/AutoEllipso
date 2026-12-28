@@ -17,8 +17,8 @@ import {
   MAX_LAYERS, STAGE_IDS, contextOf, epsParams, layoutOf, signature, evaluate, fitFinal, layersProblem, makeOsc, modelOf, modelProblem, newId, oscBounds, pack, plain, resultOf, runManualFitStage, stepOptions, stubBase, summarize, unpack,
 } from './manualFit';
 import { LIMITS } from './engine';
-import { computeUncertainty, type UncParam, type Uncertainty } from './uncertainty';
-import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM } from './roughness';
+import { computeUncertainty, uncRough, type UncParam, type Uncertainty } from './uncertainty';
+import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
 import { MODEL_LABEL, isOscModel } from './layerModels';
 import type { AutofitResult, AutofitWarning, LayerFit, LayerSpec, MixedInfo, MixedThickness, ParamSpec, StackLayerResult, StackSolution } from './types';
 
@@ -92,16 +92,19 @@ function keepSurface(from: readonly MLayer[], to: MLayer[]): MLayer[] {
 export const hasMixed = (layers: readonly MLayer[]): boolean => layers.some((l, i) => (i === 0 && !!l.surface?.on) || !!l.iface?.on);
 export const surfaceOf = (layers: readonly MLayer[]): MMix => layers[0]?.surface ?? newMix('rough');
 export const ifaceOf = (l: MLayer | undefined): MMix => l?.iface ?? newMix('iface');
-export { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM };
+export { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE };
 const atLowerEdge = (t: MThickness) => t.fit && t.max > t.min && Math.abs(t.value - t.min) <= 1e-6 * Math.max(1, Math.abs(t.min));
 /**
  * What to tell about the surface roughness layer of these layers: too thick for the effective-medium model, or sitting at 0 after a
  * fit (the data cannot show a roughness layer). `fitted`: the values are the result of a fit (an edit by hand at 0 is not).
  */
-export function roughNotes(layers: readonly MLayer[], fitted: boolean): { tooThick: boolean; atZero: boolean; messages: string[] } {
+export function roughNotes(layers: readonly MLayer[], fitted: boolean, pm?: number): { tooThick: boolean; atZero: boolean; osc: boolean; messages: string[] } {
   const s = layers[0]?.surface;
-  const tooThick = !!s?.on && s.thickness.value > ROUGH_LIMIT_NM, atZero = !!s?.on && fitted && atLowerEdge(s.thickness) && s.thickness.min === 0;
-  return { tooThick, atZero, messages: [...(tooThick ? [ROUGH_LIMIT_MESSAGE] : []), ...(atZero ? [ROUGH_AT_ZERO_MESSAGE] : [])] };
+  const tooThick = !!s?.on && s.thickness.value > ROUGH_LIMIT_NM;
+  // 數據看不出粗糙層: after a fit, on 0, under 0.1 nm or within its own ± (a value typed by hand is not judged)
+  const atZero = !!s?.on && fitted && s.thickness.fit && s.thickness.max > s.thickness.min && roughUnseen(s.thickness.value, pm);
+  const osc = !!s?.on && layers.some(l => l.type === 'osc');
+  return { tooThick, atZero, osc, messages: [...(tooThick ? [ROUGH_LIMIT_MESSAGE] : []), ...(atZero ? [ROUGH_AT_ZERO_MESSAGE] : []), ...(osc ? [ROUGH_OSC_NOTE] : [])] };
 }
 /** The mixed layers of the layers as a result carries them (undefined when none is on). */
 export function mixedInfoOf(layers: readonly MLayer[]): MixedInfo | undefined {
@@ -373,7 +376,7 @@ export function evaluateStackState(points: readonly import('./types').PsiDeltaPo
   const ctx = contextOf(points, stepOptions(options, st.settings));
   if (st.base) ctx.P.setShift(st.base.aoiShiftDeg);
   const ev = evaluateStack(ctx, layers);
-  return { ctx, ev, result: resultOfStack(ctx, st.base ?? null, layers, ev) };
+  return { ctx, ev, result: resultOfStack(ctx, st.base ?? null, layers, ev, st.fitted ? st.uncertainty ?? null : null) };
 }
 
 // ───────────────────────── result in the form of the auto page's ─────────────────────────
@@ -390,7 +393,7 @@ export function layerSpecsOf(layers: readonly MLayer[]): LayerSpec[] {
 const onBound = (v: number, lo: number, hi: number) => hi > lo && (Math.abs(v - lo) <= 1e-6 * Math.max(1, Math.abs(lo)) || Math.abs(v - hi) <= 1e-6 * Math.max(1, Math.abs(hi)));
 
 /** The result of the layers as an auto-fit result: a single oscillator table as before, otherwise the multi-layer form (stack). */
-export function resultOfStack(ctx: Ctx, baseIn: AutofitResult | null, layers: readonly MLayer[], ev: StackEval = evaluateStack(ctx, layers)): AutofitResult {
+export function resultOfStack(ctx: Ctx, baseIn: AutofitResult | null, layers: readonly MLayer[], ev: StackEval = evaluateStack(ctx, layers), unc: Uncertainty | null = null): AutofitResult {
   const one = single(layers);
   if (one) return resultOf(ctx, baseIn, one.model, ev);
   const first = thicknessOf(layers[0]);
@@ -413,7 +416,7 @@ export function resultOfStack(ctx: Ctx, baseIn: AutofitResult | null, layers: re
   const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
   if (ev.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${ev.mse.toFixed(1)}），結果不可直接使用。` });
   if (ev.minEps2 < -1e-10) warnings.push({ code: 'peak', message: `ε2 在某些波長是負的（最小 ${ev.minEps2.toFixed(3)}），這不是物理的吸收（自由修正項或振子設定造成）。` });
-  for (const m of roughNotes(layers, true).messages) warnings.push({ code: 'roughness', message: m });
+  for (const m of roughNotes(layers, true, uncRough(unc)?.pm).messages) warnings.push({ code: 'roughness', message: m });
   const notes = [...base.notes];
   layers.forEach((l, i) => { if (l.type === 'cauchy' && !cauchyTwo(l)) notes.push(`${layers.length > 1 ? `第 ${i + 1} 層 ` : ''}Cauchy C = ${l.params[2].value.toPrecision(5)}${l.params[2].fit ? '（擬合）' : '（固定）'}`); });
   const sol: StackSolution = { mse: ev.mse, layers: out, points: ev.points, peaks };

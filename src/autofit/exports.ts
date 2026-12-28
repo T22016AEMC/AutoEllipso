@@ -1,7 +1,7 @@
 /** Downloads of an auto-fit result: n/k, Ψ/Δ measured vs model, SEA E-FIT-NK, summary. */
 import { g15 } from '../semilab/exportSea';
 import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
-import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM } from './roughness';
+import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
 import { MODEL_LABEL } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
@@ -109,8 +109,9 @@ function mixedLines(r: AutofitResult): string[] {
   if (m.surface) {
     L.push(`表面粗糙層：${txt(m.surface, uncRough(u))}（最上層材料與 50% 空氣的 Bruggeman EMA，只擬合厚度）；各層膜厚與總膜厚不含粗糙層`);
     if (m.surface.thicknessNm > ROUGH_LIMIT_NM) L.push(`※ ${ROUGH_LIMIT_MESSAGE}`);
-    const atZero = !m.surface.fixed && m.surface.hi > m.surface.lo && m.surface.lo === 0 && Math.abs(m.surface.thicknessNm - m.surface.lo) <= 1e-6;
+    const atZero = !m.surface.fixed && m.surface.hi > m.surface.lo && roughUnseen(m.surface.thicknessNm, uncRough(u)?.pm);
     if (atZero) L.push(`※ ${ROUGH_AT_ZERO_MESSAGE}`);
+    if (r.warnings.some(w => w.message === ROUGH_OSC_NOTE)) L.push(`※ ${ROUGH_OSC_NOTE}`);
   }
   if (r.roughFit) L.push(`粗糙層比較：有粗糙層 MSE ${r.roughFit.mse.toFixed(2)}；沒有粗糙層 MSE ${r.roughFit.mseWithout.toFixed(2)}（沒有粗糙層時膜厚 ${r.roughFit.thicknessWithoutNm.toFixed(3)} nm）；採用有粗糙層的結果`);
   m.interfaces.forEach((t, i) => { if (t) L.push(`${m.interfaces.length > 1 ? `第 ${i + 1} 層下方` : ''}介面層：${txt(t, uncIface(u, i))}（上下兩種材料各 50% 的 Bruggeman EMA；厚度計入總膜厚）`); });

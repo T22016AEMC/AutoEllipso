@@ -18,9 +18,9 @@ import { isOscModel } from './layerModels';
 import { boundedLsq, LsqStopped } from './lsq';
 import { findPeaksFn } from './peaks';
 import { HC, Problem } from './problem';
-import { ROUGH_AUTO_RANGE_NM, ROUGH_AUTO_START_NM, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_NO_GAIN_MESSAGE, ROUGH_NO_GAIN_RATIO, ROUGH_AT_ZERO_MESSAGE, ROUGH_UNSUPPORTED_MESSAGE } from './roughness';
+import { ROUGH_AUTO_RANGE_NM, ROUGH_AUTO_START_NM, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_NO_GAIN_MESSAGE, ROUGH_NO_GAIN_RATIO, ROUGH_AT_ZERO_MESSAGE, ROUGH_OSC_NOTE, ROUGH_UNSUPPORTED_MESSAGE, roughUnseen } from './roughness';
 import { makeGrid, splineAt } from './spline';
-import { BSPLINE_K_NOTE, computeUncertainty, type UncModel, type UncParam, type Uncertainty } from './uncertainty';
+import { computeUncertainty, uncRough, type UncModel, type UncParam, type Uncertainty } from './uncertainty';
 import { bsplineEpsModel, WithShift } from './uncertaintySpline';
 import { genOscLabel } from './uncertaintyAuto';
 import { CAUCHY_A_BOUNDS, cauchyN } from './cauchy';
@@ -33,6 +33,8 @@ export interface RoughJob {
   /** The normal fit's parameters (the roughness is added at the end), their bounds, and the count of those that can move. */
   x: ArrayLike<number>; lb: number[]; ub: number[];
   shouldStop?: () => boolean;
+  /** Keep the roughness at 0 (the comparison fit without it, with the same start and the same free parameters). */
+  noRough?: boolean;
 }
 export interface RoughOut {
   L: Layered; x: Float64Array; S: number;
@@ -46,13 +48,19 @@ export interface RoughOut {
 export function refitWithSurface(j: RoughJob): RoughOut {
   const n = j.x.length;
   const L = new Layered(j.P, j.mls, j.obs, { surface: n });
-  const lb = [...j.lb, ROUGH_AUTO_RANGE_NM[0]], ub = [...j.ub, ROUGH_AUTO_RANGE_NM[1]];
-  const x0 = Float64Array.from([...Array.from(j.x), ROUGH_AUTO_START_NM], (v, i) => Math.min(ub[i], Math.max(lb[i], v)));
+  const lb = [...j.lb, ROUGH_AUTO_RANGE_NM[0]], ub = [...j.ub, j.noRough ? ROUGH_AUTO_RANGE_NM[0] : ROUGH_AUTO_RANGE_NM[1]];
+  const x0 = Float64Array.from([...Array.from(j.x), j.noRough ? 0 : ROUGH_AUTO_START_NM], (v, i) => Math.min(ub[i], Math.max(lb[i], v)));
   const nFree0 = lb.slice(0, n).filter((v, i) => ub[i] > v).length;
   const x00 = Float64Array.from(x0); x00[n] = 0;
   const r0 = L.f(x00); let S0 = 0; for (let i = 0; i < r0.length; i++) S0 += r0[i] * r0[i];
   const q = boundedLsq({ f: L.f, jac: L.jac }, x0, { lb, ub, xScale: Array.from(x0, v => Math.max(Math.abs(v), 0.05)), maxNfev: 300, shouldStop: j.shouldStop });
-  return { L, x: q.x, S: q.S, mse: L.mse(q.S, nFree0 + 1), nFree: nFree0 + 1, mseStart: L.mse(S0, nFree0) };
+  return { L, x: q.x, S: q.S, mse: L.mse(q.S, nFree0 + (j.noRough ? 0 : 1)), nFree: nFree0 + (j.noRough ? 0 : 1), mseStart: L.mse(S0, nFree0) };
+}
+
+/** The fitted film is an oscillator model (Gaussian, Lorentz, Tauc-Lorentz, 自動 Drude + Lorentz, mixed oscillators). */
+function hasOscillator(res: AutofitResult): boolean {
+  if (res.model === 'genosc') return true;
+  return !!res.stack?.solutions[0]?.layers.some(l => (l.model ? isOscModel(l.model) || l.model === 'auto' || l.model === 'multi_oscillator' : l.kind === 'absorbing'));
 }
 
 /** What the result says about the roughness: warnings and the two-MSE comparison. */
@@ -63,7 +71,8 @@ export function roughReport(res: AutofitResult, rough: number, mseWith: number, 
   const text = `有粗糙層 MSE ${mseWith.toFixed(2)}；沒有粗糙層 MSE ${mseWithout.toFixed(2)}`;
   res.notes.push(`表面粗糙層（最上層材料與 50% 空氣的 Bruggeman EMA，只擬合厚度；起點 ${ROUGH_AUTO_START_NM} nm、範圍 ${ROUGH_AUTO_RANGE_NM[0]}–${ROUGH_AUTO_RANGE_NM[1]} nm）：先做一般擬合，再以它為起點把粗糙層與膜厚、色散參數一起擬合一次。${text}（沒有粗糙層時膜厚 ${thicknessWithout.toFixed(2)} nm），採用有粗糙層的結果。`);
   if (rough > ROUGH_LIMIT_NM) w.push({ code: 'roughness', message: ROUGH_LIMIT_MESSAGE });
-  if (rough <= 1e-6) w.push({ code: 'roughness', message: ROUGH_AT_ZERO_MESSAGE });
+  if (roughUnseen(rough, uncRough(res.uncertainty)?.pm)) w.push({ code: 'roughness', message: ROUGH_AT_ZERO_MESSAGE });
+  if (hasOscillator(res)) w.push({ code: 'roughness', message: ROUGH_OSC_NOTE });
   if (!(mseWithout - mseWith > ROUGH_NO_GAIN_RATIO * mseWithout)) w.push({ code: 'roughness', message: ROUGH_NO_GAIN_MESSAGE, detail: text });
   res.warnings.push(...w);
 }
@@ -128,13 +137,13 @@ function cauchyRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks
   if (res.layerFits?.[0]) {
     next.layerFits = [{ ...res.layerFits[0], thicknessNm: d, params: res.layerFits[0].params.map(q => (q.id === 'A' ? { ...q, value: A } : q.id === 'B' ? { ...q, value: B } : q.id === 'C' ? { ...q, value: C } : q)) }];
   }
-  roughReport(next, rough, o.mse, without, dWithout);
   const params: UncParam[] = [{ label: '膜厚', layer: 0, role: 'thickness' }, { label: 'A', layer: 0, role: 'param', id: 'A' }, { label: 'B', layer: 0, role: 'param', id: 'B' }, { label: 'C', layer: 0, role: 'param', id: 'C' }, { label: '表面粗糙層', layer: 0, role: 'thickness', mix: 'rough' }];
   const u = computeUncertainty({
     L: o.L, x: o.x, lb: [...lb, ROUGH_AUTO_RANGE_NM[0]], ub: [...ub, ROUGH_AUTO_RANGE_NM[1]], params, mse: o.mse, thicknessReference: res.thicknessUndetermined,
     scope: `只用透明波段（≥ ${tr.toFixed(0)} nm）計算，與這個擬合所用的波段相同；其他波長不在內。`,
   });
   if (u) next.uncertainty = u; else delete next.uncertainty;
+  roughReport(next, rough, o.mse, without, dWithout);
   return next;
 }
 
@@ -159,55 +168,55 @@ function genOscRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks
     genosc: { ...g, poles: { epsInf: xx[1], uvAmp: xx[2], uvEnergyEv: xx[3], irAmp: xx[4] }, oscillators: oscillatorTable(f.model, xx, f.oscCount) },
     warnings: [...res.warnings], notes: [...res.notes],
   };
-  roughReport(next, rough, o.mse, without, dWithout);
   const params: UncParam[] = [{ label: '膜厚', layer: 0, role: 'thickness' }, ...f.params.map(p => ({ label: genOscLabel(p.id), layer: 0, role: 'param' as const, id: p.id })), { label: '表面粗糙層', layer: 0, role: 'thickness', mix: 'rough' }];
   const u = computeUncertainty({ L: o.L, x: xx, lb: [...lb, ROUGH_AUTO_RANGE_NM[0]], ub: [...ub, ROUGH_AUTO_RANGE_NM[1]], params, thicknessReference: res.thicknessUndetermined, mse: o.mse });
   if (u) next.uncertainty = u; else delete next.uncertainty;
+  roughReport(next, rough, o.mse, without, dWithout);
   return next;
 }
 
 // ── B-spline: thickness and every node coefficient of n and k ──
+/**
+ * Every k node that the data touches is free (k ≥ 0), the transparent band included: a film with an absorption tail at long wavelengths
+ * would otherwise make the roughness layer take up the error of k = 0 and give a roughness that is not there. The comparison fit
+ * without the roughness layer starts from the same point and frees the same parameters; its MSE and thickness are the ones shown.
+ */
 function splineRough(points: readonly PsiDeltaPoint[], res: AutofitResult, hooks: Hooks): AutofitResult {
   const sp = res.spline, dE = res.settings?.nodeSpacingEv;
   if (!sp || !dE || !res.cauchy) return roughUnsupported(res);
   const P = problemOf(points, res), G = makeGrid(P.E, dE), K = G.K;
   if (K !== sp.nCoef.length || K !== sp.kCoef.length || Math.abs(G.e0 - sp.e0) > 1e-7 || Math.abs(G.h - sp.h) > 1e-7) return roughUnsupported(res);
-  const tr = res.cauchy.transparentMinNm, opt = res.options;
+  const opt = res.options;
   const used = new Uint8Array(K);
   for (let w = 0; w < P.E.length; w++) for (let b = 0; b < 4; b++) if (G.val[4 * w + b] > 1e-6) used[G.first[w] + b] = 1;
   const fixedD = res.thicknessFixed, dB = opt?.thicknessBoundsNm;
   const lb: number[] = [fixedD ? res.thicknessNm : dB ? dB[0] : 0], ub: number[] = [fixedD ? res.thicknessNm : dB ? dB[1] : BIG];
   for (let j = 0; j < K; j++) { lb.push(used[j] ? -BIG : sp.nCoef[j]); ub.push(used[j] ? BIG : sp.nCoef[j]); }
-  let nkFree = 0;
-  for (let j = 0; j < K; j++) {
-    const wl = HC / Math.max(G.gre[j], G.e0), free = used[j] && wl < tr;
-    lb.push(0); ub.push(free ? BIG : 0);       // the fit keeps k ≥ 0; the transparent band stays at 0
-    if (free) nkFree++;
-  }
+  for (let j = 0; j < K; j++) { lb.push(used[j] ? 0 : sp.kCoef[j]); ub.push(used[j] ? BIG : sp.kCoef[j]); }   // k ≥ 0 everywhere the data reaches
   const x = [res.thicknessNm, ...sp.nCoef, ...sp.kCoef];
-  hooks.onProgress?.({ stage: '粗糙層（B-spline）', fraction: 0.97 });
+  hooks.onProgress?.({ stage: '粗糙層（B-spline，所有 k 節點放開）', fraction: 0.96 });
   const model = bsplineEpsModel(sp.e0, sp.h, K);
-  const o = refitWithSurface({ P, mls: [{ model, dIdx: 0, pOff: 1 }], x, lb, ub, shouldStop: hooks.shouldStop });
-  // the normal fit's own count of parameters is K + the k nodes that are free + the thickness; the roughness adds one
-  const nFreeNormal = K + nkFree + (fixedD ? 0 : 1), mseWithout = res.mse;
-  const mse = o.L.mse(o.S, nFreeNormal + 1);
+  const mls: ModelLayer[] = [{ model, dIdx: 0, pOff: 1 }];
+  const without = refitWithSurface({ P, mls, x, lb, ub, shouldStop: hooks.shouldStop, noRough: true });
+  hooks.onProgress?.({ stage: '粗糙層（B-spline）', fraction: 0.98 });
+  const o = refitWithSurface({ P, mls, x, lb, ub, shouldStop: hooks.shouldStop });
   const xx = o.x, rough = xx[xx.length - 1], nCoef = Array.from(xx.subarray(1, 1 + K)), kCoef = Array.from(xx.subarray(1 + K, 1 + 2 * K));
   const nk = o.L.nkOf(xx, 0), wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
   const next: AutofitResult = {
-    ...res, thicknessNm: xx[0], mse, n: nk.n, k: nk.k, points: o.L.points(xx),
+    ...res, thicknessNm: xx[0], mse: o.mse, n: nk.n, k: nk.k, points: o.L.points(xx),
     spline: { ...sp, nCoef, kCoef }, peaks: findPeaksFn(wl => splineAt(G, kCoef, HC / wl), wMin, wMax),
     warnings: [...res.warnings], notes: [...res.notes],
   };
-  roughReport(next, rough, mse, mseWithout, res.thicknessNm);
-  // ± : the thickness and the roughness, every node in the Jacobian (as splineUncertainty does)
+  // ± : the thickness and the roughness, every free node in the Jacobian; k of the transparent band is not held at 0 any more
   try {
     const params: UncParam[] = Array.from(xx, (_, i) => (i === 0 ? { label: '膜厚', layer: 0, role: 'thickness' as const } : i <= K ? { label: `n 節點 ${i}`, layer: 0, role: 'param' as const, id: `c${i}` } : i <= 2 * K ? { label: `k 節點 ${i - K}`, layer: 0, role: 'param' as const, id: `c${i}` } : { label: '表面粗糙層', layer: 0, role: 'thickness' as const, mix: 'rough' as const }));
     let L: UncModel = o.L, xu: number[] = Array.from(xx), lbu = [...lb, ROUGH_AUTO_RANGE_NM[0]], ubu = [...ub, ROUGH_AUTO_RANGE_NM[1]];
-    // the angle offset, when it was fitted, goes last as one more parameter (the roughness stays where it is: the shift is appended after it)
+    // the angle offset, when it was fitted, goes last as one more parameter (the shift is appended after the roughness)
     if (res.aoiShiftDeg !== 0 && opt?.fitAoiShift) { L = new WithShift(o.L, P); xu = [...xu, res.aoiShiftDeg]; lbu = [...lbu, res.aoiShiftDeg - 5]; ubu = [...ubu, res.aoiShiftDeg + 5]; params.push({ label: '入射角偏移', layer: 0, role: 'param', id: 'aoi' }); }
-    const u = computeUncertainty({ L, x: xu, lb: lbu, ub: ubu, params, thicknessReference: res.thicknessUndetermined, mse });
-    if (u) next.uncertainty = { ...u, entries: u.entries.filter(e => e.role === 'thickness'), correlations: [], total: null, extraNote: BSPLINE_K_NOTE } as Uncertainty;
+    const u = computeUncertainty({ L, x: xu, lb: lbu, ub: ubu, params, thicknessReference: res.thicknessUndetermined, mse: o.mse });
+    if (u) next.uncertainty = { ...u, entries: u.entries.filter(e => e.role === 'thickness'), correlations: [], total: null } as Uncertainty;
     else delete next.uncertainty;
   } catch { delete next.uncertainty; }
+  roughReport(next, rough, o.mse, without.mse, without.x[0]);
   return next;
 }

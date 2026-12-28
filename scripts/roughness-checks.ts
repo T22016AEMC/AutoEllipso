@@ -11,6 +11,8 @@
  * d  Layered against a separately written transfer-matrix calculation (characteristic matrices), difference < 1e-9
  * e  ± includes the thicknesses of the mixed layers; without mixed layers nothing changes (bit for bit)
  * f  manual page: fit with a surface roughness layer, list editing, model file, project state, summary, uniqueness check
+ * h  auto page, default B-spline (all used k nodes free): two dispersive films (Lorentz + UV pole) with 100/0, 100/5, 60/3 nm, three seeds each
+ * i  auto page, default B-spline: Cauchy 100/5, 500/8, 100/0 nm, three seeds each (errors within 2 × ±; 100/0 says 「數據看不出粗糙層」)
  * g  auto page: roughness layer added after the normal fit (Cauchy, B-spline, oscillators, known n/k), KK not supported, off = unchanged, to the manual page
  */
 import { emaEps, bruggeman, bruggemanFull } from '../src/autofit/ema';
@@ -23,11 +25,11 @@ import { Complex } from '../src/optics/complex';
 import { getSiliconOpticalConstants } from '../src/optics/materials';
 import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
 import { contextOf, newManualFit, plain, readManualFit, type MLayer } from '../src/autofit/manualFit';
-import { addLayerAbove, deleteLayer, duplicateLayer, evaluateStack, evaluateStackState, fitStack, freeCount, hasMixed, layersOf, layersToFileText, layersUncertainty, mixedInfoOf, moveLayer, newCauchyLayer, newNkLayer, parseLayersFile, retypeLayer, roughNotes, runManualStep, stateWithLayers, thicknessOf, totalThickness, uncParams, withMixPatch } from '../src/autofit/manualStack';
+import { addLayerAbove, deleteLayer, duplicateLayer, evaluateStack, evaluateStackState, fitStack, freeCount, hasMixed, layersOf, layersToFileText, layersUncertainty, mixedInfoOf, moveLayer, newCauchyLayer, newNkLayer, newOscLayer, parseLayersFile, retypeLayer, roughNotes, runManualStep, stateWithLayers, thicknessOf, totalThickness, uncParams, withMixPatch } from '../src/autofit/manualStack';
 import { nkCsv, summaryText } from '../src/autofit/exports';
 import { runAutofit } from '../src/autofit/target';
 import { layersFromAuto } from '../src/autofit/manualStack';
-import { ROUGH_NO_GAIN_MESSAGE, ROUGH_UNSUPPORTED_MESSAGE } from '../src/autofit/roughness';
+import { ROUGH_AT_ZERO_MESSAGE, ROUGH_NO_GAIN_MESSAGE, ROUGH_UNSUPPORTED_MESSAGE } from '../src/autofit/roughness';
 import { defaultScanRange, uniqTargets, uniquenessScan } from '../src/autofit/uniqueness';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
@@ -317,6 +319,7 @@ if (want('f')) {
     return out;
   };
   const data = sx(5), ctx = contextOf(data, {});
+  const newOscLayerForNote = () => newOscLayer(6);
   const start = (): MLayer[] => [newCauchyLayer({ thickness: { value: 90, min: 1, max: 2000, fit: true }, A: 1.8, B: 0.005 })];
   const off = start(), on = withMixPatch(start(), 'surface', { on: true });
   check('f1 粗糙層預設關閉、打開後起始值 2 nm、範圍 0–50 nm、fit', !off[0].surface?.on && on[0].surface!.on && on[0].surface!.thickness.value === 2 && on[0].surface!.thickness.min === 0 && on[0].surface!.thickness.max === 50 && on[0].surface!.thickness.fit);
@@ -372,6 +375,14 @@ if (want('f')) {
   if (rt) {
     const [lo, hi] = defaultScanRange(rt), r = uniquenessScan(ctx, fit.layers, rt, lo, hi, 7);
     check('f25 唯一性檢查：掃描表面粗糙層可執行、模型沒被改動', r.points.length >= 7 && r.points.every(p => p.ok) && JSON.stringify(fit.layers) === JSON.stringify(plain(fit.layers)), `範圍 ${r.ranges.map(g => `${g.lo.toFixed(2)}～${g.hi.toFixed(2)}`).join('、')} nm`);
+  }
+  // 「數據看不出粗糙層」: on 0, under 0.1 nm, or within its own ±; the oscillator note; an interface layer on 0 does not spoil the total
+  const near = (v: number) => withMixPatch(on, 'surface', { value: v });
+  check('f26 看不出粗糙層：停在 0、< 0.1 nm、≤ 自己的 ±（手動與自動同一條規則）；明顯的粗糙層不寫', roughNotes(near(0), true).atZero && roughNotes(near(0.05), true).atZero && roughNotes(near(0.3), true, 0.4).atZero && !roughNotes(near(0.3), true, 0.1).atZero && !roughNotes(near(5), true, 0.03).atZero && !roughNotes(near(0.05), false).atZero);
+  check('f27 振子模型加粗糙層：加一行「振子類型或個數不合適時…」；Cauchy 不加', !roughNotes(on, true).osc && roughNotes([{ ...newOscLayerForNote(), surface: on[0].surface }], true).osc);
+  {
+    const ic = withMixPatch(on, 0, { on: true }), fi = fitStack(ctx, ic), ui = layersUncertainty(ctx, fi.layers, fi.mse), ie = ui?.entries.find(e => e.mix === 'iface');
+    check('f28 介面層停在 0（真值沒有介面層）：總膜厚照其他層算 ±，不標「停在邊界」', ie?.status === 'bound' && ui?.total?.status === 'ok' && ui.total.pm !== undefined, `介面層 ${ie?.value.toFixed(4)} ${ie?.status}，總膜厚 ${ui?.total?.value.toFixed(3)} ± ${ui?.total?.pm?.toFixed(3)} ${ui?.total?.status}`);
   }
   void pts; void newNkLayer;
 }
@@ -446,6 +457,45 @@ if (want('g')) {
     const ds = r2.stack!.solutions[0].layers.map(l => l.thicknessNm);
     check('g13 兩層（都是已知 n/k）：兩層膜厚與粗糙層回到 60／90／4 nm（0.2 nm 內），± 有粗糙層', Math.abs(ds[0] - 60) < 0.2 && Math.abs(ds[1] - 90) < 0.2 && Math.abs(r2.mixed!.surface!.thicknessNm - 4) < 0.2 && ent(r2, /粗糙/)?.status === 'ok', `${ds.map(v => v.toFixed(3)).join(' / ')}，粗糙層 ${r2.mixed?.surface?.thicknessNm.toFixed(3)}`);
   }
+}
+
+// ───────────────────────── h, i: the auto page's default B-spline with the roughness layer ─────────────────────────
+// Every used k node is free (also in the transparent band), the comparison without roughness is fitted from the same start with the same
+// free parameters. Data: 300–1600 nm every 8 nm, 65/70/75°, σ = 0.001 (2Ψ + σ z, Δ + σ z / sin 2Ψ), three fixed seeds per case.
+if (want('h') || want('i')) {
+  const WL8 = grid(300, 1600, 8), HCEV = 1239.841984;
+  const rngOf = (seed: number) => { let s = seed >>> 0; const u = () => ((s = (s * 1664525 + 1013904223) >>> 0) / 2 ** 32); return () => Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u()); };
+  const fromEps = (re: number, im: number) => { const m = Math.hypot(re, im); return new Complex(Math.sqrt((m + re) / 2), Math.sqrt(Math.max(0, (m - re) / 2))); };
+  const lorentzFilm = (eInf: number, uv: { a: number; e0: number }, lor: { a: number; e0: number; g: number }[]) => (wl: number): Complex => {
+    const E = HCEV / wl; let re = eInf + uv.a / (uv.e0 * uv.e0 - E * E), im = 0;
+    for (const l of lor) { const dr = l.e0 * l.e0 - E * E, di = -l.g * E, den = dr * dr + di * di; re += l.a * l.g * l.e0 * dr / den; im += -l.a * l.g * l.e0 * di / den; }
+    return fromEps(re, im);
+  };
+  const FILM1 = lorentzFilm(2.4, { a: 30, e0: 10 }, [{ a: 1.2, e0: 3.9, g: 0.5 }, { a: 0.5, e0: 2.9, g: 0.4 }]);
+  const FILM2 = lorentzFilm(2.4, { a: 30, e0: 10 }, [{ a: 1.2, e0: 4.0, g: 0.7 }]);
+  const synth = (N: (wl: number) => Complex, d: number, rough: number, seed: number): PsiDeltaPoint[] => {
+    const g = rngOf(seed), rad = Math.PI / 180, out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL8) {
+      const si = getSiliconOpticalConstants(wl), n0 = N(wl), e = emaEps({ re: n0.re * n0.re - n0.im * n0.im, im: 2 * n0.re * n0.im }, { re: 1, im: 0 }), Nr = fromEps(e.re, e.im);
+      const st = [...(rough > 0 ? [{ thicknessNm: rough, N: Nr, name: 'r' }] : []), { thicknessNm: d, N: n0, name: 'f' }];
+      const r = solveEllipsometryTMM(new Complex(1, 0), st, new Complex(si.n, si.k), wl, aoi);
+      const two = 2 * r.psiDeg * rad + 0.001 * g(), dl = ((r.deltaDeg % 360) + 360) % 360 * rad + 0.001 * g() / Math.sin(2 * r.psiDeg * rad);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: two / 2 / rad, deltaDeg: dl / rad });
+    }
+    return out;
+  };
+  const bs = (N: (wl: number) => Complex, tag: string, d: number, rough: number, seed: number) => {
+    const r = runAutofit(synth(N, d, rough, seed), { layers: [{ kind: 'film', model: 'auto', start: 'auto', expectedNm: null, tolPct: null, name: 'film' } as LayerSpec], surfaceRoughness: true });
+    const de = r.uncertainty?.entries.find(e => /^膜厚/.test(e.label)), re = r.uncertainty?.entries.find(e => /粗糙/.test(e.label)), rv = r.mixed?.surface?.thicknessNm ?? NaN;
+    const okD = de?.pm !== undefined && Math.abs(r.thicknessNm - d) <= 2 * de.pm;
+    const okR = re?.pm !== undefined ? Math.abs(rv - rough) <= 2 * re.pm : rough === 0 && Math.abs(rv) < 1e-6;
+    const seen = r.warnings.some(w => w.message === ROUGH_AT_ZERO_MESSAGE), okSeen = rough === 0 ? seen : true;
+    const noteK = !(r.uncertainty?.extraNote ?? '').includes('透明波段的 k');
+    check(`${tag} ${d}/${rough} 種子 ${seed}：膜厚與粗糙層誤差在 ± 的 2 倍內${rough === 0 ? '，寫「數據看不出粗糙層」' : ''}`, okD && okR && okSeen && noteK && !!r.roughFit,
+      `膜厚 ${r.thicknessNm.toFixed(3)}（± ${de?.pm?.toFixed(3)}）粗糙層 ${rv.toFixed(3)}（± ${re?.pm?.toFixed(3)}），MSE ${r.mse.toFixed(3)}／沒有粗糙層 ${r.roughFit?.mseWithout.toFixed(3)}`);
+  };
+  if (want('h')) for (const [name, N, cases] of [['h1', FILM1, [[100, 0], [100, 5], [60, 3]]], ['h2', FILM2, [[100, 5]]]] as const) for (const [d, rough] of cases) for (const seed of [101, 102, 103]) bs(N, name, d, rough, seed);
+  if (want('i')) for (const [d, rough] of [[100, 5], [500, 8], [100, 0]]) for (const seed of [201, 202, 203]) bs(cauchyN(1.9, 0.01), 'i', d, rough, seed);
 }
 
 console.log(failures ? `\n${failures} 項沒過` : '\n全部通過');

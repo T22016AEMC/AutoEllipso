@@ -14,3 +14,10 @@ export const ROUGH_UNSUPPORTED_MESSAGE = '這個模型不支援粗糙層。';
 /** The two MSE are closer than this (relative): the roughness layer hardly helps. */
 export const ROUGH_NO_GAIN_RATIO = 0.1;
 export const ROUGH_NO_GAIN_MESSAGE = '加粗糙層後 MSE 幾乎沒有改善，數據不一定能分辨粗糙層。';
+
+/** The fitted roughness is smaller than this (nm): the data cannot show it. */
+export const ROUGH_SMALL_NM = 0.1;
+/** A roughness layer that is on 0, within its own ± or under ROUGH_SMALL_NM: 「數據看不出粗糙層」 (manual and auto alike). */
+export const roughUnseen = (value: number, pm?: number): boolean => value < ROUGH_SMALL_NM || (pm !== undefined && Number.isFinite(pm) && value <= pm);
+/** With an oscillator model the roughness layer may be making up for a model error. */
+export const ROUGH_OSC_NOTE = '振子類型或個數不合適時，粗糙層可能是在補償模型誤差，請換模型比較。';
