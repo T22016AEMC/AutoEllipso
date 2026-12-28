@@ -5,12 +5,12 @@ import {
   type Ctx, type ManualCandidate, type ManualFitState, type MLayer, type MLayerType, type MModel, type MThickness,
 } from '../autofit/manualFit';
 import {
-  addLayerAbove, deleteLayer, duplicateLayer, ensureLayers, evaluateStack, freeCount, layersBlocked, layersFromAuto, layersOf, layersToFileText, moveLayer, multiAbsorbing, MULTI_ABSORB_HINT,
+  addLayerAbove, deleteLayer, duplicateLayer, ensureLayers, evaluateStack, freeCount, hasMixed, layersBlocked, layersFromAuto, layersOf, layersToFileText, moveLayer, multiAbsorbing, MULTI_ABSORB_HINT, roughNotes, withMixPatch,
   newCauchyLayer, newLayerId, nkRanges, oscLayerOf, parseLayersFile, rangeOfLayers, replaceLayer, restoreOf, retypeLayer, snapshotLayers, stateWithLayers, summarizeStack, thicknessOf,
   totalThickness, withLayers, withParamPatch, withThicknessPatch, type StackEval,
 } from '../autofit/manualStack';
 import type { AutofitResult } from '../autofit/types';
-import { uncThickness, type Uncertainty } from '../autofit/uncertainty';
+import { totalNote, uncIface, uncRough, uncThickness, type Uncertainty } from '../autofit/uncertainty';
 import { pmSuffix, UncertaintyNotes, UncMeaning, UncPoorTag, valueWithPm } from './UncertaintyBits';
 import { useManualFitRun } from '../hooks/useManualFitRun';
 import type { EllipsometryDataPoint, EllipsometryProject } from '../types/ellipsometry';
@@ -19,11 +19,12 @@ import type { AutoNk } from './OpticalConstantsPanel';
 import { VisualizerPanel } from './VisualizerPanel';
 import { ModelEditor, showParam, showThickness } from './ManualModelEditor';
 import { CauchyEditor, NkEditor } from './ManualLayerEditors';
-import { LayerList } from './ManualLayerList';
+import { LayerList, type MixPatch } from './ManualLayerList';
 import { ManualWizard } from './ManualWizard';
 import { UniquenessDialog } from './UniquenessDialog';
 import { useEscClose } from './useEscClose';
 import { editorHandlers } from './manualEditing';
+import { ROUGH_AT_ZERO_MESSAGE as ROUGH_AT_ZERO, ROUGH_LIMIT_MESSAGE as ROUGH_LIMIT } from '../autofit/manualStack';
 
 interface Props {
   project: EllipsometryProject;
@@ -126,6 +127,8 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
     onDuplicate: (i: number) => { try { editLayers('dup', duplicateLayer(cur(), i), true); onSelect(i + 1); } catch (e) { setError((e as Error).message); } },
     onDelete: (i: number) => { try { const next = deleteLayer(cur(), i); editLayers('del', next, true); onSelect(Math.min(selRef.current > i ? selRef.current - 1 : selRef.current, next.length - 1)); } catch (e) { setError((e as Error).message); } },
     onAdd: () => { try { editLayers('add', addLayerAbove(cur(), selRef.current), true); onSelect(selRef.current); } catch (e) { setError((e as Error).message); } },
+    onSurface: (patch: MixPatch) => editLayers(`surface:${Object.keys(patch).join(',')}`, withMixPatch(cur(), 'surface', patch), patch.on !== undefined),
+    onIface: (i: number, patch: MixPatch) => { const l = cur()[i]; if (l) editLayers(`iface:${l.id}:${Object.keys(patch).join(',')}`, withMixPatch(cur(), i, patch), patch.on !== undefined); },
   };
 
   function doUndo() {
@@ -214,7 +217,8 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
 
   const oxide = project.substrate.oxide?.enabled ? `氧化層 ${project.substrate.oxide.thicknessNm} nm（固定）` : '無氧化層';
   const substrateText = `${project.substrate.measured ? `實測基板「${project.substrate.measured.source}」` : 'Si-final'}；${oxide}`;
-  const nFit = layers.reduce((s, l) => s + (l.type === 'osc' ? [...l.model.eps, ...l.model.oscs.flatMap(o => o.params)].filter(p => p.fit).length : l.type === 'cauchy' ? l.params.filter(p => p.fit).length : 0) + (thicknessOf(l).fit ? 1 : 0), 0);
+  const nFit = layers.reduce((s, l, i) => s + (l.type === 'osc' ? [...l.model.eps, ...l.model.oscs.flatMap(o => o.params)].filter(p => p.fit).length : l.type === 'cauchy' ? l.params.filter(p => p.fit).length : 0) + (thicknessOf(l).fit ? 1 : 0)
+    + (i === 0 && l.surface?.on && l.surface.thickness.fit ? 1 : 0) + (l.iface?.on && l.iface.thickness.fit ? 1 : 0), 0);
 
   // ── wizard: builds one layer ──
   const wizardInitial: ManualFitState = useMemo(() => newManualFit(st.settings), [st.settings]);
@@ -229,11 +233,22 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
   const addBlocked = layers.length >= MAX_LAYERS ? `已有 ${MAX_LAYERS} 層，最多 ${MAX_LAYERS} 層；要再加請先刪除一層。` : null;
   const dText = (i: number) => { const e = uncThickness(unc, i), v = thicknessOf(layers[i]).value; return e?.status === 'ok' ? valueWithPm(e, showThickness) : `${showThickness(v)}${e?.status === 'reference' ? '（僅供參考）' : pmSuffix(e) ? `（${pmSuffix(e)}）` : ''}`; };
   const totalText = () => { const t = unc?.total; return t?.status === 'ok' ? valueWithPm({ value: t.value, status: 'ok', pm: t.pm, role: 'thickness' }, showThickness) : `${showThickness(totalThickness(layers))}${t && (t.status === 'bound' || t.status === 'undetermined') ? `（${t.status === 'bound' ? '停在邊界' : '無法判定'}）` : ''}`; };
+  // surface roughness layer and interface layers: listed apart from the layers; the total contains the interface layers and not the roughness layer
+  const mixed = hasMixed(layers), surfaceOn = !!layers[0]?.surface?.on, ifaceOn = layers.some(l => l.iface?.on);
+  const mixText = (e: ReturnType<typeof uncRough>, v: number) => (e?.status === 'ok' ? valueWithPm(e, showThickness) : `${showThickness(v)}${pmSuffix(e) ? `（${pmSuffix(e)}）` : ''}`);
+  const roughText = () => mixText(uncRough(unc), layers[0].surface!.thickness.value);
+  const ifaceText = (i: number) => mixText(uncIface(unc, i), layers[i].iface!.thickness.value);
+  const rNotes = roughNotes(layers, !!st.fitted);
   const metrics = live && layers.length ? (
-    layers.length === 1
-      ? <span data-testid="live-thickness">膜厚 {dText(0)} nm</span>
-      : <span data-testid="live-thickness">{layers.map((l, i) => `第 ${i + 1} 層 ${dText(i)} nm`).join('、')}；總膜厚 {totalText()} nm</span>
+    <>
+      {layers.length === 1 && !ifaceOn
+        ? <span data-testid="live-thickness">膜厚 {dText(0)} nm{surfaceOn ? '（不含粗糙層）' : ''}</span>
+        : <span data-testid="live-thickness">{layers.map((l, i) => `${layers.length > 1 ? `第 ${i + 1} 層 ` : '膜厚 '}${dText(i)} nm`).join('、')}；總膜厚 {totalText()} nm{totalNote(ifaceOn, surfaceOn)}</span>}
+      {surfaceOn && <span data-testid="live-rough">表面粗糙層 {roughText()} nm{rNotes.atZero ? `；${ROUGH_AT_ZERO}` : ''}</span>}
+      {ifaceOn && <span data-testid="live-iface">{layers.map((l, i) => (l.iface?.on ? `${layers.length > 1 ? `第 ${i + 1} 層下方` : ''}介面層 ${ifaceText(i)} nm` : '')).filter(Boolean).join('、')}（厚度計入總膜厚）</span>}
+    </>
   ) : null;
+  void mixed;
 
   return (
     <div className="mp-root" data-testid="manual-panel" aria-label="手動擬合">
@@ -282,6 +297,7 @@ export function ExpertFittingPanel({ project, onChange, disabled = false, autoRe
       {absorbHint && <p role="status" className="mp-alert" data-testid="manual-multiabsorb">{MULTI_ABSORB_HINT}</p>}
       {hasModel && !problem && !calcProblem && nFree === 0 && <p role="status" className="mp-note" data-testid="manual-nofit">{fitBlocked}</p>}
       {unc && <UncertaintyNotes u={unc} testId="manual-unc" compact />}
+      {rNotes.tooThick && <p role="status" className="mp-alert" data-testid="manual-rough-thick">{ROUGH_LIMIT}</p>}
 
       {!hasModel ? (
         <div className="mp-empty" data-testid="manual-empty">

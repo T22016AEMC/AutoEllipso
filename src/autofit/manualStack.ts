@@ -8,18 +8,19 @@
  */
 import { cauchyAbcModel, cauchyModel, DL_LB, DL_UB, EpsModel, nkOfEps, tableModel } from './dispersion';
 import type { Hooks } from './engine';
-import { Layered, type ModelLayer } from './layered';
+import { Layered, type MixSpec, type ModelLayer } from './layered';
 import { boundedLsq } from './lsq';
 import { findPeaksFn } from './peaks';
 import { HC } from './problem';
 import {
-  type Ctx, type Evaluation, type ManualFitState, type ManualInput, type MLayer, type MCauchyLayer, type MNkLayer, type MOscLayer, type MModel, type MParam, type MThickness,
+  type Ctx, type Evaluation, type ManualFitState, type ManualInput, type MLayer, type MCauchyLayer, type MMix, type MNkLayer, type MOscLayer, type MModel, type MParam, type MThickness, newMix,
   MAX_LAYERS, STAGE_IDS, contextOf, epsParams, layoutOf, signature, evaluate, fitFinal, layersProblem, makeOsc, modelOf, modelProblem, newId, oscBounds, pack, plain, resultOf, runManualFitStage, stepOptions, stubBase, summarize, unpack,
 } from './manualFit';
 import { LIMITS } from './engine';
 import { computeUncertainty, type UncParam, type Uncertainty } from './uncertainty';
+import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM } from './roughness';
 import { MODEL_LABEL, isOscModel } from './layerModels';
-import type { AutofitResult, AutofitWarning, LayerFit, LayerSpec, ParamSpec, StackLayerResult, StackSolution } from './types';
+import type { AutofitResult, AutofitWarning, LayerFit, LayerSpec, MixedInfo, MixedThickness, ParamSpec, StackLayerResult, StackSolution } from './types';
 
 export const LAYER_TYPE_LABEL: Record<MLayer['type'], string> = { osc: '振子', cauchy: 'Cauchy', nk: '已知 n/k' };
 export const LAYER_NAME_DEFAULT: Record<MLayer['type'], string> = { osc: '振子層', cauchy: 'Cauchy', nk: '已知 n/k' };
@@ -73,7 +74,55 @@ export function withParamPatch(l: MCauchyLayer, id: string, patch: Partial<Pick<
     }),
   };
 }
-export const totalThickness = (layers: readonly MLayer[]) => layers.reduce((s, l) => s + thicknessOf(l).value, 0);
+/** The total thickness: the layers and the interface layers (the surface roughness layer is not part of it). */
+export const totalThickness = (layers: readonly MLayer[]) => layers.reduce((s, l) => s + thicknessOf(l).value + (l.iface?.on ? l.iface.thickness.value : 0), 0);
+
+// ───────────────────────── surface roughness and interface layers ─────────────────────────
+/** The surface roughness layer stays on top of whatever layer is the top layer: after the list is changed it moves with the top. */
+function keepSurface(from: readonly MLayer[], to: MLayer[]): MLayer[] {
+  const s = from[0]?.surface;
+  return to.map((l, i) => {
+    if (i === 0) return s ? { ...l, surface: s } : l;
+    if (!l.surface) return l;
+    const { surface: _drop, ...rest } = l; void _drop;
+    return rest as MLayer;
+  });
+}
+/** Is any surface roughness or interface layer on? (Then the calculation is the layered one even for a single oscillator layer.) */
+export const hasMixed = (layers: readonly MLayer[]): boolean => layers.some((l, i) => (i === 0 && !!l.surface?.on) || !!l.iface?.on);
+export const surfaceOf = (layers: readonly MLayer[]): MMix => layers[0]?.surface ?? newMix('rough');
+export const ifaceOf = (l: MLayer | undefined): MMix => l?.iface ?? newMix('iface');
+export { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM };
+const atLowerEdge = (t: MThickness) => t.fit && t.max > t.min && Math.abs(t.value - t.min) <= 1e-6 * Math.max(1, Math.abs(t.min));
+/**
+ * What to tell about the surface roughness layer of these layers: too thick for the effective-medium model, or sitting at 0 after a
+ * fit (the data cannot show a roughness layer). `fitted`: the values are the result of a fit (an edit by hand at 0 is not).
+ */
+export function roughNotes(layers: readonly MLayer[], fitted: boolean): { tooThick: boolean; atZero: boolean; messages: string[] } {
+  const s = layers[0]?.surface;
+  const tooThick = !!s?.on && s.thickness.value > ROUGH_LIMIT_NM, atZero = !!s?.on && fitted && atLowerEdge(s.thickness) && s.thickness.min === 0;
+  return { tooThick, atZero, messages: [...(tooThick ? [ROUGH_LIMIT_MESSAGE] : []), ...(atZero ? [ROUGH_AT_ZERO_MESSAGE] : [])] };
+}
+/** The mixed layers of the layers as a result carries them (undefined when none is on). */
+export function mixedInfoOf(layers: readonly MLayer[]): MixedInfo | undefined {
+  if (!hasMixed(layers)) return undefined;
+  const one = (m: MMix | undefined): MixedThickness | null => (m?.on ? { thicknessNm: m.thickness.value, fixed: !m.thickness.fit, lo: m.thickness.fit ? m.thickness.min : m.thickness.value, hi: m.thickness.fit ? m.thickness.max : m.thickness.value } : null);
+  const surface = one(layers[0]?.surface);
+  return { ...(surface ? { surface } : {}), interfaces: layers.map(l => one(l.iface)) };
+}
+
+/** Change the surface roughness layer (`which` = 'surface') or the interface layer below layer `which`: on/off, or its thickness, limits and fit switch (value kept inside the limits). */
+export function withMixPatch(layers: readonly MLayer[], which: 'surface' | number, patch: { on?: boolean } & Partial<MThickness>): MLayer[] {
+  const i = which === 'surface' ? 0 : which, l = layers[i];
+  if (!l) return [...layers];
+  const cur = which === 'surface' ? surfaceOf(layers) : ifaceOf(l), { on, ...tp } = patch;
+  const t = { ...cur.thickness, ...tp };
+  if (!(t.min <= t.max)) { if (tp.min !== undefined) t.max = t.min; else t.min = t.max; }
+  t.min = Math.max(0, t.min);
+  t.value = Math.min(t.max, Math.max(t.min, t.value));
+  const next: MMix = { on: on ?? cur.on, thickness: t };
+  return layers.map((x, k) => (k === i ? (which === 'surface' ? { ...x, surface: next } : { ...x, iface: next }) as MLayer : x));
+}
 
 // ───────────────────────── making layers ─────────────────────────
 export const newLayerId = () => `L${newId()}`;
@@ -102,7 +151,7 @@ export function retypeLayer(l: MLayer, type: MLayer['type'], emax: number): MLay
   const t = thicknessOf(l), keepName = l.name && !Object.values(LAYER_NAME_DEFAULT).includes(l.name) && l.type !== 'nk';
   const name = keepName ? l.name : LAYER_NAME_DEFAULT[type];
   const made = type === 'osc' ? newOscLayer(emax, { name, thickness: t }) : type === 'cauchy' ? newCauchyLayer({ name, thickness: t }) : newNkLayer({ name, thickness: t });
-  return { ...made, id: l.id };
+  return { ...made, id: l.id, ...(l.surface ? { surface: l.surface } : {}), ...(l.iface ? { iface: l.iface } : {}) } as MLayer;
 }
 
 // ───────────────────────── editing the list ─────────────────────────
@@ -110,30 +159,32 @@ export function retypeLayer(l: MLayer, type: MLayer['type'], emax: number): MLay
 export function addLayerAbove(layers: readonly MLayer[], index: number): MLayer[] {
   if (layers.length >= MAX_LAYERS) throw new Error(`最多 ${MAX_LAYERS} 層。`);
   const i = Math.min(Math.max(0, index), layers.length);
-  return [...layers.slice(0, i), newCauchyLayer(), ...layers.slice(i)];
+  return keepSurface(layers, [...layers.slice(0, i), newCauchyLayer(), ...layers.slice(i)]);
 }
 export function moveLayer(layers: readonly MLayer[], index: number, dir: -1 | 1): MLayer[] {
   const j = index + dir;
   if (index < 0 || index >= layers.length || j < 0 || j >= layers.length) return [...layers];
   const out = [...layers]; [out[index], out[j]] = [out[j], out[index]];
-  return out;
+  return keepSurface(layers, out);
 }
 export function duplicateLayer(layers: readonly MLayer[], index: number): MLayer[] {
   if (layers.length >= MAX_LAYERS) throw new Error(`最多 ${MAX_LAYERS} 層。`);
   const l = layers[index]; if (!l) return [...layers];
   const copy = { ...plain(l), id: newLayerId(), name: `${l.name} 複本` } as MLayer;
   if (copy.type === 'osc') copy.model = { ...copy.model, oscs: copy.model.oscs.map(o => ({ ...o, id: newId() })) };
-  return [...layers.slice(0, index + 1), copy, ...layers.slice(index + 1)];
+  return keepSurface(layers, [...layers.slice(0, index + 1), copy, ...layers.slice(index + 1)]);
 }
 export function deleteLayer(layers: readonly MLayer[], index: number): MLayer[] {
   if (layers.length <= 1) throw new Error('至少要有一層。');
-  return layers.filter((_, i) => i !== index);
+  return keepSurface(layers, layers.filter((_, i) => i !== index));
 }
 export const replaceLayer = (layers: readonly MLayer[], index: number, l: MLayer): MLayer[] => layers.map((x, i) => (i === index ? l : x));
 
 // ───────────────────────── the parameter vector ─────────────────────────
 interface Seg { off: number; len: number; kind: 'osc' | 'c2' | 'c3' | 'nk' }
-interface Built { mls: ModelLayer[]; x: number[]; lb: number[]; ub: number[]; segs: Seg[] }
+/** Where the thickness of a mixed layer sits in x (after all layers: the surface roughness layer first, then the interface layers). */
+interface MixSeg { kind: 'surface' | 'iface'; layer: number; idx: number }
+interface Built { mls: ModelLayer[]; x: number[]; lb: number[]; ub: number[]; segs: Seg[]; mix?: MixSpec; mixSegs: MixSeg[] }
 const cauchyTwo = (l: MCauchyLayer) => l.params[2].value === 0 && !l.params[2].fit;
 function build(layers: readonly MLayer[]): Built {
   const mls: ModelLayer[] = [], x: number[] = [], lb: number[] = [], ub: number[] = [], segs: Seg[] = [];
@@ -158,9 +209,29 @@ function build(layers: readonly MLayer[]): Built {
     }
     mls.push({ model, dIdx: off, pOff: off + 1 }); segs.push({ off, len: x.length - off, kind });
   }
-  return { mls, x, lb, ub, segs };
+  // the mixed layers (effective medium): one thickness each
+  const mixSegs: MixSeg[] = [];
+  let surface: number | undefined; const iface: (number | undefined)[] = layers.map(() => undefined);
+  const addMix = (m: MMix | undefined, kind: MixSeg['kind'], layer: number) => {
+    if (!m?.on) return;
+    const t = m.thickness, idx = x.length;
+    x.push(t.value); lb.push(t.fit ? t.min : t.value); ub.push(t.fit ? t.max : t.value);
+    mixSegs.push({ kind, layer, idx });
+    if (kind === 'surface') surface = idx; else iface[layer] = idx;
+  };
+  addMix(layers[0]?.surface, 'surface', 0);
+  layers.forEach((l, i) => addMix(l.iface, 'iface', i));
+  return { mls, x, lb, ub, segs, mixSegs, ...(mixSegs.length ? { mix: { surface, iface } as MixSpec } : {}) };
 }
 function unpackLayers(layers: readonly MLayer[], b: Built, x: ArrayLike<number>): MLayer[] {
+  const out = unpackLayersOnly(layers, b, x);
+  for (const g of b.mixSegs) {
+    const l = out[g.layer], key = g.kind === 'surface' ? 'surface' : 'iface', m = l[key]!;
+    out[g.layer] = { ...l, [key]: { ...m, thickness: { ...m.thickness, value: x[g.idx] } } } as MLayer;
+  }
+  return out;
+}
+function unpackLayersOnly(layers: readonly MLayer[], b: Built, x: ArrayLike<number>): MLayer[] {
   return layers.map((l, i) => {
     const s = b.segs[i], piece = Array.from({ length: s.len }, (_, j) => x[s.off + j]);
     if (l.type === 'osc') return { ...l, model: unpack(l.model, piece) };
@@ -202,12 +273,12 @@ const mainIndex = (layers: readonly MLayer[]) => Math.max(0, layers.findIndex(la
 export interface LayerCurves { n: number[]; k: number[]; eps1: number[]; eps2: number[] }
 /** Evaluation of the layers; the top-level curves are those of the main layer (the first absorbing one, else the first). */
 export interface StackEval extends Evaluation { layers: LayerCurves[] }
-const single = (layers: readonly MLayer[]): MOscLayer | null => (layers.length === 1 && layers[0].type === 'osc' ? layers[0] : null);
+const single = (layers: readonly MLayer[]): MOscLayer | null => (layers.length === 1 && layers[0].type === 'osc' && !hasMixed(layers) ? layers[0] : null);
 
 export function evaluateStack(ctx: Ctx, layers: readonly MLayer[]): StackEval {
   const one = single(layers);
   if (one) { const ev = evaluate(ctx, one.model); return { ...ev, layers: [{ n: ev.n, k: ev.k, eps1: ev.eps1, eps2: ev.eps2 }] }; }
-  const { P } = ctx, b = build(layers), layered = new Layered(P, b.mls), x = Float64Array.from(b.x), r = layered.f(x);
+  const { P } = ctx, b = build(layers), layered = new Layered(P, b.mls, undefined, b.mix), x = Float64Array.from(b.x), r = layered.f(x);
   let S = 0; for (let i = 0; i < r.length; i++) S += r[i] * r[i];
   const nFree = b.lb.filter((v, i) => b.ub[i] > v).length, nw = P.E.length;
   const curves: LayerCurves[] = b.mls.map((ml, i) => {
@@ -226,7 +297,7 @@ export function evaluateStack(ctx: Ctx, layers: readonly MLayer[]): StackEval {
 export function fitStack(ctx: Ctx, layers: readonly MLayer[], hooks: Hooks = {}): { layers: MLayer[]; mse: number; nFree: number } {
   const one = single(layers);
   if (one) { const f = fitFinal(ctx, one.model, hooks); return { layers: [{ ...one, model: f.model }], mse: f.mse, nFree: f.nFree }; }
-  const { P } = ctx, b = build(layers), layered = new Layered(P, b.mls);
+  const { P } = ctx, b = build(layers), layered = new Layered(P, b.mls, undefined, b.mix);
   hooks.onProgress?.({ stage: '擬合量測的 Ψ/Δ', fraction: 0.3 });
   const x0 = b.x.map((v, i) => Math.min(b.ub[i], Math.max(b.lb[i], v)));
   const q = boundedLsq({ f: layered.f, jac: layered.jac }, x0, { lb: b.lb, ub: b.ub, xScale: x0.map(v => Math.max(Math.abs(v), 0.05)), maxNfev: MULTI_MAXNFEV, shouldStop: hooks.shouldStop });
@@ -250,18 +321,21 @@ export function uncParams(layers: readonly MLayer[]): UncParam[] {
       l.params.slice(0, n).forEach(p => out.push({ label: `${sp}${p.id}`, layer: i, role: 'param', id: p.id }));
     }
   });
+  // the mixed layers, in the order of build(): the surface roughness layer, then the interface layers
+  if (layers[0]?.surface?.on) out.push({ label: '表面粗糙層', layer: 0, role: 'thickness', mix: 'rough' });
+  layers.forEach((l, i) => { if (l.iface?.on) out.push({ label: layers.length > 1 ? `第 ${i + 1} 層下方介面層` : '介面層', layer: i, role: 'thickness', mix: 'iface' }); });
   return out;
 }
 /** MSE of the layers as they are, counted with `nFree` free parameters (a scan that holds one parameter fixed keeps the count of the model it started from, so its points compare). */
 export function stackMseWith(ctx: Ctx, layers: readonly MLayer[], nFree: number): number {
-  const b = build(layers), L = new Layered(ctx.P, b.mls), r = L.f(Float64Array.from(b.x));
+  const b = build(layers), L = new Layered(ctx.P, b.mls, undefined, b.mix), r = L.f(Float64Array.from(b.x));
   let S = 0; for (let i = 0; i < r.length; i++) S += r[i] * r[i];
   return Number.isFinite(S) ? L.mse(S, nFree) : Infinity;
 }
 /** ± of the layers at their current values (call it right after a fit). Null when it cannot be calculated; never throws. */
 export function layersUncertainty(ctx: Ctx, layers: readonly MLayer[], mse?: number): Uncertainty | null {
   try {
-    const b = build(layers), L = new Layered(ctx.P, b.mls), params = uncParams(layers);
+    const b = build(layers), L = new Layered(ctx.P, b.mls, undefined, b.mix), params = uncParams(layers);
     if (params.length !== b.x.length) return null;
     return computeUncertainty({ L, x: b.x, lb: b.lb, ub: b.ub, params, thicknessReference: multiAbsorbing(layers), mse });
   } catch { return null; }
@@ -339,6 +413,7 @@ export function resultOfStack(ctx: Ctx, baseIn: AutofitResult | null, layers: re
   const warnings: AutofitWarning[] = base.warnings.filter(w => w.code === 'transparent' || w.code === 'thickness');
   if (ev.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${ev.mse.toFixed(1)}），結果不可直接使用。` });
   if (ev.minEps2 < -1e-10) warnings.push({ code: 'peak', message: `ε2 在某些波長是負的（最小 ${ev.minEps2.toFixed(3)}），這不是物理的吸收（自由修正項或振子設定造成）。` });
+  for (const m of roughNotes(layers, true).messages) warnings.push({ code: 'roughness', message: m });
   const notes = [...base.notes];
   layers.forEach((l, i) => { if (l.type === 'cauchy' && !cauchyTwo(l)) notes.push(`${layers.length > 1 ? `第 ${i + 1} 層 ` : ''}Cauchy C = ${l.params[2].value.toPrecision(5)}${l.params[2].fit ? '（擬合）' : '（固定）'}`); });
   const sol: StackSolution = { mse: ev.mse, layers: out, points: ev.points, peaks };
@@ -346,7 +421,7 @@ export function resultOfStack(ctx: Ctx, baseIn: AutofitResult | null, layers: re
     ...base, model: 'stack', thicknessNm: mt.value, thicknessFixed: !mt.fit, thicknessUndetermined: false, mse: ev.mse, wavelengthNm: ev.wavelengthNm, n: ev.layers[mi].n, k: ev.layers[mi].k, peaks, spline: undefined,
     points: ev.points, candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0, warnings, notes, genosc: undefined, layerFits: undefined, scan: undefined,
     stack: { solutions: [sol], nonUnique: false, thicknessCompensation: multiAbsorbing(layers) || undefined, endPoints: [{ mse: ev.mse, thicknessNm: out.map(l => l.thicknessNm) }], mainLayer: mi },
-    thicknessRange: null, options: { ...ctx.opt, layers: layerSpecsOf(layers) },
+    thicknessRange: null, options: { ...ctx.opt, layers: layerSpecsOf(layers) }, ...(hasMixed(layers) ? { mixed: mixedInfoOf(layers) } : { mixed: undefined }),
   };
   void onBound;
   return res;

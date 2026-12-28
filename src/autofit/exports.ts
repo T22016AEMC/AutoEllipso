@@ -1,6 +1,7 @@
 /** Downloads of an auto-fit result: n/k, Ψ/Δ measured vs model, SEA E-FIT-NK, summary. */
 import { g15 } from '../semilab/exportSea';
-import { uncertaintyLines } from './uncertainty';
+import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
+import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM } from './roughness';
 import { MODEL_LABEL } from './layerModels';
 import { HC } from './problem';
 import { splineAt } from './spline';
@@ -90,6 +91,30 @@ export function efitNkCsv(r: AutofitResult): string {
   return out;
 }
 
+/** The structure line with the surface roughness layer and the interface layers (as they are in the stack). Without them: the layers only. */
+function structureOf(names: string[], mixed: AutofitResult['mixed']): string {
+  const out: string[] = [];
+  if (mixed?.surface) out.push('表面粗糙層（EMA：最上層材料＋50% 空氣）');
+  names.forEach((n, i) => { out.push(n); if (mixed?.interfaces[i]) out.push('介面層（EMA：上下兩種材料各 50%）'); });
+  return out.join(' / ');
+}
+/** The thickness of the mixed layers, apart from the layers'. */
+function mixedLines(r: AutofitResult): string[] {
+  const m = r.mixed, L: string[] = [];
+  if (!m) return L;
+  const u = r.uncertainty && !r.uncertainty.unavailable ? r.uncertainty : null;
+  const txt = (t: { thicknessNm: number; fixed: boolean }, e: { value: number; status: UncStatus; pm?: number; role: 'thickness' | 'param' } | undefined) =>
+    `${e?.status === 'ok' && e.pm !== undefined ? entryText(e, v => v.toFixed(3)) : `${t.thicknessNm.toFixed(3)}${e && statusText(e.status) ? `（${statusText(e.status)}）` : ''}`} nm${t.fixed ? '（固定）' : ''}`;
+  if (m.surface) {
+    L.push(`表面粗糙層：${txt(m.surface, uncRough(u))}（最上層材料與 50% 空氣的 Bruggeman EMA，只擬合厚度）；各層膜厚與總膜厚不含粗糙層`);
+    if (m.surface.thicknessNm > ROUGH_LIMIT_NM) L.push(`※ ${ROUGH_LIMIT_MESSAGE}`);
+    const atZero = !m.surface.fixed && m.surface.hi > m.surface.lo && m.surface.lo === 0 && Math.abs(m.surface.thicknessNm - m.surface.lo) <= 1e-6;
+    if (atZero) L.push(`※ ${ROUGH_AT_ZERO_MESSAGE}`);
+  }
+  m.interfaces.forEach((t, i) => { if (t) L.push(`${m.interfaces.length > 1 ? `第 ${i + 1} 層下方` : ''}介面層：${txt(t, uncIface(u, i))}（上下兩種材料各 50% 的 Bruggeman EMA；厚度計入總膜厚）`); });
+  return L;
+}
+
 /** Summary of a result; multi-layer: `sol` is the solution shown (default the best), all candidates are listed. */
 export function summaryText(r: AutofitResult, source: { fileName: string; site?: string; measuredAt?: string | null; pick?: { nm: number; scan: ThicknessScan } | null }, sol = 0): string {
   const o = r.options, L: string[] = [];
@@ -99,7 +124,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   L.push(`檔案：${source.fileName}${source.site && source.site !== source.fileName ? `（${source.site}）` : ''}`);
   if (source.measuredAt) L.push(`量測時間：${source.measuredAt}`);
   const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${MODEL_LABEL[l.model]}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
-  L.push(`結構：空氣 / ${layers.map(lname).join(' / ')} / ${o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : ''}${o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
+  L.push(`結構：空氣 / ${structureOf(layers.map(lname), r.mixed)} / ${o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : ''}${o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
   const model = r.model ?? 'bspline';
   L.push(`目標模型：${model === 'stack' && r.stack && r.stack.solutions[0].layers.length === 1 ? '單層（依該層的模型）' : TARGET_TEXT[model]}${r.genosc ? `（${OSC_TEXT[r.genosc.kind]}，${r.genosc.count} 個振子，${r.genosc.auto ? '自動個數' : '使用者指定個數'}）` : ''}${r.cauchyRangeNm ? `；擬合波長 ${r.cauchyRangeNm[0].toFixed(1)}–${r.cauchyRangeNm[1].toFixed(1)} nm（透明波段）` : ''}`);
   L.push(`層設定（由上到下）：${layers.map((l, i) => `第 ${i + 1} 層 ${lname(l)}：${layerSetText(l)}${l.kind === 'cauchy' && l.cauchy ? `，A ${l.cauchy.A}、B ${l.cauchy.B}${l.cauchy.fitIndex ? '（擬合，A 限 ± 0.2）' : '（固定）'}` : ''}`).join('；')}`);
@@ -125,6 +150,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(r.thicknessUndetermined && r.scan ? `膜厚：${UNDETERMINED_BY_SPECTRUM}（目前採用 ${r.thicknessNm.toFixed(2)} nm，是掃描中 MSE 最低的；僅供參考）${rangeText}` : r.thicknessUndetermined ? `膜厚：無法唯一決定，僅供參考（數值 ${r.thicknessNm.toFixed(2)} nm 僅供參考）${rangeText}` : `膜厚：${r.thicknessNm.toFixed(2)} nm${r.thicknessFixed ? '（使用者固定）' : ''}${rangeText}`);
     L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
   }
+  if (r.mixed) L.push(...mixedLines(r));
   if (r.uncertainty && sol === 0) L.push(...uncertaintyLines(r.uncertainty, i => `第 ${i + 1} 層`));
   // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
   const scanLines = (s: ThicknessScan) => {

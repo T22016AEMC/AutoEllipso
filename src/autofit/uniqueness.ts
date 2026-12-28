@@ -43,7 +43,11 @@ export interface UniqResult {
 }
 
 type Slot = MParam | MThickness;
+/** The identity of a parameter of the model (the same for the same parameter in every copy of the layers). */
+const keyOfParam = (p: UncParam) => `${p.layer}|${p.role}|${p.id ?? ''}${p.mix ? `|${p.mix}` : ''}`;
 function slotOf(l: MLayer, p: UncParam): Slot | null {
+  if (p.mix === 'rough') return l.surface?.thickness ?? null;    // the surface roughness layer is kept on layer 0
+  if (p.mix === 'iface') return l.iface?.thickness ?? null;
   if (p.role === 'thickness') return thicknessOf(l);
   const id = p.id ?? '';
   if (l.type === 'osc') {
@@ -62,7 +66,7 @@ export function uniqTargets(layers: readonly MLayer[]): UniqTarget[] {
   for (const p of uncParams(layers)) {
     const s = slotOf(layers[p.layer], p);
     if (!s || !s.fit || !(s.max > s.min)) continue;
-    out.push({ key: `${p.layer}|${p.role}|${p.id ?? ''}`, label: p.label, layer: p.layer, role: p.role === 'thickness' ? 'thickness' : 'param', id: p.id, value: s.value, min: s.min, max: s.max });
+    out.push({ key: keyOfParam(p), label: p.label, layer: p.layer, role: p.role === 'thickness' ? 'thickness' : 'param', id: p.id, value: s.value, min: s.min, max: s.max });
   }
   // the thicknesses first (the parameter the question is usually about), the rest as they come
   return [...out.filter(t => t.role === 'thickness'), ...out.filter(t => t.role !== 'thickness')];
@@ -137,7 +141,7 @@ export interface UniqHooks { onProgress?: (p: { stage: string; fraction: number 
 export function uniquenessScan(ctx: Ctx, layers: readonly MLayer[], target: UniqTarget, lo: number, hi: number, n: number, hooks: UniqHooks = {}): UniqResult {
   const t0 = Date.now();
   const base = clone(layers as MLayer[]), nRef = freeCount(base);
-  const up = uncParams(base).find(p => `${p.layer}|${p.role}|${p.id ?? ''}` === target.key);
+  const up = uncParams(base).find(p => keyOfParam(p) === target.key);
   if (!up) throw new Error('找不到要掃描的參數。');
   const cur = slotOf(base[up.layer], up)!.value;
   const values = scanValues(lo, hi, n, cur);
@@ -160,7 +164,7 @@ export function uniquenessScan(ctx: Ctx, layers: readonly MLayer[], target: Uniq
   const others = (ls: MLayer[]): UniqOther[] => {
     const out: UniqOther[] = [];
     for (const p of uncParams(ls)) {
-      if (`${p.layer}|${p.role}|${p.id ?? ''}` === target.key) continue;
+      if (keyOfParam(p) === target.key) continue;
       const s = slotOf(ls[p.layer], p);
       if (s && s.fit && s.max > s.min) out.push({ label: p.label, value: s.value });
     }

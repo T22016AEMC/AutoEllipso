@@ -56,9 +56,19 @@ export interface MModel {
 export interface MThickness { value: number; min: number; max: number; fit: boolean }
 /** The manual model is 1–3 layers, top → bottom; each layer is an oscillator table, a Cauchy (A, B, C) or a known n/k table. */
 export const MAX_LAYERS = 3;
-export interface MOscLayer { id: string; name: string; type: 'osc'; model: MModel }
-export interface MCauchyLayer { id: string; name: string; type: 'cauchy'; thickness: MThickness; /** A, B, C (C is fixed at 0 unless the user releases it). */ params: MParam[] }
-export interface MNkLayer { id: string; name: string; type: 'nk'; thickness: MThickness; nk: { name: string; wavelengthNm: number[]; n: number[]; k: number[] } }
+/**
+ * A mixed layer (effective medium, ema.ts): the surface roughness layer or an interface layer. Its ε comes from its two neighbours;
+ * its only parameter is the thickness. Off by default; a layer without these fields (an old model file or project) has none.
+ */
+export interface MMix { on: boolean; thickness: MThickness }
+/** `surface` (only meaningful on the top layer, whichever layer that is): the roughness layer above it. `iface`: the interface layer below this layer. */
+export interface MMixFields { surface?: MMix; iface?: MMix }
+export const MIX_START = { rough: 2, iface: 1 } as const;
+export const MIX_MAX_NM = 50;
+export const newMix = (kind: 'rough' | 'iface'): MMix => ({ on: false, thickness: { value: MIX_START[kind], min: 0, max: MIX_MAX_NM, fit: true } });
+export interface MOscLayer extends MMixFields { id: string; name: string; type: 'osc'; model: MModel }
+export interface MCauchyLayer extends MMixFields { id: string; name: string; type: 'cauchy'; thickness: MThickness; /** A, B, C (C is fixed at 0 unless the user releases it). */ params: MParam[] }
+export interface MNkLayer extends MMixFields { id: string; name: string; type: 'nk'; thickness: MThickness; nk: { name: string; wavelengthNm: number[]; n: number[]; k: number[] } }
 export type MLayer = MOscLayer | MCauchyLayer | MNkLayer;
 export type MLayerType = MLayer['type'];
 
@@ -679,11 +689,14 @@ export function modelProblem(m: unknown): string | null {
   return null;
 }
 const validThickness = (t: unknown) => { const q = t as MThickness | undefined; return !!q && isNum(q.value) && isNum(q.min) && isNum(q.max) && q.min <= q.max && typeof q.fit === 'boolean'; };
+/** A saved mixed layer: absent is fine (an old file), present it must be complete. */
+const validMix = (m: unknown) => m === undefined || (!!m && typeof (m as MMix).on === 'boolean' && validThickness((m as MMix).thickness) && (m as MMix).thickness.min >= 0);
 /** Why saved layers cannot be used (null = fine). */
 export function layersProblem(ls: unknown): string | null {
   if (!Array.isArray(ls) || ls.length < 1 || ls.length > MAX_LAYERS) return `層數要是 1–${MAX_LAYERS}`;
   for (const l of ls as MLayer[]) {
     if (!l || typeof l !== 'object' || typeof l.id !== 'string' || typeof l.name !== 'string') return '層的格式不對';
+    if (!validMix(l.surface) || !validMix(l.iface)) return '表面粗糙層或介面層的格式不對';
     if (l.type === 'osc') { const why = modelProblem(l.model); if (why) return `振子層：${why}`; }
     else if (l.type === 'cauchy') {
       if (!validThickness(l.thickness)) return 'Cauchy 層的膜厚格式不對';

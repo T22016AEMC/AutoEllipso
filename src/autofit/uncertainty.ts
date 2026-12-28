@@ -319,7 +319,7 @@ export function uncertaintyLines(u: Uncertainty, layerLabel: (i: number) => stri
   const multi = new Set(u.entries.map(e => e.layer)).size > 1;
   for (const e of u.entries) {
     if (e.status === 'fixed') continue;
-    out.push(`  ${multi ? `${layerLabel(e.layer)} ` : ''}${e.label}：${e.status === 'reference' ? `${e.value.toFixed(3)}（僅供參考，不列 ±）` : entryText(e, e.role === 'thickness' ? v => v.toFixed(3) : plain)}${u.poorFit && e.status === 'ok' ? `（${POOR_NOTE}）` : ''}`);
+    out.push(`  ${multi && !e.mix ? `${layerLabel(e.layer)} ` : ''}${e.label}：${e.status === 'reference' ? `${e.value.toFixed(3)}（僅供參考，不列 ±）` : entryText(e, e.role === 'thickness' ? v => v.toFixed(3) : plain)}${u.poorFit && e.status === 'ok' ? `（${POOR_NOTE}）` : ''}`);
   }
   const rough = u.entries.some(e => e.mix === 'rough');
   if (u.total) out.push(`  總膜厚${totalNote(!!u.total.withInterface, rough)}：${u.total.status === 'ok' && u.total.pm !== undefined ? formatPm(u.total.value, u.total.pm, true) : `${u.total.value.toFixed(3)}（${u.total.status === 'bound' ? '停在邊界' : u.total.status === 'reference' ? '僅供參考，不列 ±' : '無法判定'}）`} nm`);

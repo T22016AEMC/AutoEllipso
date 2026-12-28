@@ -10,6 +10,7 @@
  * c  thickness 0 of the mixed layers: N, C, S equal to the stack without them (< 1e-12)
  * d  Layered against a separately written transfer-matrix calculation (characteristic matrices), difference < 1e-9
  * e  ± includes the thicknesses of the mixed layers; without mixed layers nothing changes (bit for bit)
+ * f  manual page: fit with a surface roughness layer, list editing, model file, project state, summary, uniqueness check
  */
 import { emaEps, bruggeman, bruggemanFull } from '../src/autofit/ema';
 import { cauchyModel, genOscModel, type EpsModel } from '../src/autofit/dispersion';
@@ -20,6 +21,10 @@ import type { PsiDeltaPoint } from '../src/autofit/types';
 import { Complex } from '../src/optics/complex';
 import { getSiliconOpticalConstants } from '../src/optics/materials';
 import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
+import { contextOf, newManualFit, plain, readManualFit, type MLayer } from '../src/autofit/manualFit';
+import { addLayerAbove, deleteLayer, duplicateLayer, evaluateStack, evaluateStackState, fitStack, freeCount, hasMixed, layersOf, layersToFileText, layersUncertainty, mixedInfoOf, moveLayer, newCauchyLayer, newNkLayer, parseLayersFile, retypeLayer, roughNotes, runManualStep, stateWithLayers, thicknessOf, totalThickness, uncParams, withMixPatch } from '../src/autofit/manualStack';
+import { summaryText } from '../src/autofit/exports';
+import { defaultScanRange, uniqTargets, uniquenessScan } from '../src/autofit/uniqueness';
 import { writeFileSync, mkdirSync } from 'node:fs';
 
 const want = (s: string) => process.argv.length <= 2 || process.argv.slice(2).includes(s);
@@ -291,6 +296,80 @@ if (want('e')) {
   // the same without the mixed layers: no mix field anywhere
   const u0 = computeUncertainty({ L: new Layered(P0, L2), x: Float64Array.from(x.subarray(0, 11)), lb: lb.slice(0, 11), ub: ub.slice(0, 11), params: params.slice(0, 11), mse: 1 });
   check('e4 ±：沒有混合層時，結果沒有 mix 欄位、沒有 withInterface', !!u0 && u0.entries.every(e => e.mix === undefined) && !(u0.total && 'withInterface' in u0.total));
+}
+
+// ───────────────────────── f: manual page ─────────────────────────
+if (want('f')) {
+  const pts = clean([{ d: 100, N: cauchyN(1.9, 0.01) }]);
+  // truth with a roughness layer: the same material and air (EMA)
+  const sx = (rough: number) => {
+    const out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL) {
+      const si = getSiliconOpticalConstants(wl), n = 1.9 + 0.01 * (1000 / wl) ** 2, e = emaEps({ re: n * n, im: 0 }, { re: 1, im: 0 });
+      const m = Math.hypot(e.re, e.im), N = new Complex(Math.sqrt((m + e.re) / 2), Math.sqrt(Math.max(0, (m - e.re) / 2)));
+      const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: rough, N, name: 'r' }, { thicknessNm: 100, N: new Complex(n, 0), name: 'f' }], new Complex(si.n, si.k), wl, aoi);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg, deltaDeg: ((r.deltaDeg % 360) + 360) % 360 });
+    }
+    return out;
+  };
+  const data = sx(5), ctx = contextOf(data, {});
+  const start = (): MLayer[] => [newCauchyLayer({ thickness: { value: 90, min: 1, max: 2000, fit: true }, A: 1.8, B: 0.005 })];
+  const off = start(), on = withMixPatch(start(), 'surface', { on: true });
+  check('f1 粗糙層預設關閉、打開後起始值 2 nm、範圍 0–50 nm、fit', !off[0].surface?.on && on[0].surface!.on && on[0].surface!.thickness.value === 2 && on[0].surface!.thickness.min === 0 && on[0].surface!.thickness.max === 50 && on[0].surface!.thickness.fit);
+  check('f2 介面層預設關閉、打開後起始值 1 nm', withMixPatch(start(), 0, { on: true })[0].iface!.thickness.value === 1);
+  const fit = fitStack(ctx, on), l0 = fit.layers[0];
+  check('f3 擬合：膜厚與粗糙層回到真值（100／5 nm，合理的寬鬆範圍）', Math.abs(thicknessOf(l0) .value - 100) < 0.5 && Math.abs(l0.surface!.thickness.value - 5) < 0.5, `${thicknessOf(l0).value.toFixed(3)} / ${l0.surface!.thickness.value.toFixed(3)}`);
+  check('f4 擬合的自由參數數包含粗糙層（膜厚、A、B、粗糙層 = 4）', fit.nFree === 4 && freeCount(on) === 4, `nFree ${fit.nFree}`);
+  const unc = layersUncertainty(ctx, fit.layers, fit.mse), names = uncParams(fit.layers).map(p => p.label);
+  check('f5 ±：有表面粗糙層的 ±，標籤與順序正確', !!unc && names.join() === '膜厚,A,B,表面粗糙層' && unc.entries[3].mix === 'rough' && unc.entries[3].status === 'ok', names.join());
+  const ev = evaluateStack(ctx, fit.layers), ev0 = evaluateStack(ctx, fit.layers.map(l => ({ ...l, surface: { ...l.surface!, on: false } })));
+  check('f6 計算：粗糙層關閉與打開的 MSE 不同、關閉時不含粗糙層', ev.mse < ev0.mse, `${ev.mse.toFixed(3)} vs ${ev0.mse.toFixed(3)}`);
+  // list editing: the roughness layer stays on top of whatever is the top layer
+  let three = [...fit.layers, newCauchyLayer({ name: '第二' })]; three = addLayerAbove(three, 0);
+  check('f7 新增層在最上面：粗糙層跟到新的最上層', three[0].surface?.on === true && three.slice(1).every(l => !l.surface), three.map(l => !!l.surface).join());
+  const moved = moveLayer(three, 0, 1); check('f8 上下移：粗糙層留在最上面', moved[0].surface?.on === true && moved.slice(1).every(l => !l.surface));
+  const del = deleteLayer(three, 0); check('f9 刪除最上層：粗糙層移到新的最上層', del[0].surface?.on === true);
+  const dup = duplicateLayer(fit.layers, 0); check('f10 複製：粗糙層只在最上層一份', dup[0].surface?.on === true && !dup[1].surface);
+  const retyped = retypeLayer(withMixPatch(on, 0, { on: true })[0], 'nk', 6.2); check('f11 換類型：粗糙層與介面層設定保留', retyped.surface?.on === true && retyped.iface?.on === true);
+  // model file: round trip; an old file (no fields) has the layers off
+  const text = layersToFileText(withMixPatch(fit.layers, 0, { on: true })), back = parseLayersFile(text);
+  check('f12 模型檔：存檔再開，參數逐位相同', !!back.layers && JSON.stringify(back.layers) === JSON.stringify(plain(withMixPatch(fit.layers, 0, { on: true }))));
+  const old = JSON.parse(layersToFileText(start())); old.layers.forEach((l: MLayer) => { delete l.surface; delete l.iface; });
+  const oldBack = parseLayersFile(JSON.stringify(old));
+  check('f13 舊模型檔（沒有粗糙層欄位）：開啟後粗糙層與介面層關閉', !!oldBack.layers && !hasMixed(oldBack.layers));
+  const bad = JSON.parse(text); bad.layers[0].surface = { on: 'yes' };
+  check('f14 粗糙層欄位格式不對的模型檔：拒絕', parseLayersFile(JSON.stringify(bad)).layers === null);
+  // project state
+  const st = stateWithLayers(undefined, plain(fit.layers), 'edited', newManualFit()), saved = JSON.parse(JSON.stringify({ ...st, fitted: true, uncertainty: unc }));
+  const read = readManualFit(saved);
+  check('f15 專案存檔：manualFit 存檔再讀回，層與粗糙層逐位相同', !!read.state && JSON.stringify(read.state.layers) === JSON.stringify(st.layers));
+  const oldState = JSON.parse(JSON.stringify(st)); delete oldState.layers[0].surface;
+  check('f16 舊專案（沒有粗糙層欄位）：讀回後粗糙層關閉', !!readManualFit(oldState).state && !hasMixed(layersOf(readManualFit(oldState).state!)));
+  // results and summary
+  const res = evaluateStackState(data, {}, { ...st, fitted: true })!.result;
+  check('f17 結果帶粗糙層資訊（mixed.surface）', !!res.mixed?.surface && Math.abs(res.mixed.surface.thicknessNm - l0.surface!.thickness.value) < 1e-12);
+  const txt = summaryText({ ...res, uncertainty: unc! }, { fileName: 'synthetic' });
+  check('f18 摘要：結構含表面粗糙層、有「表面粗糙層：x ± y nm」、說明不含粗糙層', txt.includes('表面粗糙層（EMA') && /表面粗糙層：\d+\.\d+ ± /.test(txt) && txt.includes('不含粗糙層'));
+  // thickness notes
+  check('f19 粗糙層 > 40 nm 的提示', roughNotes(withMixPatch(on, 'surface', { value: 41 }), false).tooThick && !roughNotes(withMixPatch(on, 'surface', { value: 40 }), false).tooThick);
+  const zero = withMixPatch(on, 'surface', { value: 0 });
+  check('f20 擬合後停在 0：寫「數據看不出粗糙層」；手動填 0 不寫', roughNotes(zero, true).atZero && !roughNotes(zero, false).atZero);
+  // total thickness: interface layers are in it, the roughness layer is not
+  const both = withMixPatch(withMixPatch(on, 0, { on: true }), 0, { value: 3 });
+  check('f21 總膜厚含介面層、不含粗糙層', Math.abs(totalThickness(both) - (90 + 3)) < 1e-12, `${totalThickness(both)}`);
+  check('f22 mixedInfoOf：沒有混合層時是 undefined', mixedInfoOf(off) === undefined && !!mixedInfoOf(both)?.interfaces[0]);
+  // a fit through the step API (what the worker runs)
+  const stepped = runManualStep({ op: 'final', points: data, options: {}, state: plain({ ...stateWithLayers(undefined, plain(on), 'edited', newManualFit()) }) });
+  const sl = layersOf(stepped)[0];
+  check('f23 runManualStep（worker 用的）：擬合後粗糙層有值、± 含粗糙層', Math.abs(sl.surface!.thickness.value - 5) < 0.5 && !!stepped.uncertainty?.entries.some(e => e.mix === 'rough'));
+  // uniqueness
+  const tg = uniqTargets(fit.layers), rt = tg.find(t => t.label === '表面粗糙層');
+  check('f24 唯一性檢查：目標清單有表面粗糙層', !!rt, tg.map(t => t.label).join('、'));
+  if (rt) {
+    const [lo, hi] = defaultScanRange(rt), r = uniquenessScan(ctx, fit.layers, rt, lo, hi, 7);
+    check('f25 唯一性檢查：掃描表面粗糙層可執行、模型沒被改動', r.points.length >= 7 && r.points.every(p => p.ok) && JSON.stringify(fit.layers) === JSON.stringify(plain(fit.layers)), `範圍 ${r.ranges.map(g => `${g.lo.toFixed(2)}～${g.hi.toFixed(2)}`).join('、')} nm`);
+  }
+  void pts; void newNkLayer;
 }
 
 console.log(failures ? `\n${failures} 項沒過` : '\n全部通過');

@@ -88,7 +88,7 @@ export const DEFAULT_OPTIONS: AutofitOptions = {
   fitAoiShift: false, thicknessMinNm: 20, thicknessMaxNm: 2000, oxideNm: 0, substrate: { kind: 'si' }, fixedThicknessNm: null,
 };
 
-export type WarningCode = 'thickness' | 'kk' | 'jump' | 'mse' | 'transparent' | 'range' | 'bound' | 'peak' | 'nonunique';
+export type WarningCode = 'thickness' | 'kk' | 'jump' | 'mse' | 'transparent' | 'range' | 'bound' | 'peak' | 'nonunique' | 'roughness';
 export interface AutofitWarning { code: WarningCode; message: string; detail?: string }
 
 export interface Peak { wavelengthNm: number; k: number }
@@ -140,9 +140,16 @@ export interface AutofitResult {
   fullBandAbsorbing?: boolean;
   /** ± (90 % confidence interval) of the fitted parameters, calculated after the fit (uncertainty.ts). Absent in results from before it existed. */
   uncertainty?: Uncertainty;
+  /** Surface roughness layer and interface layers (effective medium) of this result, when any is on. Absent: none. */
+  mixed?: MixedInfo;
   /** B-spline with KK on: every node spacing tried. */
   kkSpline?: { tried: { nodeSpacingEv: number; mse: number; thicknessNm: number }[]; chosenEv: number; userSpacing: boolean; plain: { thicknessNm: number; mse: number } };
 }
+
+/** The thickness of a mixed layer (surface roughness or interface layer) in a result. */
+export interface MixedThickness { thicknessNm: number; fixed: boolean; lo: number; hi: number }
+/** `surface`: the roughness layer on top of the first layer; `interfaces[i]`: the interface layer below layer i (null: none). */
+export interface MixedInfo { surface?: MixedThickness; interfaces: (MixedThickness | null)[] }
 
 /** Thickness scan of a film that absorbs over the whole range (absorbScan.ts). */
 export interface ThicknessScan {

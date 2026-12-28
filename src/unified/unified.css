@@ -200,6 +200,11 @@
 .mm-name { width: 130px; min-height: 24px; padding: 1px 6px; border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); font: inherit; font-size: 12px; }
 .mm-layers .mm-add { gap: 10px; }
 .mm-substraterow td { color: var(--text-muted); }
+.mm-layertable tbody tr.mm-mixrow { cursor: default; }
+.mm-layertable tr.mm-mixrow td { background: #f8fafc; }
+.mm-mixlabel { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; font-size: 12px; }
+.mm-mixlabel input { margin: 0; }
+.mm-ifacebtn { white-space: nowrap; margin-left: 6px; }
 .mw-sub { display: block; font-size: 12.5px; color: var(--text-muted); margin-top: 2px; }
 .mm-select { min-height: 26px; padding: 1px 4px; border: 1px solid var(--input-border); border-radius: 6px; background: #fff; color: var(--text); font: inherit; font-size: 12px; }
 .mm-freesum { color: var(--text-muted); }
