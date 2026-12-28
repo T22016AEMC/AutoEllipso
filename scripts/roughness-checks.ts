@@ -1,0 +1,297 @@
+/**
+ * Checks of the effective-medium layers (surface roughness and interface layers): src/autofit/ema.ts and the mixed layers of
+ * src/autofit/layered.ts. Synthetic data only.
+ *
+ *   npx tsx scripts/roughness-checks.ts [a b c d e]       (default: all)
+ *
+ * a  Bruggeman root choice: 100 000 random materials (n 0.05–6, k 0–9) against the root followed continuously from fa = 1 to fa = 0.5
+ *    (surface roughness: material + air, expected 0 differences; two materials: fraction of differences < 0.01 %, the cases are listed)
+ * b  analytic derivatives of ε with respect to εa, εb and the Jacobian of Layered (surface + interface layers) against central differences, relative error < 1e-4
+ * c  thickness 0 of the mixed layers: N, C, S equal to the stack without them (< 1e-12)
+ * d  Layered against a separately written transfer-matrix calculation (characteristic matrices), difference < 1e-9
+ * e  ± includes the thicknesses of the mixed layers; without mixed layers nothing changes (bit for bit)
+ */
+import { emaEps, bruggeman, bruggemanFull } from '../src/autofit/ema';
+import { cauchyModel, genOscModel, type EpsModel } from '../src/autofit/dispersion';
+import { Layered, type MixSpec, type ModelLayer } from '../src/autofit/layered';
+import { Problem } from '../src/autofit/problem';
+import { computeUncertainty, type UncParam } from '../src/autofit/uncertainty';
+import type { PsiDeltaPoint } from '../src/autofit/types';
+import { Complex } from '../src/optics/complex';
+import { getSiliconOpticalConstants } from '../src/optics/materials';
+import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
+import { writeFileSync, mkdirSync } from 'node:fs';
+
+const want = (s: string) => process.argv.length <= 2 || process.argv.slice(2).includes(s);
+let failures = 0;
+const check = (name: string, ok: boolean, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? '  ' + detail : ''}`); };
+const OUT = process.env.ROUGH_OUT ?? '';   // a folder for the lists of cases (optional)
+const save = (name: string, text: string) => { if (!OUT) return; mkdirSync(OUT, { recursive: true }); writeFileSync(`${OUT}/${name}`, text); };
+
+let seed = 20261228;
+const rnd = () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32);
+const grid = (a: number, b: number, step: number) => Array.from({ length: Math.floor((b - a) / step + 1e-9) + 1 }, (_, i) => a + i * step);
+const cmul = (a: [number, number], b: [number, number]): [number, number] => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+
+// ───────────────────────── a: root choice ─────────────────────────
+/** The root that continues from ε = εa at fa = 1 to fa = target, adaptive steps (the two roots are never mixed up: each step must be small against their distance). */
+function followRoot(ar: number, ai: number, br: number, bi: number, target: number): [number, number] {
+  let f = 1, cur: [number, number] = [ar, ai], h = 0.01, guard = 0;
+  const roots = (fa: number): [[number, number], [number, number]] => {
+    const fb = 1 - fa, cr = (3 * fa - 1) * ar + (3 * fb - 1) * br, ci = (3 * fa - 1) * ai + (3 * fb - 1) * bi;
+    const dr = cr * cr - ci * ci + 8 * (ar * br - ai * bi), di = 2 * cr * ci + 8 * (ar * bi + ai * br), m = Math.hypot(dr, di);
+    const sr = Math.sqrt((m + dr) / 2), si = (di < 0 ? -1 : 1) * Math.sqrt((m - dr) / 2);
+    return [[(cr + sr) / 4, (ci + si) / 4], [(cr - sr) / 4, (ci - si) / 4]];
+  };
+  while (f > target + 1e-15 && guard++ < 200000) {
+    const f2 = Math.max(target, f - h), [p, q] = roots(f2);
+    const dp = Math.hypot(p[0] - cur[0], p[1] - cur[1]), dq = Math.hypot(q[0] - cur[0], q[1] - cur[1]);
+    const sep = Math.hypot(p[0] - q[0], p[1] - q[1]), near = Math.min(dp, dq);
+    if (near > 0.25 * sep && h > 1e-9) { h /= 2; continue; }     // the step is not small against the distance between the roots
+    cur = dp <= dq ? p : q; f = f2; h = Math.min(0.01, h * 1.5);
+  }
+  return cur;
+}
+const eps = (n: number, k: number): [number, number] => [n * n - k * k, 2 * n * k];
+interface Diff { a: [number, number]; b: [number, number]; rule: [number, number]; follow: [number, number] }
+
+if (want('a')) {
+  const N = 100000, o = new Float64Array(2);
+  const material = (): { n: number; k: number } => ({ n: 0.05 + rnd() * 5.95, k: rnd() * 9 });
+  // a1: surface roughness = material + air
+  let bad1 = 0; const list1: Diff[] = [];
+  for (let i = 0; i < N; i++) {
+    const m = material(), [ar, ai] = eps(m.n, m.k);
+    bruggeman(ar, ai, 1, 0, 0.5, o);
+    const fr = followRoot(ar, ai, 1, 0, 0.5);
+    if (Math.hypot(o[0] - fr[0], o[1] - fr[1]) > 1e-6 * Math.max(1, Math.hypot(fr[0], fr[1]))) { bad1++; if (list1.length < 50) list1.push({ a: [m.n, m.k], b: [1, 0], rule: [o[0], o[1]], follow: fr }); }
+  }
+  check('a1 表面粗糙層（材料＋空氣）：選根與連續追蹤不同的組數 = 0', bad1 === 0, `${bad1} / ${N}`);
+  // a2: two materials
+  let bad2 = 0; const list2: Diff[] = []; let nonPhys = 0;
+  for (let i = 0; i < N; i++) {
+    const m1 = material(), m2 = material(), [ar, ai] = eps(m1.n, m1.k), [br, bi] = eps(m2.n, m2.k);
+    bruggeman(ar, ai, br, bi, 0.5, o);
+    if (o[1] < -1e-9 * Math.max(1, Math.abs(o[0]))) nonPhys++;
+    const fr = followRoot(ar, ai, br, bi, 0.5);
+    if (Math.hypot(o[0] - fr[0], o[1] - fr[1]) > 1e-6 * Math.max(1, Math.hypot(fr[0], fr[1]))) { bad2++; if (list2.length < 200) list2.push({ a: [m1.n, m1.k], b: [m2.n, m2.k], rule: [o[0], o[1]], follow: fr }); }
+  }
+  check('a2 兩種材料混合：選根與連續追蹤不同的比例 < 0.01%', bad2 / N < 1e-4, `${bad2} / ${N} = ${(100 * bad2 / N).toFixed(4)}%；規則選出 Im ε < 0 的組數 ${nonPhys}`);
+  const fmt = (d: Diff) => `a n=${d.a[0].toFixed(4)} k=${d.a[1].toFixed(4)}  b n=${d.b[0].toFixed(4)} k=${d.b[1].toFixed(4)}  規則 ε=(${d.rule[0].toPrecision(6)}, ${d.rule[1].toPrecision(6)})  追蹤 ε=(${d.follow[0].toPrecision(6)}, ${d.follow[1].toPrecision(6)})`;
+  save('a1-differences.txt', list1.map(fmt).join('\n') + '\n');
+  save('a2-differences.txt', list2.map(fmt).join('\n') + '\n');
+  for (const d of list1.slice(0, 10)) console.log('   a1 不同：' + fmt(d));
+  for (const d of list2.slice(0, 15)) console.log('   a2 不同：' + fmt(d));
+  // a3: the mixture satisfies Bruggeman's equation fa (εa − ε)/(εa + 2ε) + fb (εb − ε)/(εb + 2ε) = 0
+  let worst = 0;
+  for (let i = 0; i < 20000; i++) {
+    const m1 = material(), m2 = i % 2 ? material() : { n: 1, k: 0 }, [ar, ai] = eps(m1.n, m1.k), [br, bi] = eps(m2.n, m2.k), fa = i % 3 ? 0.5 : 0.2 + 0.6 * rnd();
+    bruggeman(ar, ai, br, bi, fa, o);
+    const cdiv = (x: [number, number], y: [number, number]): [number, number] => { const d = y[0] * y[0] + y[1] * y[1]; return [(x[0] * y[0] + x[1] * y[1]) / d, (x[1] * y[0] - x[0] * y[1]) / d]; };
+    const t1 = cdiv([ar - o[0], ai - o[1]], [ar + 2 * o[0], ai + 2 * o[1]]), t2 = cdiv([br - o[0], bi - o[1]], [br + 2 * o[0], bi + 2 * o[1]]);
+    const res = Math.hypot(fa * t1[0] + (1 - fa) * t2[0], fa * t1[1] + (1 - fa) * t2[1]);
+    worst = Math.max(worst, res);
+  }
+  check('a3 選出的 ε 滿足 Bruggeman 方程式（殘差 < 1e-9）', worst < 1e-9, `最大殘差 ${worst.toExponential(2)}`);
+}
+
+// ───────────────────────── a synthetic problem ─────────────────────────
+const WL = grid(300, 1600, 20), AOIS = [65, 70, 75];
+const cauchyN = (A: number, B: number) => (wl: number) => new Complex(A + B * (1000 / wl) ** 2, 0);
+function clean(layers: { d: number; N: (wl: number) => Complex }[]): PsiDeltaPoint[] {
+  const pts: PsiDeltaPoint[] = [];
+  for (const aoi of AOIS) for (const wl of WL) {
+    const si = getSiliconOpticalConstants(wl);
+    const r = solveEllipsometryTMM(new Complex(1, 0), layers.map((l, i) => ({ thicknessNm: l.d, N: l.N(wl), name: `l${i}` })), new Complex(si.n, si.k), wl, aoi);
+    pts.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg, deltaDeg: ((r.deltaDeg % 360) + 360) % 360 });
+  }
+  return pts;
+}
+const P0 = new Problem(clean([{ d: 100, N: cauchyN(1.9, 0.01) }]), { fitMinNm: null, fitMaxNm: null, aois: null, oxideNm: 0, substrate: { kind: 'si' } });
+const Pox = new Problem(clean([{ d: 100, N: cauchyN(1.9, 0.01) }]), { fitMinNm: null, fitMaxNm: null, aois: null, oxideNm: 2, substrate: { kind: 'si' } });
+
+/** Two layers: a Cauchy film [d, A, B] and an absorbing Lorentz layer [d, ε∞, UV amp, UV E, IR amp, A, E, B]; then the thicknesses of the mixed layers. */
+const CAU = cauchyModel(null), LOR = genOscModel('lorentz', 1);
+const L2: ModelLayer[] = [{ model: CAU, dIdx: 0, pOff: 1 }, { model: LOR, dIdx: 3, pOff: 4 }];
+const X2 = [80, 1.9, 0.01, 30, 2.2, 40, 10, 0.01, 1.5, 3.5, 0.6, 0.0 /* surface */, 0 /* iface */];
+const xFull = (rough: number, i0: number, i1: number) => Float64Array.from([...X2.slice(0, 11), rough, i0, i1]);
+const MIX2: MixSpec = { surface: 11, iface: [12, 13] };
+
+// ───────────────────────── b: derivatives ─────────────────────────
+if (want('b')) {
+  // ε derivatives
+  let worst = 0, n = 0; const o = new Float64Array(6), p = new Float64Array(2), q = new Float64Array(2);
+  for (let i = 0; i < 4000; i++) {
+    const m1 = { n: 0.3 + rnd() * 4, k: rnd() * 5 }, m2 = i % 2 ? { n: 0.3 + rnd() * 4, k: rnd() * 5 } : { n: 1, k: 0 }, [ar, ai] = eps(m1.n, m1.k), [br, bi] = eps(m2.n, m2.k);
+    bruggemanFull(ar, ai, br, bi, 0.5, o);
+    const h = 1e-6 * Math.max(1, Math.hypot(ar, ai), Math.hypot(br, bi));
+    const cd = (f: (d: number) => [number, number, number, number]) => { bruggeman(...f(h), 0.5, p); bruggeman(...f(-h), 0.5, q); return [(p[0] - q[0]) / (2 * h), (p[1] - q[1]) / (2 * h)]; };
+    const dRa = cd(d => [ar + d, ai, br, bi]), dIa = cd(d => [ar, ai + d, br, bi]), dRb = cd(d => [ar, ai, br + d, bi]), dIb = cd(d => [ar, ai, br, bi + d]);
+    // ε is analytic: ∂ε/∂Re εa = dε/dεa and ∂ε/∂Im εa = i · dε/dεa
+    const cmpv = (an: [number, number], fd: number[]) => Math.hypot(an[0] - fd[0], an[1] - fd[1]) / Math.max(Math.hypot(fd[0], fd[1]), 1e-3);
+    worst = Math.max(worst, cmpv([o[2], o[3]], dRa), cmpv([-o[3], o[2]], dIa), cmpv([o[4], o[5]], dRb), cmpv([-o[5], o[4]], dIb)); n++;
+  }
+  check('b1 ε 對 εa、εb 的解析導數與中央差分的相對誤差 < 1e-4', worst < 1e-4, `${n} 組，最大 ${worst.toExponential(2)}`);
+
+  // Layered Jacobian: surface + interface layers, absorbing second layer, with and without the oxide
+  for (const [name, P] of [['無氧化層', P0], ['有氧化層 2 nm', Pox]] as const) {
+    const L = new Layered(P, L2, undefined, MIX2), x = xFull(4, 1.5, 0.8);
+    const idx = Int32Array.from([...x.keys()]), r = L.f(x), J = L.jac(x, r, idx);
+    let worstCol = 0, which = '';
+    idx.forEach((j, a) => {
+      const h = 1e-5 * Math.max(1, Math.abs(x[j])), xp = Float64Array.from(x), xm = Float64Array.from(x); xp[j] += h; xm[j] -= h;
+      const fp = L.f(xp), fm = L.f(xm); let num = 0, den = 0;
+      for (let i = 0; i < r.length; i++) { const cd = (fp[i] - fm[i]) / (2 * h); num += (J[a][i] - cd) ** 2; den += cd * cd; }
+      const rel = Math.sqrt(num / Math.max(den, 1e-300));
+      if (den > 0 && rel > worstCol) { worstCol = rel; which = `x[${j}]`; }
+    });
+    check(`b2 Layered 的 Jacobian（表面粗糙層＋兩個介面層，${name}）與中央差分的相對誤差 < 1e-4`, worstCol < 1e-4, `最大 ${worstCol.toExponential(2)}（${which}）`);
+  }
+  // the neighbours of a layer move with it: the column of the film's A must differ from the column of a stack without the mixed layers' dependence
+  const L = new Layered(P0, L2, undefined, MIX2), x = xFull(4, 1.5, 0.8), r = L.f(x), J = L.jac(x, r, Int32Array.from([1]));
+  const xp = Float64Array.from(x); const h = 1e-5; xp[1] += h; const xm = Float64Array.from(x); xm[1] -= h;
+  const fp = L.f(xp), fm = L.f(xm); let num = 0, den = 0;
+  for (let i = 0; i < r.length; i++) { const cd = (fp[i] - fm[i]) / (2 * h); num += (J[0][i] - cd) ** 2; den += cd * cd; }
+  check('b3 第 1 層的 A 的導數包含相鄰混合層（表面粗糙層、其下介面層）的變化', Math.sqrt(num / den) < 1e-4, `相對誤差 ${Math.sqrt(num / den).toExponential(2)}`);
+}
+
+// ───────────────────────── c: thickness 0 ─────────────────────────
+if (want('c')) {
+  for (const [name, P] of [['無氧化層', P0], ['有氧化層', Pox]] as const) {
+    const plain = new Layered(P, L2), mixed = new Layered(P, L2, undefined, MIX2);
+    const xp = Float64Array.from(X2.slice(0, 11)), xm = xFull(0, 0, 0);
+    const a = plain.f(xp), b = mixed.f(xm); let worst = 0;
+    for (let i = 0; i < a.length; i++) worst = Math.max(worst, Math.abs(a[i] - b[i]));
+    check(`c1 混合層厚度 0：N、C、S 與沒有混合層相差 < 1e-12（${name}）`, worst < 1e-12, `最大 ${worst.toExponential(2)}（${a.length} 個值）`);
+    // only the surface layer, only one interface
+    for (const [label, mix, xv] of [['只有表面粗糙層', { surface: 11 }, xFull(0, 0, 0)], ['只有第 1 層下的介面層', { iface: [12, undefined] as (number | undefined)[] }, xFull(0, 0, 0)], ['只有最後一層下的介面層', { iface: [undefined, 13] as (number | undefined)[] }, xFull(0, 0, 0)]] as const) {
+      const m = new Layered(P, L2, undefined, mix).f(xv); let w = 0;
+      for (let i = 0; i < a.length; i++) w = Math.max(w, Math.abs(a[i] - m[i]));
+      check(`c2 ${label}厚度 0：相差 < 1e-12（${name}）`, w < 1e-12, `最大 ${w.toExponential(2)}`);
+    }
+  }
+  // no mixed layer given: the plain path, bit for bit
+  const plain = new Layered(P0, L2), nomix = new Layered(P0, L2, undefined, { iface: [undefined, undefined] }), x = Float64Array.from(X2.slice(0, 11));
+  const a = plain.f(x), b = nomix.f(x), ja = plain.jac(x, a, Int32Array.from([0, 1, 2, 3, 4])), jb = nomix.jac(x, b, Int32Array.from([0, 1, 2, 3, 4]));
+  const same = a.every((v, i) => Object.is(v, b[i])) && ja.every((c, k) => c.every((v, i) => Object.is(v, jb[k][i])));
+  check('c3 沒有混合層（空的設定）：f 與 Jacobian 逐位相同', same);
+}
+
+// ───────────────────────── d: independent transfer matrix ─────────────────────────
+type C = [number, number];
+const add = (a: C, b: C): C => [a[0] + b[0], a[1] + b[1]], sub = (a: C, b: C): C => [a[0] - b[0], a[1] - b[1]];
+const mul = (a: C, b: C): C => [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]];
+const div = (a: C, b: C): C => { const d = b[0] * b[0] + b[1] * b[1]; return [(a[0] * b[0] + a[1] * b[1]) / d, (a[1] * b[0] - a[0] * b[1]) / d]; };
+const sqrtC = (a: C): C => { const m = Math.hypot(a[0], a[1]); let re = Math.sqrt((m + a[0]) / 2), im = Math.sqrt((m - a[0]) / 2); if (a[1] < 0) im = -im; if (im < 0) { re = -re; im = -im; } return [re, im]; };
+const expC = (a: C): C => { const e = Math.exp(a[0]); return [e * Math.cos(a[1]), e * Math.sin(a[1])]; };
+const cosC = (a: C): C => [Math.cos(a[0]) * Math.cosh(a[1]), -Math.sin(a[0]) * Math.sinh(a[1])];
+const sinC = (a: C): C => [Math.sin(a[0]) * Math.cosh(a[1]), Math.cos(a[0]) * Math.sinh(a[1])];
+/** N, C, S of ambient (air) / layers (ε, d) / substrate by characteristic matrices (s and p), written separately from kernel.ts and layered.ts. */
+function tmm(layers: { eps: C; d: number }[], sub_: C, wl: number, aoiDeg: number): [number, number, number] {
+  const s2 = Math.sin(aoiDeg * Math.PI / 180) ** 2;
+  const refl = (pol: 's' | 'p'): C => {
+    const q = (e: C) => sqrtC(sub(e, [s2, 0]));
+    const eta = (e: C): C => (pol === 's' ? q(e) : div(e, q(e)));
+    let B: C = [1, 0], Cc: C = eta(sub_);
+    for (let j = layers.length - 1; j >= 0; j--) {
+      const { eps: e, d } = layers[j], qq = q(e), delta: C = mul([2 * Math.PI * d / wl, 0], qq), et = eta(e), co = cosC(delta), si = sinC(delta);
+      // M = [[cos, −i sin/η], [−i η sin, cos]]; (B, C) ← M (B, C)
+      const mI: C = [0, -1];
+      const m12 = mul(mI, div(si, et)), m21 = mul(mI, mul(et, si));
+      const nB = add(mul(co, B), mul(m12, Cc)), nC = add(mul(m21, B), mul(co, Cc));
+      B = nB; Cc = nC;
+    }
+    const e0 = eta([1, 0]);
+    return div(sub(mul(e0, B), Cc), add(mul(e0, B), Cc));
+  };
+  const rs = refl('s'), rp = refl('p');
+  const rho = div([-rp[0], -rp[1]], rs);   // the sign convention of the engine: ρ = rp/rs with rp = (η_l − η_above)/(η_l + η_above)
+  const m2 = rho[0] ** 2 + rho[1] ** 2, den = 1 + m2;
+  void expC;
+  return [(1 - m2) / den, 2 * rho[0] / den, -2 * rho[1] / den];
+}
+if (want('d')) {
+  const bruggemanAt = (a: C, b: C): C => { const e = emaEps({ re: a[0], im: a[1] }, { re: b[0], im: b[1] }, 0.5); return [e.re, e.im]; };
+  const epsOf = (m: EpsModel, x: ArrayLike<number>, E: number): C => { const re = new Float64Array(1), im = new Float64Array(1); m.eval([E], Float64Array.from(x as ArrayLike<number>), re, im); return [re[0], im[0]]; };
+  for (const [name, P, oxNm] of [['無氧化層', P0, 0], ['有氧化層 2 nm', Pox, 2]] as const) {
+    for (const cfg of [
+      { tag: '表面粗糙層', x: xFull(4, 0, 0), mix: { surface: 11 } as MixSpec, rough: true, i0: false, i1: false },
+      { tag: '兩個介面層', x: xFull(0, 1.5, 0.8), mix: { iface: [12, 13] } as MixSpec, rough: false, i0: true, i1: true },
+      { tag: '表面粗糙層＋兩個介面層', x: xFull(4, 1.5, 0.8), mix: MIX2, rough: true, i0: true, i1: true },
+      { tag: '只有第 2 層下的介面層', x: xFull(0, 0, 0.8), mix: { iface: [undefined, 13] } as MixSpec, rough: false, i0: false, i1: true },
+    ]) {
+      const L = new Layered(P, L2, undefined, cfg.mix), f = L.f(cfg.x);
+      let worst = 0, k = 0;
+      for (let i = 0; i < L.obsList.length; i++) {
+        const o = L.obsList[i], w = P.obsW[o], wl = P.wl[w], E = P.E[w], s2 = P.sin2(o), aoi = Math.asin(Math.sqrt(s2)) * 180 / Math.PI;
+        const e1 = epsOf(CAU, cfg.x.subarray(1, 3), E), e2 = epsOf(LOR, cfg.x.subarray(4, 11), E);
+        const eox: C = [P.oxR[w], P.oxI[w]], esub: C = [P.subR[w], P.subI[w]], below2: C = oxNm > 0 ? eox : esub;
+        const stack: { eps: C; d: number }[] = [];
+        if (cfg.rough) stack.push({ eps: bruggemanAt(e1, [1, 0]), d: cfg.x[11] });
+        stack.push({ eps: e1, d: cfg.x[0] });
+        if (cfg.i0) stack.push({ eps: bruggemanAt(e1, e2), d: cfg.x[12] });
+        stack.push({ eps: e2, d: cfg.x[3] });
+        if (cfg.i1) stack.push({ eps: bruggemanAt(e2, below2), d: cfg.x[13] });
+        if (oxNm > 0) stack.push({ eps: eox, d: oxNm });
+        const [N, Cc, S] = tmm(stack, esub, wl, aoi);
+        worst = Math.max(worst, Math.abs(f[3 * i] + P.obs[3 * o] - N), Math.abs(f[3 * i + 1] + P.obs[3 * o + 1] - Cc), Math.abs(f[3 * i + 2] + P.obs[3 * o + 2] - S)); k++;
+      }
+      check(`d1 ${cfg.tag}（${name}）：與獨立的 TMM 相差 < 1e-9`, worst < 1e-9, `${k} 個觀測點，最大 ${worst.toExponential(2)}`);
+    }
+  }
+  // the independent calculation also reproduces the plain stack (so that the comparison above means something) and the shared solver
+  const L = new Layered(P0, L2), f = L.f(Float64Array.from(X2.slice(0, 11)));
+  let worst = 0;
+  for (let i = 0; i < L.obsList.length; i += 7) {
+    const o = L.obsList[i], w = P0.obsW[o], wl = P0.wl[w], E = P0.E[w], aoi = Math.asin(Math.sqrt(P0.sin2(o))) * 180 / Math.PI;
+    const e1 = epsOf(CAU, X2.slice(1, 3), E), e2 = epsOf(LOR, X2.slice(4, 11), E);
+    const [N, Cc, S] = tmm([{ eps: e1, d: X2[0] }, { eps: e2, d: X2[3] }], [P0.subR[w], P0.subI[w]], wl, aoi);
+    worst = Math.max(worst, Math.abs(f[3 * i] + P0.obs[3 * o] - N), Math.abs(f[3 * i + 1] + P0.obs[3 * o + 1] - Cc), Math.abs(f[3 * i + 2] + P0.obs[3 * o + 2] - S));
+  }
+  check('d2 沒有混合層的兩層膜：與獨立的 TMM 相差 < 1e-9（驗證對照本身）', worst < 1e-9, `最大 ${worst.toExponential(2)}`);
+  // points(), fullS() and nkOf() with mixed layers (a subset of the observations for fullS)
+  {
+    const sub = Int32Array.from({ length: Math.floor(P0.nObs / 3) }, (_, i) => 3 * i), x = xFull(4, 1.5, 0.8);
+    const Ls = new Layered(P0, L2, sub, MIX2), Lf = new Layered(P0, L2, undefined, MIX2);
+    const full = Lf.f(x); let S = 0; for (const v of full) S += v * v;
+    check('d3 fullS（用部分觀測點的 Layered）= 全部觀測點的殘差平方和', Math.abs(Ls.fullS(x) - S) <= 1e-12 * S, `${Ls.fullS(x)} vs ${S}`);
+    const pts = Lf.points(x), N = P0.obs;
+    let worstP = 0;
+    pts.forEach((p, o) => {
+      const n = full[3 * o] + N[3 * o], c = full[3 * o + 1] + N[3 * o + 1], s = full[3 * o + 2] + N[3 * o + 2];
+      const psi = 0.5 * Math.atan2(Math.hypot(c, s), n) * 180 / Math.PI;
+      worstP = Math.max(worstP, Math.abs(p.psiCalc - psi));
+    });
+    check('d4 points() 的 Ψ（含混合層）與 f() 的 N、C、S 一致（< 1e-9°）', worstP < 1e-9, `最大 ${worstP.toExponential(2)}°`);
+    const nk = Lf.nkOf(x, 0), nk0 = new Layered(P0, L2).nkOf(x, 0);
+    check('d5 nkOf 是膜本身的 n、k（不受混合層影響）', nk.n.every((v, i) => v === nk0.n[i]) && nk.k.every((v, i) => v === nk0.k[i]));
+  }
+  void cmul;
+}
+
+// ───────────────────────── e: ± ─────────────────────────
+if (want('e')) {
+  const x = xFull(4, 1.5, 0.8), mix = MIX2;
+  const L = new Layered(P0, L2, undefined, mix);
+  const params: UncParam[] = [
+    { label: '第 1 層膜厚', layer: 0, role: 'thickness' }, { label: 'A', layer: 0, role: 'param', id: 'A' }, { label: 'B', layer: 0, role: 'param', id: 'B' },
+    { label: '第 2 層膜厚', layer: 1, role: 'thickness' }, ...Array.from({ length: 7 }, (_, j) => ({ label: `p${j}`, layer: 1, role: 'param' as const, id: `p${j}` })),
+    { label: '表面粗糙層', layer: 0, role: 'thickness', mix: 'rough' }, { label: '第 1 層下方介面層', layer: 0, role: 'thickness', mix: 'iface' }, { label: '第 2 層下方介面層', layer: 1, role: 'thickness', mix: 'iface' },
+  ];
+  const lb: number[] = Array.from(x, () => 0), ub: number[] = Array.from(x, () => 0);
+  // fit only the thicknesses and the Cauchy parameters of layer 1 (the absorbing layer's parameters stay fixed)
+  [0, 1, 2, 3, 11, 12, 13].forEach(j => { lb[j] = j >= 11 ? 0 : j === 1 ? 1.5 : j === 2 ? 0 : 1; ub[j] = j >= 11 ? 50 : j === 1 ? 2.5 : j === 2 ? 0.05 : 500; });
+  lb[1] = 1.5; ub[1] = 2.5;
+  for (let j = 4; j <= 10; j++) { lb[j] = x[j]; ub[j] = x[j]; }
+  const u = computeUncertainty({ L, x, lb, ub, params, mse: 1 });
+  const rough = u?.entries.find(e => e.mix === 'rough'), ifc = u?.entries.filter(e => e.mix === 'iface') ?? [];
+  check('e1 ±：表面粗糙層厚度有 ±（> 0、有限）', !!rough && rough.status === 'ok' && (rough.pm ?? 0) > 0 && Number.isFinite(rough.pm), rough ? `${rough.value} ± ${rough.pm}` : '沒有');
+  check('e2 ±：兩個介面層厚度都在結果內', ifc.length === 2 && ifc.every(e => e.status === 'ok' || e.status === 'undetermined'), ifc.map(e => `${e.label} ${e.status}${e.pm !== undefined ? ' ' + e.pm.toPrecision(3) : ''}`).join('；'));
+  check('e3 ±：總膜厚含介面層、不含粗糙層', !!u?.total && u.total.withInterface === true && Math.abs(u.total.value - (x[0] + x[3] + x[12] + x[13])) < 1e-12, u?.total ? `${u.total.value}` : '沒有總膜厚');
+  // the same without the mixed layers: no mix field anywhere
+  const u0 = computeUncertainty({ L: new Layered(P0, L2), x: Float64Array.from(x.subarray(0, 11)), lb: lb.slice(0, 11), ub: ub.slice(0, 11), params: params.slice(0, 11), mse: 1 });
+  check('e4 ±：沒有混合層時，結果沒有 mix 欄位、沒有 withInterface', !!u0 && u0.entries.every(e => e.mix === undefined) && !(u0.total && 'withInterface' in u0.total));
+}
+
+console.log(failures ? `\n${failures} 項沒過` : '\n全部通過');
+process.exit(failures ? 1 : 0);

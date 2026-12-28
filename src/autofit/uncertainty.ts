@@ -29,8 +29,10 @@ export const CORR_LIMIT = 0.95;
 export const POOR_MSE = 10;
 
 export type UncStatus = 'ok' | 'bound' | 'undetermined' | 'fixed' | 'reference';
-export interface UncParam { label: string; layer: number; role: 'thickness' | 'param'; id?: string }
-export interface UncEntry { label: string; layer: number; role: 'thickness' | 'param'; id?: string; value: number; status: UncStatus; pm?: number }
+/** `mix`: the thickness of a mixed layer (roughness.ts): 'rough' = the surface roughness layer (not part of the total thickness), 'iface' = the interface layer below `layer` (part of it). */
+export type UncMix = 'rough' | 'iface';
+export interface UncParam { label: string; layer: number; role: 'thickness' | 'param'; id?: string; mix?: UncMix }
+export interface UncEntry { label: string; layer: number; role: 'thickness' | 'param'; id?: string; mix?: UncMix; value: number; status: UncStatus; pm?: number }
 export interface Uncertainty {
   version: 1;
   level: number;
@@ -40,7 +42,7 @@ export interface Uncertainty {
   /** One entry per parameter of the fit, in the order of the parameter vector. */
   entries: UncEntry[];
   /** Total thickness of several layers (null: one layer, or nothing to give). */
-  total: { value: number; status: UncStatus; pm?: number } | null;
+  total: { value: number; status: UncStatus; pm?: number; /** the total includes the thickness of interface layers */ withInterface?: boolean } | null;
   correlations: { a: string; b: string; r: number }[];
   poorFit: boolean;
   /** What the calculation used (e.g. only the transparent band). */
@@ -195,7 +197,8 @@ function compute(inp: UncInput): Uncertainty | null {
   const pm = new Array<number | undefined>(np).fill(undefined);
   const corr: { a: number; b: number; r: number }[] = [];
   let totalVar: number | null = null;
-  const thick = inp.params.map((q, i) => (q.role === 'thickness' ? i : -1)).filter(i => i >= 0);
+  // the total thickness: the layers' thicknesses and the interface layers' (the surface roughness layer is not part of it)
+  const thick = inp.params.map((q, i) => (q.role === 'thickness' && q.mix !== 'rough' ? i : -1)).filter(i => i >= 0);
   const mse = inp.mse ?? L.mse(S, free.length);
   if (p > 0) {
     if (!(dof > 0)) return null;
@@ -240,7 +243,7 @@ function compute(inp: UncInput): Uncertainty | null {
   const entries: UncEntry[] = inp.params.map((q, i) => {
     let st = status[i];
     if (q.role === 'thickness' && inp.thicknessReference && st !== 'fixed') st = 'reference';
-    return { label: q.label, layer: q.layer, role: q.role, ...(q.id ? { id: q.id } : {}), value: x[i], status: st, ...(st === 'ok' && pm[i] !== undefined ? { pm: pm[i] } : {}) };
+    return { label: q.label, layer: q.layer, role: q.role, ...(q.id ? { id: q.id } : {}), ...(q.mix ? { mix: q.mix } : {}), value: x[i], status: st, ...(st === 'ok' && pm[i] !== undefined ? { pm: pm[i] } : {}) };
   });
   // total of several layers
   let total: Uncertainty['total'] = null;
@@ -250,7 +253,8 @@ function compute(inp: UncInput): Uncertainty | null {
     const live = sts.filter(s => s !== 'fixed');
     if (live.length) {
       const st: UncStatus = live.includes('reference') ? 'reference' : live.includes('undetermined') ? 'undetermined' : live.includes('bound') ? 'bound' : 'ok';
-      total = st === 'ok' && totalVar !== null ? { value: dsum, status: 'ok', pm: Math.sqrt(totalVar) } : { value: dsum, status: st === 'ok' ? 'undetermined' : st };
+      const wi = thick.some(i => inp.params[i].mix === 'iface') ? { withInterface: true } : {};
+      total = st === 'ok' && totalVar !== null ? { value: dsum, status: 'ok', pm: Math.sqrt(totalVar), ...wi } : { value: dsum, status: st === 'ok' ? 'undetermined' : st, ...wi };
     }
   }
   const correlations = corr.sort((u, v) => Math.abs(v.r) - Math.abs(u.r)).map(c => ({ a: inp.params[c.a].label, b: inp.params[c.b].label, r: c.r }));
@@ -301,8 +305,13 @@ export function entryText(e: { value: number; status: UncStatus; pm?: number; ro
 export const corrText = (c: { a: string; b: string; r: number }) => `${c.a}與${c.b}相關（${c.r < 0 ? '−' : ''}${Math.abs(c.r).toFixed(2)}），兩者可能互相補償。`;
 
 /** Lookup helpers for the pages. */
-export const uncThickness = (u: Uncertainty | undefined | null, layer: number) => u?.entries.find(e => e.role === 'thickness' && e.layer === layer);
-export const uncParam = (u: Uncertainty | undefined | null, layer: number, id: string) => u?.entries.find(e => e.role === 'param' && e.layer === layer && e.id === id);
+export const uncThickness = (u: Uncertainty | undefined | null, layer: number) => u?.entries.find(e => e.role === 'thickness' && !e.mix && e.layer === layer);
+/** The entry of the surface roughness layer / of the interface layer below `layer`. */
+export const uncRough = (u: Uncertainty | undefined | null) => u?.entries.find(e => e.mix === 'rough');
+export const uncIface = (u: Uncertainty | undefined | null, layer: number) => u?.entries.find(e => e.mix === 'iface' && e.layer === layer);
+export const uncParam = (u: Uncertainty | undefined | null, layer: number, id: string) => u?.entries.find(e => e.role === 'param' && !e.mix && e.layer === layer && e.id === id);
+/** What the total thickness does and does not contain, when there are mixed layers (empty otherwise). */
+export const totalNote = (withInterface: boolean, withRough: boolean): string => (withInterface ? (withRough ? '（含介面層，不含粗糙層）' : '（含介面層）') : withRough ? '（不含粗糙層）' : '');
 /** Lines for the summary TXT. */
 export function uncertaintyLines(u: Uncertainty, layerLabel: (i: number) => string, plain: (v: number) => string = v => String(+v.toPrecision(6))): string[] {
   if (u.unavailable) return [`± ：${u.unavailable}`];
@@ -312,7 +321,8 @@ export function uncertaintyLines(u: Uncertainty, layerLabel: (i: number) => stri
     if (e.status === 'fixed') continue;
     out.push(`  ${multi ? `${layerLabel(e.layer)} ` : ''}${e.label}：${e.status === 'reference' ? `${e.value.toFixed(3)}（僅供參考，不列 ±）` : entryText(e, e.role === 'thickness' ? v => v.toFixed(3) : plain)}${u.poorFit && e.status === 'ok' ? `（${POOR_NOTE}）` : ''}`);
   }
-  if (u.total) out.push(`  總膜厚：${u.total.status === 'ok' && u.total.pm !== undefined ? formatPm(u.total.value, u.total.pm, true) : `${u.total.value.toFixed(3)}（${u.total.status === 'bound' ? '停在邊界' : u.total.status === 'reference' ? '僅供參考，不列 ±' : '無法判定'}）`} nm`);
+  const rough = u.entries.some(e => e.mix === 'rough');
+  if (u.total) out.push(`  總膜厚${totalNote(!!u.total.withInterface, rough)}：${u.total.status === 'ok' && u.total.pm !== undefined ? formatPm(u.total.value, u.total.pm, true) : `${u.total.value.toFixed(3)}（${u.total.status === 'bound' ? '停在邊界' : u.total.status === 'reference' ? '僅供參考，不列 ±' : '無法判定'}）`} nm`);
   for (const c of u.correlations) out.push(`  ${corrText(c)}`);
   if (u.scope) out.push(`  範圍：${u.scope}`);
   out.push(`  ${UNC_NOTE}${u.extraNote ? ` ${u.extraNote}` : ''}`);
