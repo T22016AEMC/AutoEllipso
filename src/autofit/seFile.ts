@@ -1,19 +1,19 @@
 /**
  * Reader for CompleteEASE binary .SE files (isotropic SE data, one spot).
  *
- * Layout (only one file version was available, so anything that does not match is rejected, never guessed):
+ * Layout (two files of one version were available, so anything that does not match is rejected, never guessed):
  *  whole file XOR-ed with the repeating bytes 3E 4B 34 4E; after that big-endian:
  *  int32 L; L bytes ASCII header ("EllipsometerType=…, …"); int32 type (= EllipsometerType); int32 1; int32 nWl; int32 nAngle;
  *  nWl float32 wavelengths in Å; nAngle float32 angles (deg);
  *  nAngle × nWl records (angle outer loop) of 8 float32: Ψ, σΨ, Δ, σΔ, ?, 1, ?, 1;
- *  int32 nResult; per result uint16 len + name, int32, uint16 len + format; int32; nResult × 2 float32; 5 bytes.
+ *  int32 nResult; per result uint16 len + name, int32, uint16 len + format; int32; nResult × 2 float32; 0x00 padding to a multiple of 4 bytes; 4 bytes.
  * The stored fit results are skipped: they are neither imported nor used as start values.
  */
 import type { PsiDeltaPoint } from './types';
 
 export const SE_UNSUPPORTED = '這個 .SE 檔的格式尚未支援，請在 CompleteEASE 匯出成文字檔。';
 const KEY = [0x3e, 0x4b, 0x34, 0x4e];
-const SE_TAIL_BYTES = 5;
+const SE_TAIL_BYTES = 4;
 
 export interface SeFile {
   header: string;
@@ -85,9 +85,13 @@ export function readSeFile(buf: ArrayBuffer): SeFile {
     need(o, 2, '擬合結果'); o += 2 + v.getUint16(o, false) + 4;
     need(o, 2, '擬合結果'); o += 2 + v.getUint16(o, false);
   }
-  // int32, nResult × (float32 0, float32 value), then a 5-byte tail. The tail length is what the only available file has
-  // (the reference reader's comment says 4 bytes but does not check the end); any other length is rejected.
-  o += 4 + 8 * nRes + SE_TAIL_BYTES;
+  // int32, nResult × (float32 0, float32 value), then 0x00 padding up to a multiple of 4 bytes and a 4-byte tail.
+  // The padding length depends on the stored result names, so it differs from file to file.
+  o += 4 + 8 * nRes;
+  const pad = (4 - (o % 4)) % 4;
+  need(o, pad + SE_TAIL_BYTES, '檔尾');
+  for (let i = 0; i < pad; i++) if (d[o + i] !== 0) throw new SeFormatError('檔尾補齊位元組不是 0，內容不合理');
+  o += pad + SE_TAIL_BYTES;
   if (o !== len) throw new SeFormatError(`檔案長度 ${len} 位元組與格式推算的 ${o} 不符`);
   const time = /Measurement Start Time=([^,\r\n]+)/.exec(header);
   return { header, aoisDeg: aoi, wavelengthNm: wl, points, measuredAt: time ? time[1].trim() : null };

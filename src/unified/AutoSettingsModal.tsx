@@ -97,10 +97,10 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
           <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。">
             <N value={oxide} label="氧化層 (nm)" onCommit={v => v !== undefined && v >= 0 && onChange(p => ({ ...p, substrate: { ...p.substrate, oxide: defaultOxide(v) } }))} />
           </Row>
-          <Row title="實測基板 n/k" hint={project.substrate.measured ? undefined : '預設用程式內建的 Si-final。要用自己量的裸晶圓，匯入 CSV：波長 (nm)、n、k。'}>
+          <Row title="實測基板 n/k" hint={project.substrate.measured ? (oxide > 0 ? `目前另外加了 ${oxide} nm 氧化層。裸晶圓的 n/k 若已含表面氧化層，請把氧化層改成 0，以免重複計算。` : undefined) : '預設用程式內建的 Si-final。要用自己量的裸晶圓，匯入 CompleteEASE 的 B-Spline .mat，或 CSV：波長 (nm)、n、k。'}>
             <span data-testid="substrate-summary">{project.substrate.measured ? (substrateTable.length ? `使用${nkSummaryText(project.substrate.measured.source, { wavelengthNm: substrateTable.map(q => q.wavelength), n: substrateTable.map(q => q.n), k: substrateTable.map(q => q.k) })}` : `使用「${project.substrate.measured.source}」`) : 'Si-final（程式內建）'}</span>
             {project.substrate.measured && <button type="button" onClick={() => onChange(p => ({ ...p, substrate: { ...p.substrate, measured: undefined } }))} className="px-2 py-1 rounded border border-slate-700 bg-slate-800 hover:bg-slate-700">改回 Si-final</button>}
-            <span style={{ minWidth: 240 }}><DropZone compact title="匯入基板 n/k 檔" hint="CSV：波長 (nm)、n、k" testId="af-substrate" accept=".csv,.txt" onFiles={f => void loadSubstrate(f)} /></span>
+            <span style={{ minWidth: 240 }}><DropZone compact title="匯入基板 n/k 檔" hint="CompleteEASE B-Spline .mat，或 CSV：波長 (nm)、n、k" testId="af-substrate" accept=".mat,.csv,.txt" onFiles={f => void loadSubstrate(f)} /></span>
             {subErr && <span className="text-rose-300" role="alert">{subErr}</span>}
           </Row>
           <div className="text-[11px] text-slate-400">不會加入任何壓低 k 或偏好 k = 0 的項目。</div>

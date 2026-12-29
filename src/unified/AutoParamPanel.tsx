@@ -145,7 +145,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           {unchosen ? <div className="text-[11px] text-amber-300" role="status" data-testid="model-unchosen">請選擇模型（選了才能按「自動擬合」）。</div>
             : <div className="flex items-start gap-1.5 text-[11px] text-slate-400"><Info className="w-3.5 h-3.5 text-cyan-400 shrink-0 mt-0.5" /><span>{m === 'auto' && multi ? '多層時這個模型是 Drude＋3 Lorentz；B-Spline 只用於單層。' : MODEL_HINT[m]}</span></div>}
           {m === 'nk' && <div className="text-[11px] space-y-1">
-            <label className="block text-slate-300">匯入已知 n/k 檔<input type="file" accept=".csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="mt-1 block w-full text-slate-300" /></label>
+            <label className="block text-slate-300">匯入已知 n/k 檔<input type="file" accept=".mat,.csv,.txt" aria-label="匯入已知 n/k 檔" onChange={e => void loadNk(e.target.files?.[0])} className="mt-1 block w-full text-slate-300" /></label>
             {a.nk ? <div className="text-slate-300" data-testid="nk-summary">已匯入{nkSummaryText(a.nk.name, a.nk)}</div> : <div className="text-amber-300">尚未匯入 n/k 檔；要先匯入才能擬合。</div>}
             {nkError && <div className="text-rose-300" role="alert">{nkError}</div>}
           </div>}

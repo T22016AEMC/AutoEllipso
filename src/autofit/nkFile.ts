@@ -6,11 +6,13 @@
  *    one, decides which column is which and the unit of the wavelength (nm, µm, eV, Å).
  *  - Semilab E-FIT-NK.csv: a title row ("NKChart"), a header row, then wavelength / n / wavelength / k (and empty "nodes" columns).
  *    The same layout rule as parseNkFile in src/semilab/seaImport.ts (the two wavelength columns are the same numbers; n is column 2, k is column 4).
+ *  - CompleteEASE B-Spline material file (.mat), see bsplineMat.ts.
  *
  * Nothing is repaired silently: a file that cannot be read with certainty is refused with the reason (a negative k from
  * measurement noise is not set to 0, a repeated wavelength is not dropped, a column that looks like a wavelength is not taken as k).
  */
 import { parseCsv, toNumber } from '../semilab/csv';
+import { isBsplineMat, readBsplineMat } from './bsplineMat';
 
 const HC_EV_NM = 1239.841984;
 export const NK_MIN_ROWS = 5;
@@ -49,6 +51,11 @@ const median = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return
 const g = (x: number) => String(Number(x.toPrecision(6)));
 
 export function readNkFile(text: string, name: string): NkFile {
+  if (isBsplineMat(text)) {
+    try { return { name, ...readBsplineMat(text), unit: 'nm', layout: 'plain' }; }
+    catch (e) { throw new NkFileError(e instanceof Error ? e.message : String(e)); }
+  }
+  if (/\.mat$/i.test(name)) throw new NkFileError('這個 .mat 檔的格式尚未支援，目前只讀 CompleteEASE 的 B-Spline 材料檔。請在 CompleteEASE 把 n、k 匯出成文字檔再匯入。');
   const rows = parseCsv(/[,;\t]/.test(text) ? text : text.replace(/[ ]+/g, ','));
   // first data row: the first two cells are numbers
   const first = rows.findIndex(r => Number.isFinite(num(r[0])) && Number.isFinite(num(r[1])));

@@ -53,7 +53,7 @@ export function NkEditor({ layer, locked, onImport }: { layer: MNkLayer; locked:
   return (
     <div className="mm-editor" aria-label="已知 n/k 層" data-testid="nk-editor">
       <div className="mm-add">
-        <input ref={input} type="file" accept=".csv,.txt,.dat,.nk,.tsv,text/plain,text/csv" style={{ display: 'none' }} data-testid="nk-layer-file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
+        <input ref={input} type="file" accept=".mat,.csv,.txt,.dat,.nk,.tsv,text/plain,text/csv" style={{ display: 'none' }} data-testid="nk-layer-file" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void pick(f); }} />
         <button type="button" data-testid="nk-layer-import" disabled={locked} onClick={() => input.current?.click()}>{has ? '換一個 n/k 檔…' : '匯入 n/k 檔…'}</button>
         <span data-testid="nk-layer-summary" className={has ? '' : 'mm-none'}>{has ? nkSummaryText(layer.nk.name, layer.nk) : '還沒有 n/k 檔；n、k 固定，只擬合膜厚。'}</span>
       </div>
