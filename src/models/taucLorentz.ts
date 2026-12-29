@@ -21,6 +21,8 @@ export function safeTaucLorentzDomain(E0:number,C:number,Eg:number) {
   if(![E0,C,Eg].every(Number.isFinite)||E0<=0)throw new Error('Nonfinite or invalid Tauc-Lorentz parameters');
   return {E0,C:Math.max(1e-10,Math.min(C,2*E0*(1-1e-8))),Eg:Math.max(0,Math.min(Eg,E0*(1-1e-8)))};
 }
+/** The gap the formulas really use: Eg above E0 is calculated as E0, so a fitted Eg is reported as this value (same curve, bit for bit). */
+export const effectiveTaucGap=(E0:number,C:number,Eg:number):number=>Eg>E0&&E0>0?safeTaucLorentzDomain(E0,C,Eg).Eg:Eg;
 export function validateTaucLorentzParameters(modelId:string,p:Record<string,number>):void {
   if(modelId==='tauc_lorentz')for(let i=1;i<=3;i++) {
     const suffix=i===1?'':String(i);

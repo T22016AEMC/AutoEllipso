@@ -286,6 +286,7 @@
 /* 自動擬合：固定的結果列、擬合參數表、計算說明、起始畫面 */
 .uf-resultrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 5px 10px; margin: 0 0 4px; border: 1px solid var(--card-border); border-radius: 10px; background: #f3f8fb; font-size: 12.5px; flex: 0 0 auto; }
 .uf-chip { display: inline-block; padding: 2px 10px; border-radius: 999px; background: #fff; border: 1px solid var(--card-border); font-weight: 600; white-space: nowrap; }
+.uf-chip.uf-chip-warn { background: #fff7ed; border-color: #fdba74; color: #9a3412; }
 .uf-chip:first-child { background: var(--primary); color: #fff; border-color: var(--primary); }
 .uf-menu { position: relative; display: inline-block; }
 .uf-menu > button { border: 1px solid var(--input-border); border-radius: 8px; background: #fff; color: var(--text); padding: 2px 12px; min-height: 28px; font: inherit; font-size: 12.5px; cursor: pointer; }

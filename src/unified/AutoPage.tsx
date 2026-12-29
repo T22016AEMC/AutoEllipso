@@ -212,6 +212,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     return baseRes && m ? compareNotes(baseRes, multi ? [] : history, picked?.model ?? (multi ? MODEL_LABEL[m] : history[history.length - 1]?.model ?? MODEL_LABEL[m]), !!oscMseHighNote(baseRes)) : [];
   }, [baseRes, history, picked]);   // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => setSolIdx(0), [cur]);
+  const shownModel = multi || !baseRes ? null : (picked ?? history[history.length - 1])?.model ?? null;   // the model of the result on screen, not of the menu
   const name = baseName(siteData?.fileName ?? project.experimentData?.filename ?? 'autofit');
   const siteTag = multi ? `-${shownRun + 1}` : '';
   const doDownload = (kind: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => {
@@ -322,7 +323,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
       <div className="uf-summary ui1-surface" role="status" data-testid="af-summary">
         <span data-testid="af-project-name">專案：<b>{project.name}</b></span>
         {info ? <span data-testid="af-datainfo">資料：{siteData?.fileName ?? project.experimentData?.filename}；角度 {info.angles.map(a => `${a}°`).join('、')}；波長 {fmt(info.minNm, 1)}–{fmt(info.maxNm, 1)} nm；{info.count} 筆{multi ? `；${sites.length} 點` : ''}</span> : <span className="text-slate-400">尚未匯入資料（工具列「匯入」，或把檔案拖進來）</span>}
-        <span data-testid="af-model-chip">模型：<b>{modelSummary(project)}</b></span>
+        <span data-testid="af-model-chip">{picked ? '設定的模型（下次擬合用）' : '模型'}：<b>{modelSummary(project)}</b></span>
         <span data-testid="af-changed">{changed.length ? <>已改設定：{changed.join('；')} <button type="button" data-testid="af-reset" className="uf-linkbtn" onClick={() => setProject(resetSettings)} disabled={busy}>恢復預設</button></> : '擬合設定：預設'}</span>
         {transparentWarning(project) && <span className="text-amber-300" role="alert" data-testid="af-transparent-warning">透明波段下限低於資料最短波長：{transparentWarning(project)}</span>}
         {problem && info && <span className="text-amber-300" role="alert" data-testid="af-problem">{problem}</span>}
@@ -343,6 +344,8 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
         {busy ? <span className="text-cyan-300" data-testid="af-progress">擬合中：{progressText(runs)}　已用 {Math.floor((Date.now() - t0.current) / 1000)} 秒</span>
           : <>
             {resultChips!.map((t, i) => <span key={i} className="uf-chip" data-testid={i === 0 ? 'af-result-line' : undefined}>{t}</span>)}
+            {shownModel && <span className="uf-chip" data-testid="af-result-model">這個結果的模型：{shownModel}</span>}
+            {cur && oscMseHighNote(cur) && <span className="uf-chip uf-chip-warn" role="note" data-testid="af-result-mse-high">MSE 偏高，可換另一種振子模型比較</span>}
             <span className="uf-menu">
               <button type="button" data-testid="af-row-download" aria-expanded={menuOpen} onClick={() => setMenuOpen(v => !v)}>下載 ▾</button>
               {menuOpen && <div className="uf-menu-list" role="menu">{downloads.map(d => <button key={d.id} type="button" role="menuitem" data-testid={`af-row-${d.id}`} disabled={d.disabled} onClick={() => { d.onClick(); setMenuOpen(false); }}>{d.label}</button>)}</div>}

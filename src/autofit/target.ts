@@ -179,9 +179,15 @@ function runGenOsc(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   }
   if (absorbing) absorbNotes.push('Gen-Osc 先在固定膜厚下只對 KK B-spline 的 ε 逐個加振子（每次試多組中心與寬度，取最好的），再擬合 Ψ/Δ；振子與極點的界線比一般 Gen-Osc 寬。');
   const onStep = (k: number, mse: number) => hooks.onProgress?.({ stage: `Gen-Osc（${OSC_LABEL[go.kind]}）${k} 個振子，MSE ${mse.toFixed(2)}`, fraction: Math.min(0.95, 0.4 + 0.055 * k) });
-  const run = absorbing
+  let run = absorbing
     ? fitGenOscAbsorbing(P, { n: startNk.n, k: startNk.k, d: ref.thicknessNm, mse: ref.mse }, { kind: go.kind, count: go.count, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop, onStep })
     : fitGenOsc(P, { n: base.n, k: base.k, d: base.thicknessNm }, { kind: go.kind, count: go.count, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop, onStep });
+  // automatic count that stopped on a poor fit: the refit of a low count can pull the next ones into a wrong minimum. Try again with every
+  // count starting from the fit to the B-spline ε of the previous one, and keep the better of the two. Good fits never get here.
+  if (!absorbing && go.count === null && run.steps[run.chosen].mse > LIMITS.poorMse) {
+    const again = fitGenOsc(P, { n: base.n, k: base.k, d: base.thicknessNm }, { kind: go.kind, count: null, dBounds: range ? [range.lo, range.hi] : null, fixedD, shouldStop: hooks.shouldStop, onStep, chain: 'eps' });
+    if (again.steps[again.chosen].mse < run.steps[run.chosen].mse) run = again;
+  }
   const kAtOf = (L: Layered, x: Float64Array) => (wl: number) => { const re = new Float64Array(1), im = new Float64Array(1); L.layers[0].model.eval([HC / wl], x.subarray(1), re, im); return nkOfEps(re[0], im[0])[1]; };
   const wMin = P.wl[0], wMax = P.wl[P.wl.length - 1];
   const steps = run.steps.map(s => ({ count: s.count, thicknessNm: s.d, mse: s.mse, peak: mainPeak(findPeaksFn(kAtOf(s.layered, s.x), wMin, wMax)) }));

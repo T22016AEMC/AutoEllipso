@@ -11,6 +11,7 @@ import { EpsModel, genOscModel, OSC_PARAMS, OscKind } from './dispersion';
 import { Layered } from './layered';
 import { boundedLsq } from './lsq';
 import type { Problem } from './problem';
+import { effectiveTaucGap } from '../models/taucLorentz';
 
 export const GENOSC_MAX = 10;
 export const GENOSC_MIN_GAIN = 0.05;
@@ -25,6 +26,8 @@ export interface GenOscRun { steps: GenOscStep[]; chosen: number; reachedMax: bo
 export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLike<number>; d: number }, o: {
   kind: OscKind; count: number | null; dBounds: [number, number] | null; fixedD: number | null;
   shouldStop?: () => boolean; onStep?: (count: number, mse: number) => void;
+  /** Where the next count starts: 'data' (default) = the Ψ/Δ refit of the previous count; 'eps' = its fit to the B-spline ε. */
+  chain?: 'data' | 'eps';
 }): GenOscRun {
   const E = P.E, nw = E.length;
   let Emax = 0; for (let i = 0; i < nw; i++) Emax = Math.max(Emax, E[i]);
@@ -74,7 +77,7 @@ export function fitGenOsc(P: Problem, start: { n: ArrayLike<number>; k: ArrayLik
     const mse = layered.mse(q.S, nFree);
     steps.push({ count: k, d: q.x[0], mse, S: q.S, x: q.x, nFree, layered, xe: xeFit });
     o.onStep?.(k, mse);
-    x = Array.from(q.x.subarray(1));
+    x = Array.from(o.chain === 'eps' ? xeFit : q.x.subarray(1));
     if (o.count === null) {
       const i = k - 1;
       if (i > base && mse <= (1 - GENOSC_MIN_GAIN) * steps[base].mse) base = i;
@@ -95,7 +98,7 @@ export function oscillatorTable(kind: OscKind, x: ArrayLike<number>, count: numb
   const np = OSC_PARAMS[kind], out = [];
   for (let i = 0; i < count; i++) {
     const o = 1 + 4 + np * i; // x[0] is the thickness
-    out.push(kind === 'tauc-lorentz' ? { amp: x[o], energyEv: x[o + 1], widthEv: x[o + 2], egEv: x[o + 3] } : { amp: x[o], energyEv: x[o + 1], widthEv: x[o + 2] });
+    out.push(kind === 'tauc-lorentz' ? { amp: x[o], energyEv: x[o + 1], widthEv: x[o + 2], egEv: effectiveTaucGap(x[o + 1], x[o + 2], x[o + 3]) } : { amp: x[o], energyEv: x[o + 1], widthEv: x[o + 2] });
   }
   return out;
 }

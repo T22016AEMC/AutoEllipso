@@ -14,6 +14,7 @@
  * With the defaults (same type and count as the auto page) every step does what the auto-fit does, so the end result is the same
  * numbers (scripts/manual-checks.ts compares the CSV bit for bit).
  */
+import { effectiveTaucGap } from '../models/taucLorentz';
 import { AbsorbingFitter } from './absorbScan';
 import { CAUCHY_A_BOUNDS, CAUCHY_START_N, cauchyN, CauchyResult, fitCauchy } from './cauchy';
 import { cauchyModel, EpsModel, genOscModel, MIXED_LABEL, MIXED_PARAMS, MixedKind, mixedOscModel, nkOfEps, OscKind } from './dispersion';
@@ -157,7 +158,14 @@ export function unpack(m: MModel, x: ArrayLike<number>): MModel {
   let i = 1;
   const take = (ps: MParam[]) => ps.map(p => ({ ...p, value: x[i++] }));
   const eps = take(m.eps), { order } = layoutOf(m);
-  const filled = new Map(order.map(o => [o.id, { ...o, params: take(o.params) }]));
+  // a fitted Eg above its E0 is calculated as E0: the table shows the value that is used
+  const gap = (o: MOsc, ps: MParam[]) => {
+    if (o.type !== 'tauc-lorentz') return ps;
+    const v = (id: string) => ps.find(p => p.id === id);
+    const E = v('E'), C = v('C'), g = v('Eg');
+    return E && C && g && (E.fit || g.fit) ? ps.map(p => (p === g ? { ...p, value: effectiveTaucGap(E.value, C.value, g.value) } : p)) : ps;
+  };
+  const filled = new Map(order.map(o => [o.id, { ...o, params: gap(o, take(o.params)) }]));
   return { ...m, eps, oscs: m.oscs.map(o => filled.get(o.id)!), thickness: { ...m.thickness, value: x[0] } };
 }
 

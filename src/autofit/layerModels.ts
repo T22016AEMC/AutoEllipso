@@ -5,6 +5,7 @@
  * - Cauchy, Sellmeier, Drude, mixed oscillators, custom: the formulas of the model registry, evaluated as they are.
  * - Known n/k: a table (fixed).
  */
+import { effectiveTaucGap } from '../models/taucLorentz';
 import { modelRegistry } from '../modelRegistry/registry';
 import { EpsModel, genOscModel, OSC_LABEL, OSC_PARAMS, tableModel } from './dispersion';
 import { HC } from './problem';
@@ -81,7 +82,9 @@ export function genOscTable(kind: OscKindName, count: number, emax: number, valu
     const lo = j < 4 ? b.lb0[j] : b.oscLb[within], hi = j < 4 ? b.ub0[j] : b.oscUb[within];
     const def = j < 4 ? GEN_DEFAULTS[j] : defaultOsc(kind)[within];
     const name = j < 4 ? GEN_NAMES[j] : `振子 ${oscIdx + 1} ${OSC_NAME[kind][within]}`;
-    const value = values && j < values.length ? values[j] : Math.min(hi, Math.max(lo, def));
+    const raw = values && j < values.length ? values[j] : Math.min(hi, Math.max(lo, def));
+    // a fitted Eg above its E0 is calculated as E0: report the value that is used
+    const value = kind === 'tauc-lorentz' && within === 3 && j >= 4 && values && j < values.length ? effectiveTaucGap(values[j - 2], values[j - 1], raw) : raw;
     out.push({ id, name, value, min: lo, max: hi, fit: Array.isArray(fit) ? fit[j] : fit });
   });
   return out;
