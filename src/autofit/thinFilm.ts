@@ -349,7 +349,7 @@ export function runThinFilm(points: readonly PsiDeltaPoint[], options: Partial<A
   const warnings: AutofitWarning[] = [];
   if (atBound) warnings.push({ code: 'bound', message: bounds.user ? '膜厚停在你設定的範圍邊界，實際值可能在範圍外。' : `膜厚停在搜尋範圍邊界（${d.toFixed(2)} nm，範圍 ${bounds.lo}–${bounds.hi} nm），實際值可能在範圍外。`, detail: `範圍 ${bounds.lo.toFixed(2)}–${bounds.hi.toFixed(2)} nm，結果 ${d.toFixed(2)} nm。` });
   if (main.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `擬合不佳（MSE ${main.mse.toFixed(1)}），結果不可直接使用。` });
-  if (blank && blank.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `空白片擬合不佳（MSE ${blank.mse.toFixed(1)}），基材可能不正確。` });
+  if (blank && blank.mse > LIMITS.poorMse) warnings.push({ code: 'mse', message: `空白片擬合不佳（MSE ${blank.mse.toFixed(1)}），基材可能不正確。${P.wl[P.wl.length - 1] > 1000 ? '請把擬合波長上限設到 1000 nm 以下再試。' : ''}` });
   if (d > THIN_WARN_NM) warnings.push({ code: 'thickness', message: THIN_THICK_MESSAGE });
   if (kRef > THIN_WARN_K) warnings.push({ code: 'transparent', message: THIN_K_MESSAGE, detail: `${t.refNm} nm 的 k = ${kRef.toFixed(4)}。` });
 

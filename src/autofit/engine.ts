@@ -46,7 +46,11 @@ export interface Hooks {
 
 interface Candidate { run: SplineRun; source: string; kk: KkCheck }
 
-export function autofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooks: Hooks = {}): AutofitResult {
+/** Thin film: below this Cauchy thickness (nm) the angle offset is looked for before anything is judged by the MSE (engine step 3). */
+export const THIN_ANGLE_NM = 20;
+
+/** thinAngle false: without the thin-film angle search (used when that search did not improve the fit). */
+export function autofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooks: Hooks = {}, thinAngle = true): AutofitResult {
   const t0 = Date.now();
   const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
   const progress = (stage: string, fraction: number) => hooks.onProgress?.({ stage, fraction });
@@ -65,7 +69,21 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   let cauchy0 = cauchyFit(tr);
   if (!cauchy0) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做初始值（Cauchy）擬合。請在「擬合設定」調整透明波段下限或擬合波長。`);
   let thicknessUndetermined = false, fullBand = false;
-  if (cauchyBad(cauchy0)) {
+  // Thin film with 入射角偏移 on: a small angle error alone gives a wrong n with a low MSE, or makes the transparent region look absorbing.
+  // Scan the angle with the Cauchy step first; only the angle of a sound Cauchy fit counts.
+  let thinShift: number | null = null;
+  if (thinAngle && opt.fitAoiShift && cauchy0.thicknessNm < THIN_ANGLE_NM) {
+    let low = Infinity;
+    for (let i = -12; i <= 12; i++) {
+      stop();
+      P.setShift(i * 0.05);
+      const c = cauchyFit(tr)!;
+      if (!cauchyBad(c) && c.thicknessNm < THIN_ANGLE_NM && c.mse < low) { low = c.mse; thinShift = i * 0.05; }
+    }
+    P.setShift(0);
+  }
+  const poorStart = cauchyBad(cauchy0);
+  if (poorStart && thinShift === null) {
     const first = cauchy0;
     let fixed = false;
     for (const step of [100, 250, 500]) {
@@ -122,7 +140,14 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
   let shift = 0;
 
   // ── 3. 入射角偏移（Angle Offset） ──
-  if (opt.fitAoiShift && best.mse >= 1.5) {
+  if (thinShift !== null) {
+    progress('入射角偏移（Angle Offset）', 0.3);
+    const x = fminbound(s => bestOf(s, false).mse, thinShift - 0.05, thinShift + 0.05, 0.001, 16);
+    const qRuns: SplineRun[] = [];
+    const q = bestOf(x, true, qRuns);
+    if (q.mse < 0.8 * best.mse) { best = q; shift = x; runs = qRuns; }
+    else if (poorStart || best.mse >= 1.5) return autofit(points, options, hooks, false);
+  } else if (opt.fitAoiShift && best.mse >= 1.5) {
     progress('入射角偏移（Angle Offset）', 0.3);
     let g = 0, gm = Infinity;
     for (let x = -0.6; x <= 0.6 + 1e-9; x += 0.2) { const m = bestOf(x, false).mse; if (m < gm) { gm = m; g = x; } }

@@ -125,6 +125,25 @@ const noTime = (x: unknown) => JSON.stringify(x, (k, v) => (k === 'seconds' ? un
 const exportsOf = (lib: { nkCsv: typeof nkCsv; psiDeltaCsv: typeof psiDeltaCsv; summaryText: typeof summaryText }, r: AutofitResult) =>
   [lib.nkCsv(r), lib.psiDeltaCsv(r), lib.summaryText(r, { fileName: 'x' }).replace(/計算時間：[^\r\n]*/, '')].join('\n');
 
+if (want('D6')) {
+  // the same film at two thicknesses, a small angle error, plain B-Spline with the angle offset on: the angle is found and n does not move with thickness
+  const simple = (d: number, shift: number, seed: number): PsiDeltaPoint[] => {
+    const g = rngOf(seed), N = filmN(1.6), ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL) {
+      const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: N(wl), name: 'film' }, { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi + shift);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() });
+    }
+    return out;
+  };
+  const run = (d: number, shift: number) => runAutofit(simple(d, shift, 40 + d), { layers: [spec({ rangeNm: [1, 20] })], oxideNm: 2, fitAoiShift: true });
+  for (const shift of [-0.2, -0.05, 0, 0.05, 0.1]) {
+    const a = run(5, shift), b = run(8, shift), dn = nAtRef(b) - nAtRef(a);
+    check(`D6 angle error ${shift}`, [a, b].every(r => Math.abs(r.aoiShiftDeg - shift) <= 0.005 && Math.abs(nAtRef(r) - 1.6) <= 0.02) && Math.abs(dn) <= 0.02,
+      `angle ${a.aoiShiftDeg.toFixed(3)} / ${b.aoiShiftDeg.toFixed(3)}, d ${a.thicknessNm.toFixed(2)} / ${b.thicknessNm.toFixed(2)} nm, n ${nAtRef(a).toFixed(3)} / ${nAtRef(b).toFixed(3)}`);
+  }
+}
+
 if (want('D4')) {
   const dir = resolve('.qa/thinfilm_baseline');
   let base: { run: typeof runAutofit; lib: Parameters<typeof exportsOf>[0] } | null = null;

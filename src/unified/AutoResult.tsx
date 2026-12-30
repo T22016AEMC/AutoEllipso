@@ -2,6 +2,7 @@
  * Result area of the auto-fit page (shared by the page): thickness, MSE, main peak, per-layer results, candidates, warnings,
  * parameter / oscillator tables, Ψ/Δ and n/k charts and the four downloads. Also the column-mapping step of the importer.
  */
+import { THIN_ANGLE_NM } from '../autofit/engine';
 import { useState } from 'react';
 import { ChartSeries, SemilabChart } from '../semilab/SemilabChart';
 import { describeColumns, PsiColumns } from '../semilab/fileImport';
@@ -106,6 +107,15 @@ function thicknessLine(unc: Uncertainty | undefined, layer: number, v: number): 
   return e?.status === 'ok' ? valueWithPm(e, x => fmt(x, 2)) : fmt(v, 2);
 }
 
+/** Thin film fitted with a free n: the n may be wrong although the MSE is low. Words only, no result is changed. */
+export function thinAngleNote(r: AutofitResult): string | null {
+  const splineStart = !r.model || r.model === 'bspline' || r.model === 'genosc';
+  if (!splineStart || r.stack || r.thinFilm || !(r.thicknessNm < THIN_ANGLE_NM)) return null;
+  const angle = r.options.fitAoiShift ? '' : '膜厚小於 20 nm，入射角的小偏差會讓 n 整條偏高或偏低，MSE 不一定看得出來。建議在「擬合設定」勾選「入射角偏移（Angle Offset）」再擬合。';
+  const ultra = r.thicknessNm < 10 ? '膜厚小於 10 nm，n 和膜厚會互相補償，這裡的 n 僅供參考；建議改用「超薄膜模式」。' : '';
+  return angle + ultra || null;
+}
+
 export interface ToManual { disabled: boolean; reason: string; go: () => void }
 
 export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol, scanView, onEditParams, toManual, onLongwave, compare }: { r: AutofitResult; label: string; onDownload: (k: 'nk' | 'psi' | 'efitnk' | 'summary', sol: number) => void; stale?: boolean; sol?: number; onSol?: (i: number) => void; scanView?: ScanView | null; onEditParams?: () => void; toManual?: ToManual; onLongwave?: (free: boolean) => void; compare?: CompareNote[] }) {
@@ -139,6 +149,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
     <section className="sl-card" style={{ marginTop: 12 }} aria-label="結果" data-testid="af-result" data-seconds={full.seconds} data-stale={stale ? "true" : undefined}>
       {isBsplineResult(full) && <div className="sl-infobox" role="note" data-testid="af-bspline-note" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {BSPLINE_ONLY_NOTE}</div>}
       {oscMseHighNote(full) && <div className="sl-infobox" role="note" data-testid="af-osc-mse-high" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {oscMseHighNote(full)}</div>}
+      {thinAngleNote(full) && <div className="sl-infobox" role="note" data-testid="af-thin-angle" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {thinAngleNote(full)}</div>}
       {compare?.map(n => <div key={n.kind} className="sl-muted" data-testid={`af-compare-${n.kind}`} style={{ fontSize: 13, margin: '4px 0' }}>{n.text}</div>)}
       {noRange && <div className="sl-warnbox" role="alert" data-testid="af-top-range-hint" style={{ fontSize: 15 }}><b>{NO_RANGE_TOP}</b>
         {scanView && <button type="button" className="uf-linkbtn" data-testid="af-top-goto-range" style={{ marginLeft: 10 }} onClick={scanView.onGoRange}>跳到膜厚欄位</button>}</div>}

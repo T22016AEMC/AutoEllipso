@@ -26,7 +26,7 @@ export function DropZone({ title, hint, accept, multiple, disabled, testId, onFi
       onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } }}
       onDragOver={e => { if (disabled) return; e.preventDefault(); setOver(true); }}
       onDragLeave={() => setOver(false)}
-      onDrop={e => { e.preventDefault(); setOver(false); if (!disabled) { const f = [...e.dataTransfer.files]; if (f.length) onFiles(multiple ? f : f.slice(0, 1)); } }}
+      onDrop={e => { e.preventDefault(); e.stopPropagation(); setOver(false); if (!disabled) { const f = [...e.dataTransfer.files]; if (f.length) onFiles(multiple ? f : f.slice(0, 1)); } }}
     >
       <input ref={ref} type="file" accept={accept} multiple={multiple} style={{ display: 'none' }} data-testid={`${testId}-input`}
         onClick={e => e.stopPropagation()}

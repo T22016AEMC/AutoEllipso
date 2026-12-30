@@ -6,14 +6,14 @@ export const THIN_ASSUMED_NOTE = 'n 為假設值';
 export const THIN_OXIDE_NOTE = '膜下氧化層若與空白片差 0.1 nm，膜厚約差 0.1 nm。';
 const nText = (v: number) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? v.toFixed(2) : v.toFixed(3));
 
-/** The range as 「n = a～b 時為 A～B nm」; a failed end is said, never left out. */
+/** The range as 「n = a～b 時為 A～B nm」, thinner end first with its own n; a failed end is said, never left out. */
 export function thinRangeText(t: ThinFilmInfo): string {
   const [a, b] = t.range;
   const note = t.range.filter(r => r.note && r.thicknessNm !== null).map(r => `n = ${nText(r.n)} 的膜厚${r.note}`);
   const tail = note.length ? `（${note.join('、')}）` : '';
   if (a.thicknessNm !== null && b.thicknessNm !== null) {
-    const lo = Math.min(a.thicknessNm, b.thicknessNm), hi = Math.max(a.thicknessNm, b.thicknessNm);
-    return `n = ${nText(a.n)}～${nText(b.n)} 時為 ${lo.toFixed(2)}～${hi.toFixed(2)} nm${tail}`;
+    const [lo, hi] = a.thicknessNm <= b.thicknessNm ? [a, b] : [b, a];
+    return `n = ${nText(lo.n)}～${nText(hi.n)} 時為 ${lo.thicknessNm!.toFixed(2)}～${hi.thicknessNm!.toFixed(2)} nm${tail}`;
   }
   return t.range.map(r => (r.thicknessNm === null ? `n = ${nText(r.n)} 的膜厚算不出來：${r.note}` : `n = ${nText(r.n)} 時為 ${r.thicknessNm.toFixed(2)} nm`)).join('；') + tail;
 }
