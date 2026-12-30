@@ -224,7 +224,7 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{ou
 }
 
 .app-toolbar.ui1-surface { background: var(--bg); }
-.app-toolbar #btn-new-project, .app-toolbar #btn-open-project, .app-toolbar #btn-save-project, .app-toolbar #btn-model-library, .app-toolbar #btn-unit-tests { background: transparent; border-color: transparent; }
+.app-toolbar #btn-new-project, .app-toolbar #btn-open-project, .app-toolbar #btn-save-project, .app-toolbar #btn-model-library, .app-toolbar #btn-fit-guide, .app-toolbar #btn-unit-tests { background: transparent; border-color: transparent; }
 .app-toolbar #btn-new-project:hover, .app-toolbar #btn-open-project:hover, .app-toolbar #btn-save-project:hover { background: var(--info-bg); }
 .mobile-workspace-nav a { color: var(--primary); }
 .ui1-modal button.bg-gradient-to-r { background: var(--primary); color: var(--card); }

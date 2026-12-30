@@ -9,6 +9,7 @@ import {defaultOpticalExport} from '../fitting/fitPresentation';
 import React from 'react';
 import { APP_VERSION,BUILD_COMMIT } from '../version';
 import { useEscClose } from './useEscClose';
+import { FitGuideModal } from './FitGuideModal';
 import {
   FolderOpen,
   Save,
@@ -78,6 +79,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   const [showAbout, setShowAbout] = React.useState(false);
   const closeAbout = React.useCallback(() => setShowAbout(false), []);
   useEscClose(showAbout, closeAbout);
+  const [showGuide, setShowGuide] = React.useState(false);
+  const closeGuide = React.useCallback(() => setShowGuide(false), []);
   const [showAdvancedMenu, setShowAdvancedMenu] = React.useState(false);
   const isAggressive = (project.fittingConfig.fittingStrategy ?? 'aggressive') === 'aggressive';
 
@@ -367,6 +370,8 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
           <BookOpen className="w-3.5 h-3.5 text-slate-400" />
           <span>光學資料庫</span>
         </button>
+        {(autoPage || manualPage) && <button id="btn-fit-guide" type="button" onClick={() => setShowGuide(true)} className="px-2.5 py-1.5 rounded text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700/80 flex items-center space-x-1 transition-colors" title="各種膜厚與吸收情況的擬合建議（只供閱讀）"><span>擬合建議</span></button>}
+        <FitGuideModal open={showGuide} onClose={closeGuide} />
         {(autoPage || manualPage) && <button id="btn-about" type="button" onClick={() => setShowAbout(true)} className="px-2.5 py-1.5 rounded text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 border border-slate-700/80 flex items-center space-x-1 transition-colors" title="版本與說明"><span>關於</span></button>}
         {showAbout && <div className="ui1-surface ui1-modal fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="關於" data-testid="about-modal">
           <div className="bg-slate-900 border border-slate-700 rounded-xl shadow-2xl w-full max-w-sm overflow-hidden">
