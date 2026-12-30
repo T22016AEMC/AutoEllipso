@@ -10,6 +10,7 @@ import { DropZone } from '../semilab/DropZone';
 import { useEscClose } from '../components/useEscClose';
 import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
 import { autoOf, AUTO_DEFAULTS, defaultOxide, fitRangeOf, layerHasRange, resetSettings, settingsOf, transparentWarning, WAVELENGTH_RANGE_PROBLEM } from './autoBridge';
+import { ThinFilmSettingsRows } from './ThinFilmSettingsRows';
 
 const SPACINGS = [0.03, 0.05, 0.06, 0.07, 0.1, 0.15];
 const field = 'bg-slate-800 border border-slate-700 rounded px-2 py-1 text-slate-100 font-mono text-xs w-24';
@@ -63,6 +64,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
           <button onClick={onClose} aria-label="關閉" className="text-slate-400 hover:text-white p-1 rounded hover:bg-slate-700 text-sm">✕</button>
         </div>
         <div className="overflow-y-auto min-h-0 flex-1" data-testid="settings-scroll"><fieldset disabled={busy} className="p-5 space-y-3 text-xs text-slate-200 border-0 min-w-0">
+          <ThinFilmSettingsRows project={project} onChange={onChange} Row={Row} Num={N} />
           <Row title="擬合波長範圍 (nm)" hint={d ? `資料：${d.wavelengthMin.toFixed(1)}–${d.wavelengthMax.toFixed(1)} nm。範圍外的點不參與擬合。` : '先匯入資料。'}>
             <NWl value={cfg.fitWavelengthMin ?? d?.wavelengthMin} label="擬合波長下限 (nm)" onCommit={v => onChange(p => ({ ...p, fittingConfig: { ...p.fittingConfig, fitWavelengthMin: v ?? p.experimentData?.wavelengthMin } }))} allowBlank />
             <span>–</span>

@@ -22,6 +22,7 @@ import { AutoParamPanel } from './AutoParamPanel';
 import { Result, ScanView } from './AutoResult';
 import { AutoSettingsModal } from './AutoSettingsModal';
 import { AutoParamModal } from './AutoParamModal';
+import { thinResultLine } from '../autofit/thinFilmText';
 import { fixed } from '../autofit/numfmt';
 import { layersFromAuto } from '../autofit/manualStack';
 import { ImportModal } from './ImportModal';
@@ -275,7 +276,7 @@ export default function AutoPage({ shared, active, onResult, onSendToManual }: {
     const v = solutionView(cur, solShown), st = cur.stack, bad = unusableReason(cur), pk = peaksByHeight(v.peaks)[0];
     const stackLayers = st ? st.solutions[solShown].layers : null;
     const thk = (i: number, nm: number) => thicknessPm(cur, solShown, stale, i) ?? fmt(nm);
-    const th = v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；符合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考')
+    const th = v.thinFilm ? thinResultLine(v.thicknessNm, v.thinFilm) : v.thicknessUndetermined ? (v.scan ? `膜厚 ${UNDETERMINED_BY_SPECTRUM}（採用 ${fmt(v.thicknessNm)} nm${noRange ? '，僅供參考' : ''}；符合的區間 ${v.scan.intervals.map(q => `${fmt(q.loNm, 1)}–${fmt(q.hiNm, 1)}`).join('、')} nm）` : '膜厚無法唯一決定，僅供參考')
       : stackLayers ? `膜厚 ${stackLayers.length === 1 ? `${thk(0, stackLayers[0].thicknessNm)} nm` : stackLayers.map((l, i) => `第 ${i + 1} 層 ${thk(i, l.thicknessNm)} nm`).join('、')}`
       : `膜厚 ${thk(0, v.thicknessNm)} nm${noRange ? '（僅供參考）' : ''}`;
     const tags = [v.thicknessUndetermined ? '僅供參考' : '', st?.nonUnique ? `不唯一（${st.solutions.length} 個候選解，目前看候選 ${solShown + 1}）` : '', bad && !v.thicknessUndetermined ? '不可當結果' : ''].filter(Boolean);

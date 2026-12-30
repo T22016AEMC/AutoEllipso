@@ -41,6 +41,38 @@ export interface AutofitOptions {
   kkSpline?: boolean;
   /** Auto page: after the normal fit add a surface roughness layer (effective medium, thickness only) and refit everything together. Absent = off. */
   surfaceRoughness?: boolean;
+  /** Ultra-thin film mode (thinFilm.ts): n at a reference wavelength is given, the thickness is fitted. Absent = the normal fit. */
+  thinFilm?: ThinFilmOptions;
+}
+
+/** Where the given n came from. */
+export type ThinFilmNSource = 'user' | 'file' | 'assumed';
+/** A measured bare wafer. */
+export interface ThinFilmBlank { name: string; importedAt?: string; points: PsiDeltaPoint[] }
+export interface ThinFilmOptions {
+  /** Reference wavelength (nm) of the given n. */
+  refNm: number;
+  /** n at the reference wavelength; null = not given (the fit cannot run). */
+  n: number | null;
+  nSource: ThinFilmNSource;
+  nSourceName?: string | null;
+  /** k = 0 from this wavelength up (nm); null = no limit. */
+  kZeroAboveNm: number | null;
+  blank: ThinFilmBlank | null;
+  /** Take the bare wafer's residual (model − measured) out of the film's data. */
+  subtractBlank?: boolean;
+}
+export interface ThinFilmInfo {
+  refNm: number; n: number; nSource: ThinFilmNSource; nSourceName: string | null;
+  kZeroAboveNm: number | null;
+  /** k at the reference wavelength. */
+  kRef: number;
+  /** Angle offset fitted with the film (deg). */
+  aoiShiftDeg: number;
+  /** Thickness for n − 0.1 and n + 0.1. thicknessNm null: that fit failed (note says why). */
+  range: { n: number; thicknessNm: number | null; mse?: number; note?: string }[];
+  blank: { name: string; oxideNm: number; interfaceNm: number; aoiShiftDeg: number; mse: number } | null;
+  subtracted: boolean;
 }
 
 export type TargetModel = 'auto' | 'cauchy' | 'genosc';
@@ -126,6 +158,8 @@ export interface AutofitResult {
   notes: string[];
   seconds: number;
   options: AutofitOptions;
+  /** Ultra-thin film mode result (model 'bspline'); absent for every other fit. */
+  thinFilm?: ThinFilmInfo;
   /** Which fit produced the result (absent = B-spline, the default engine). */
   model?: 'bspline' | 'cauchy' | 'genosc' | 'stack';
   /** Thickness search range from the expected thickness (nm), and whether the result sits on its boundary. */

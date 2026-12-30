@@ -136,6 +136,21 @@ export interface AutoFitSettings {
   thicknessMaxNm: number;
   /** Surface roughness layer (effective medium) added after the normal fit. Absent = off. */
   surfaceRoughness?: boolean;
+  /** Ultra-thin film mode (about 10 nm and below). Absent or on = false: off. */
+  thinFilm?: ThinFilmSettings;
+}
+
+/** Settings of the ultra-thin film mode as the project keeps them (the bare wafer's data is stored with them). */
+export interface ThinFilmSettings {
+  on: boolean;
+  refNm: number;
+  n: number | null;
+  nSource: import('../autofit/types').ThinFilmNSource;
+  nSourceName?: string | null;
+  kZeroOn: boolean;
+  kZeroNm: number | null;
+  blank: import('../autofit/types').ThinFilmBlank | null;
+  subtractBlank: boolean;
 }
 
 export interface Substrate {

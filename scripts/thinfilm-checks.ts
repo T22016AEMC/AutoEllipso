@@ -1,0 +1,186 @@
+/**
+ * Checks of the ultra-thin film mode (src/autofit/thinFilm.ts).
+ *
+ *   npm run test:thinfilm            all checks
+ *   npm run test:thinfilm -- D1 D2   only these
+ *
+ * D1  synthetic data (public, fixed seeds): Si / interface / SiO2, films of 3.5 and 7.0 nm, n = 1.5, 1.6, 1.7, UV absorption
+ *     that obeys Kramers–Kronig, 65/70/75°, a systematic residual shared with the bare wafer and NCS noise σ = 0.0004
+ * D2  Kramers–Kronig: the closed-form ε1 of the bases against an independent fine-grid integral
+ * D3  every case the mode cannot run has a clear message
+ * D4  with the mode off the results are bit for bit those of the commit before the mode (time of calculation aside)
+ * D5  local measured data: files, settings and expected values come from a git-ignored file; without it the check is skipped
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { nkCsv, psiDeltaCsv, summaryText } from '../src/autofit/exports';
+import { psiDeltaFromNcs, ncsFromPsiDelta } from '../src/autofit/kernel';
+import { HC } from '../src/autofit/problem';
+import { readSeFile } from '../src/autofit/seFile';
+import { runAutofit } from '../src/autofit/target';
+import { thinBasisEps1, thinBasisEps2, thinBasisStarts, THIN_SPACING_EV } from '../src/autofit/thinFilm';
+import type { AutofitOptions, AutofitResult, LayerSpec, PsiDeltaPoint, ThinFilmOptions } from '../src/autofit/types';
+import { computeTaucLorentzEps1, computeTaucLorentzEps2 } from '../src/models/taucLorentz';
+import { Complex } from '../src/optics/complex';
+import { getSiliconOpticalConstants } from '../src/optics/materials';
+import { DEFAULT_OXIDE_MATERIAL, getOxideMaterial } from '../src/optics/oxideMaterials';
+import { emaEps } from '../src/autofit/ema';
+import { solveEllipsometryTMM } from '../src/solver/transferMatrix';
+
+const BASE_COMMIT = 'faf70b8';
+const LOCAL = '.qa/thinfilm_20261230/cases.json';
+const only = process.argv.slice(2);
+const want = (g: string) => !only.length || only.includes(g);
+let failures = 0;
+const check = (id: string, ok: boolean, detail = '') => { if (!ok) failures++; console.log(`${ok ? 'PASS' : 'FAIL'}  ${id.padEnd(34)} ${detail}`); };
+
+// ── synthetic data ──
+const AOIS = [65, 70, 75];
+const WL = Array.from({ length: 270 }, (_, i) => 193 + 3 * i);
+const rngOf = (seed: number) => { let s = seed >>> 0; const u = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) + 1) / (2 ** 32 + 2); return () => Math.sqrt(-2 * Math.log(u())) * Math.cos(2 * Math.PI * u()); };
+const nkC = (re: number, im: number) => { const m = Math.hypot(re, im); return new Complex(Math.sqrt((m + re) / 2), Math.sqrt(Math.max(0, (m - re) / 2))); };
+const OX_NM = 1.4, INT_NM = 0.8, SHIFT = -0.2, REF = 632.8;
+const TL = [30, 4.6, 1.2, 3.6] as const;
+const filmN = (n: number) => {
+  const inf = n * n - computeTaucLorentzEps1(HC / REF, ...TL);
+  return (wl: number) => nkC(inf + computeTaucLorentzEps1(HC / wl, ...TL), computeTaucLorentzEps2(HC / wl, ...TL));
+};
+function synth(seed: number, film: { d: number; n: number } | null): PsiDeltaPoint[] {
+  const g = rngOf(seed), out: PsiDeltaPoint[] = [], ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), N = film ? filmN(film.n) : null, v = new Float64Array(3);
+  for (const aoi of AOIS) for (const wl of WL) {
+    const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+    const eSi = { re: si.n * si.n - si.k * si.k, im: 2 * si.n * si.k }, eOx = { re: o.n * o.n - o.k * o.k, im: 2 * o.n * o.k };
+    const mix = emaEps(eOx, eSi);
+    const layers = [...(film ? [{ thicknessNm: film.d, N: N!(wl), name: 'film' }] : []), { thicknessNm: OX_NM, N: nkC(eOx.re, eOx.im), name: 'ox' }, { thicknessNm: INT_NM, N: nkC(mix.re, mix.im), name: 'int' }];
+    const r = solveEllipsometryTMM(new Complex(1, 0), layers, new Complex(si.n, si.k), wl, aoi + SHIFT);
+    ncsFromPsiDelta(r.psiDeg, r.deltaDeg, v, 0);
+    // a residual of the instrument that the bare wafer and the film share, then noise
+    for (let q = 0; q < 3; q++) v[q] += 0.0015 * Math.sin(wl / (70 + 25 * q) + aoi / 7 + q) + 0.0004 * g();
+    const m = psiDeltaFromNcs(v[0], v[1], v[2]);
+    out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: m.psi, deltaDeg: m.delta });
+  }
+  return out;
+}
+const spec = (o: Partial<LayerSpec> = {}): LayerSpec => ({ kind: 'film', model: 'auto', start: 'auto', expectedNm: null, tolPct: null, name: 'film', ...o });
+const BLANK = synth(11, null);
+const thin = (o: Partial<ThinFilmOptions> = {}): ThinFilmOptions => ({ refNm: REF, n: 1.6, nSource: 'user', kZeroAboveNm: 410, blank: { name: 'synthetic bare wafer', points: BLANK }, subtractBlank: true, ...o });
+const fit = (pts: PsiDeltaPoint[], o: Partial<ThinFilmOptions> = {}, extra: Partial<AutofitOptions> = {}) => runAutofit(pts, { layers: [spec()], thinFilm: thin(o), ...extra });
+const nAtRef = (r: AutofitResult) => { const w = r.wavelengthNm; let i = 0; while (i < w.length - 2 && w[i + 1] < REF) i++; const f = (REF - w[i]) / (w[i + 1] - w[i]); return r.n[i] + f * (r.n[i + 1] - r.n[i]); };
+
+if (want('D1')) {
+  let seed = 100;
+  for (const d of [3.5, 7.0]) for (const n of [1.5, 1.6, 1.7]) {
+    const r = fit(synth(++seed, { d, n }), { n });
+    // n at the reference wavelength is evaluated from the model itself, not interpolated on the data grid
+    const pts = synth(seed, { d, n });
+    const extra = [...pts, ...AOIS.map(aoi => { const a = pts.find(p => p.aoiDeg === aoi && p.wavelengthNm === 631)!; return { ...a, wavelengthNm: REF }; })];
+    const atRef = fit(extra, { n });
+    const nRef = atRef.n[atRef.wavelengthNm.indexOf(REF)];
+    const kAbove = Math.max(...r.k.filter((_, i) => r.wavelengthNm[i] >= 410).map(Math.abs));
+    check(`D1 ${d} nm n=${n}`, Math.abs(r.thicknessNm - d) <= 0.05 && Math.abs(nRef - n) <= 1e-6 && kAbove === 0,
+      `d ${r.thicknessNm.toFixed(3)} nm, n ${nRef.toFixed(8)}, max k(≥410) ${kAbove}, MSE ${r.mse.toFixed(3)}, range ${r.thinFilm!.range.map(q => q.thicknessNm?.toFixed(3)).join('/')}, ${r.seconds.toFixed(1)} s`);
+  }
+}
+
+if (want('D2')) {
+  // (2/π) ∫ (x B(x) − E B(E)) / (x² − E²) dx + (2/π) E B(E) P∫ dx / (x² − E²), midpoint rule on a fine grid
+  const numeric = (E: number, t: number) => {
+    const a = t, b = t + 4 * THIN_SPACING_EV, N = 40000, h = (b - a) / N, eb = thinBasisEps2(E, t);
+    let s = 0;
+    for (let i = 0; i < N; i++) { const x = a + (i + 0.5) * h; s += (x * thinBasisEps2(x, t) - E * eb) / (x * x - E * E) * h; }
+    const pv = eb === 0 ? 0 : Math.log(Math.abs((b - E) * (a + E) / ((b + E) * (a - E)))) / (2 * E);
+    return 2 / Math.PI * (s + E * eb * pv);
+  };
+  const starts = thinBasisStarts(HC / 1000, HC / 193, null);
+  let worst = 0;
+  for (const t of starts) for (const E of [1.25, 1.9593, 2.35, 3.05, 3.4, 3.7501, 4.11, 5.02, 6.4]) worst = Math.max(worst, Math.abs(thinBasisEps1(E, t) - numeric(E, t)));
+  check('D2 KK closed form vs numeric', worst <= 1e-3, `max |Δε1| ${worst.toExponential(2)} (${starts.length} bases)`);
+  // and the whole ε1 of a fit: ε∞ + pole + Σ c·KK is what thinBasisEps1 gives, so the sum of bases obeys it too
+  const kept = thinBasisStarts(HC / 1000, HC / 193, 410);
+  check('D2 k = 0 bases', kept.every(t => t >= HC / 410 - 1e-9) && kept.every(t => thinBasisEps2(HC / 410, t) === 0), `${kept.length} bases from ${kept[0].toFixed(2)} eV`);
+}
+
+if (want('D3')) {
+  const film = synth(1, { d: 3.5, n: 1.6 });
+  const says = (id: string, run: () => unknown, re: RegExp) => {
+    try { run(); check(id, false, 'no error'); }
+    catch (e) { const m = e instanceof Error ? e.message : String(e); check(id, re.test(m), m); }
+  };
+  says('D3 n blank', () => fit(film, { n: null }), /請先填參考波長的 n/);
+  says('D3 reference outside range', () => fit(film, { refNm: 1500 }), /參考波長 1500 nm 不在擬合波長範圍/);
+  says('D3 blank misses an angle', () => fit(film, { blank: { name: 'b', points: BLANK.filter(p => p.aoiDeg !== 70) } }), /缺少 70° 的數據/);
+  says('D3 blank too short', () => fit(film, { blank: { name: 'b', points: BLANK.filter(p => p.wavelengthNm <= 700) } }), /沒有涵蓋擬合波長/);
+  says('D3 two layers', () => fit(film, {}, { layers: [spec(), spec()] }), /只支援單層膜/);
+  says('D3 not B-Spline', () => fit(film, {}, { layers: [spec({ model: 'cauchy' })] }), /只支援模型「B-Spline」/);
+  says('D3 user start', () => fit(film, {}, { layers: [spec({ start: 'user' })] }), /只支援起始值「自動」/);
+  says('D3 roughness on', () => fit(film, {}, { surfaceRoughness: true }), /不支援表面粗糙層/);
+  says('D3 measured substrate + blank', () => fit(film, {}, { substrate: { kind: 'nk', name: 'x', wavelengthNm: [190, 1100], n: [3, 3], k: [0, 0] } }), /不可與空白片並用/);
+  says('D3 subtract without blank', () => fit(film, { blank: null, subtractBlank: true }), /沒有空白片/);
+}
+
+/** JSON without the calculation times (the only thing that may differ between two runs). */
+const noTime = (x: unknown) => JSON.stringify(x, (k, v) => (k === 'seconds' ? undefined : v));
+const exportsOf = (lib: { nkCsv: typeof nkCsv; psiDeltaCsv: typeof psiDeltaCsv; summaryText: typeof summaryText }, r: AutofitResult) =>
+  [lib.nkCsv(r), lib.psiDeltaCsv(r), lib.summaryText(r, { fileName: 'x' }).replace(/計算時間：[^\r\n]*/, '')].join('\n');
+
+if (want('D4')) {
+  const dir = resolve('.qa/thinfilm_baseline');
+  let base: { run: typeof runAutofit; lib: Parameters<typeof exportsOf>[0] } | null = null;
+  try {
+    rmSync(dir, { recursive: true, force: true }); mkdirSync(dir, { recursive: true });
+    const list = execFileSync('git', ['ls-tree', '-r', '--name-only', BASE_COMMIT, 'src'], { encoding: 'utf8' }).split('\n').filter(f => /\.(ts|tsx|json)$/.test(f));
+    const { writeFileSync } = await import('node:fs');
+    for (const f of list) { mkdirSync(join(dir, f, '..'), { recursive: true }); writeFileSync(join(dir, f), execFileSync('git', ['show', `${BASE_COMMIT}:${f}`], { maxBuffer: 1 << 28 })); }
+    const load = (f: string) => import(pathToFileURL(join(dir, f)).href);
+    base = { run: (await load('src/autofit/target.ts')).runAutofit, lib: await load('src/autofit/exports.ts') };
+  } catch (e) { console.log(`SKIP  D4：讀不到基準版本 ${BASE_COMMIT}（${e instanceof Error ? e.message.split('\n')[0] : String(e)}）`); }
+  if (base) {
+    const transparent = synth(7, { d: 90, n: 1.6 }), uv = synth(8, { d: 60, n: 1.7 }), ultra = synth(9, { d: 7, n: 1.6 });
+    const cases: [string, PsiDeltaPoint[], Partial<AutofitOptions>][] = [
+      ['B-Spline default', uv, { layers: [spec()] }],
+      ['B-Spline ultra-thin', ultra, { layers: [spec()], oxideNm: 2 }],
+      ['Cauchy', transparent, { layers: [spec({ model: 'cauchy' })], fitMinNm: 400 }],
+      ['Tauc-Lorentz', uv, { layers: [spec({ model: 'tauc-lorentz', oscCount: 1 })] }],
+    ];
+    for (const [name, pts, o] of cases) {
+      const now = runAutofit(pts, o), was = base.run(pts, o);
+      const same = noTime(now) === noTime(was), files = exportsOf({ nkCsv, psiDeltaCsv, summaryText }, now) === exportsOf(base.lib, was);
+      check(`D4 ${name}`, same && files, `result ${same ? 'identical' : 'DIFFERS'}, CSV + summary ${files ? 'identical' : 'DIFFER'}, d ${now.thicknessNm.toFixed(3)} nm`);
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+if (want('D5')) {
+  if (!existsSync(LOCAL)) console.log(`SKIP  D5：沒有本機設定檔 ${LOCAL}`);
+  else {
+    const cfg = JSON.parse(readFileSync(LOCAL, 'utf8'));
+    const se = (f: string) => { const b = readFileSync(join(cfg.dir, f)); return readSeFile(b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) as ArrayBuffer).points; };
+    const blank = { name: cfg.blank, points: se(cfg.blank) };
+    const near = (a: number, b: number, tol: number) => Math.abs(a - b) <= tol + 1e-9;
+    const table: string[] = [];
+    for (const c of cfg.cases) {
+      const r = runAutofit(se(c.file), { layers: [spec()], fitMinNm: cfg.fitMinNm, fitMaxNm: cfg.fitMaxNm,
+        thinFilm: { refNm: cfg.refNm, n: cfg.n, nSource: 'assumed', kZeroAboveNm: c.kZero ? cfg.kZeroNm : null, blank, subtractBlank: c.subtract } });
+      const t = r.thinFilm!, e = c.expect, parts: string[] = [];
+      let ok = true;
+      const say = (label: string, got: number, exp: number, tol: number) => { if (!near(got, exp, tol)) ok = false; parts.push(`${label} ${got.toFixed(3)} (期望 ${exp})`); };
+      say('空白 SiO2', t.blank!.oxideNm, cfg.blankExpect.oxideNm, 0.03); say('界面', t.blank!.interfaceNm, cfg.blankExpect.interfaceNm, 0.03);
+      say('偏移', t.blank!.aoiShiftDeg, cfg.blankExpect.aoiShiftDeg, 0.005); say('空白 MSE', t.blank!.mse, cfg.blankExpect.mse, 0.05);
+      if (e.d !== undefined) say('膜厚', r.thicknessNm, e.d, 0.05);
+      if (e.mse !== undefined) say('MSE', r.mse, e.mse, 0.05);
+      if (e.range) { const got = t.range.map(q => q.thicknessNm ?? NaN).sort((a, b) => a - b); say('範圍下', got[0], e.range[0], 0.05); say('範圍上', got[1], e.range[1], 0.05); }
+      const [bLo, bHi] = cfg.falseKBandNm, band = r.k.filter((_, i) => r.wavelengthNm[i] >= bLo && r.wavelengthNm[i] <= bHi), kMax = Math.max(...band);
+      if (e.fakeK !== undefined) { if (!(kMax >= e.fakeK)) ok = false; parts.push(`${bLo}–${bHi} nm max k ${kMax.toFixed(4)} (期望 ≥ ${e.fakeK})`); }
+      if (c.kZero) { if (kMax !== 0) ok = false; parts.push(`${bLo}–${bHi} nm max k ${kMax}`); }
+      check(`D5 ${c.id}`, ok, parts.join('; '));
+      table.push(`${c.id}\td ${r.thicknessNm.toFixed(3)}\tMSE ${r.mse.toFixed(3)}\trange ${t.range.map(q => q.thicknessNm?.toFixed(3)).join(' / ')}\tkref ${t.kRef.toFixed(4)}\toff ${t.aoiShiftDeg.toFixed(3)}\t${r.seconds.toFixed(1)} s\twarnings ${r.warnings.length}`);
+    }
+    console.log(table.join('\n'));
+  }
+}
+
+console.log(failures ? `\n${failures} check(s) FAILED` : '\nall checks passed');
+process.exitCode = failures ? 1 : 0;

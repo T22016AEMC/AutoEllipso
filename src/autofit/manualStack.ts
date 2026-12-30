@@ -539,6 +539,7 @@ export function layersFromAuto(r: AutofitResult | null | undefined, sol = 0): { 
 }
 function layersFromAutoPlain(r: AutofitResult | null | undefined, sol: number): { layers: MLayer[] | null; reason?: string; note?: string } {
   if (!r) return { layers: null, reason: '自動擬合頁還沒有結果。請先在自動擬合頁擬合一次。' };
+  if (r.thinFilm) return { layers: null, reason: '超薄膜模式的結果沒有可以帶入手動擬合的層。' };
   if (!r.stack) {
     const f = r.layerFits?.[0];
     if (f && isOscModel(f.model) && f.oscCount) {

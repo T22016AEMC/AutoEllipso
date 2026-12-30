@@ -7,6 +7,8 @@
  */
 import { filmOptions } from '../autofit/manualFit';
 import { checkLayers } from '../autofit/stack';
+import { thinFilmProblem } from '../autofit/thinFilm';
+import { THIN_ASSUMED_NOTE } from '../autofit/thinFilmText';
 import { genOscIds, genOscTable, isOscModel, modelLabelIn, REGISTRY_ID, registryTable, resizeGenOsc, oscCountOf } from '../autofit/layerModels';
 import { HC } from '../autofit/problem';
 import type { AutofitOptions, AutofitResult, LayerSpec, ModelKey, ParamSpec, PsiDeltaPoint, SubstrateSpec } from '../autofit/types';
@@ -15,7 +17,7 @@ import { DEFAULT_OPTIONS } from '../autofit/types';
 import { GENOSC_IDS } from '../models/genOscLayer';
 import { modelRegistry } from '../modelRegistry/registry';
 import { DEFAULT_OXIDE_MATERIAL } from '../optics/oxideMaterials';
-import type { AutoFitSettings, AutoLayerSettings, EllipsometryProject, ExperimentDataset, Layer, ParameterValue } from '../types/ellipsometry';
+import type { AutoFitSettings, AutoLayerSettings, EllipsometryProject, ExperimentDataset, Layer, ParameterValue, ThinFilmSettings } from '../types/ellipsometry';
 
 export const AUTO_DEFAULTS: AutoFitSettings = { transparentMinNm: DEFAULT_OPTIONS.transparentMinNm, nodeSpacingEv: null, kk: false, fitAoiShift: false, thicknessMinNm: DEFAULT_OPTIONS.thicknessMinNm, thicknessMaxNm: DEFAULT_OPTIONS.thicknessMaxNm };
 /** Key 'auto' = B-Spline for one layer, Drude + 3 Lorentz for several. An old project's layer without settings reads as this (a chosen model). */
@@ -35,6 +37,8 @@ export function withRememberedModel(p: EllipsometryProject): EllipsometryProject
   return { ...p, layers: [layerWithModel(p.layers[0], last, null, emaxOfProject(p))] };
 }
 export const MAX_LAYERS = 3;
+export const THIN_DEFAULTS: ThinFilmSettings = { on: false, refNm: 632.8, n: null, nSource: 'user', nSourceName: null, kZeroOn: false, kZeroNm: null, blank: null, subtractBlank: false };
+export const thinOf = (p: EllipsometryProject): ThinFilmSettings => ({ ...THIN_DEFAULTS, ...p.autoFit?.thinFilm });
 export const settingsOf = (p: EllipsometryProject): AutoFitSettings => ({ ...AUTO_DEFAULTS, ...p.autoFit });
 export const autoOf = (l: Layer): AutoLayerSettings => ({ ...DEFAULT_AUTO_LAYER, ...l.auto });
 /** Models whose start can be set by the user (a parameter table exists). */
@@ -185,6 +189,12 @@ export function problemOf(p: EllipsometryProject): string | null {
     const specs = layerSpecsOf(p);
     checkLayers(specs);
     for (const [i, s] of specs.entries()) if (s.start === 'user' && isOscModel(s.model) && !(s.params ?? []).some(q => q.id === 'A1')) throw new Error(`第 ${i + 1} 層：振子表是空的。`);
+    const thin = thinOf(p);
+    if (thin.on) {
+      if (thin.kZeroOn && !(thin.kZeroNm !== null && thin.kZeroNm > 0)) return '超薄膜模式：請填「此波長以上 k = 0」的波長，或關閉這個開關。';
+      const why = thinFilmProblem(pointsOf(p), optionsOf(p));
+      if (why) return why;
+    }
     return nkCoverage(p)?.message ?? null;
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
@@ -199,13 +209,25 @@ export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'l
     ...DEFAULT_OPTIONS, transparentMinNm: s.transparentMinNm, fitMinNm: lo, fitMaxNm: hi, aois, nodeSpacingEv: s.nodeSpacingEv, fitAoiShift: s.fitAoiShift,
     thicknessMinNm: s.thicknessMinNm, thicknessMaxNm: s.thicknessMaxNm, oxideNm: oxideNmOf(p), substrate: substrateSpecOf(p), kkSpline: s.kk || undefined,
     ...(s.surfaceRoughness ? { surfaceRoughness: true } : {}),
+    ...(s.thinFilm?.on ? { thinFilm: thinOptionsOf(thinOf(p)) } : {}),
   };
 }
+const thinOptionsOf = (t: ThinFilmSettings) => ({
+  refNm: t.refNm, n: t.n, nSource: t.nSource, nSourceName: t.nSourceName ?? null, kZeroAboveNm: t.kZeroOn ? t.kZeroNm : null,
+  blank: t.blank, subtractBlank: !!t.blank && t.subtractBlank,
+});
+/** For the signatures: the bare wafer as file name, number of points and import time, not every point. */
+const shortBlank = (key: string, value: unknown) => {
+  const b = key === 'blank' && value ? (value as { name?: string; importedAt?: string; points?: unknown[] }) : null;
+  return b?.points ? { name: b.name, count: b.points.length, importedAt: b.importedAt } : value;
+};
 /** Options of the step-by-step manual fit: the project's engine options and the film of its first layer (what the auto page builds for it). */
 export function manualOptionsOf(p: EllipsometryProject, rangeNm?: [number, number] | null): Partial<AutofitOptions> {
   // the manual model is independent of the auto page's layers: only a single auto layer's range is offered as the start of 建立新模型
   const l = p.layers[0], a = l ? autoOf(l) : DEFAULT_AUTO_LAYER;
-  return filmOptions(engineOptionsOf(p), rangeNm !== undefined ? rangeNm : p.layers.length === 1 && l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
+  const { thinFilm: _thin, ...base } = engineOptionsOf(p);   // an auto-page mode; the manual page does not use it
+  void _thin;
+  return filmOptions(base, rangeNm !== undefined ? rangeNm : p.layers.length === 1 && l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
 }
 export function optionsOf(p: EllipsometryProject): AutofitOptions {
   return { ...engineOptionsOf(p), layers: layerSpecsOf(p) };
@@ -215,14 +237,14 @@ export function optionsOf(p: EllipsometryProject): AutofitOptions {
 export function inputSignature(p: EllipsometryProject): string {
   const d = p.experimentData;
   let opts = '';
-  try { opts = JSON.stringify(optionsOf(p)); } catch { opts = 'invalid'; }
+  try { opts = JSON.stringify(optionsOf(p), shortBlank); } catch { opts = 'invalid'; }
   return `${d?.filename}|${d?.importedAt}|${d?.points.length}|${d?.points[0]?.psiExp}|${opts}`;
 }
 
 /** What makes two fits "the same data" for 「模型比較」: the data, the wavelength range, the angles, the substrate and the oxide (the layers and models are what is compared). */
 export function dataSignature(p: EllipsometryProject): string {
   const d = p.experimentData, o = engineOptionsOf(p);
-  return JSON.stringify([d?.filename, d?.importedAt, d?.points.length, d?.points[0]?.psiExp, o.fitMinNm, o.fitMaxNm, o.aois, o.oxideNm, o.substrate]);
+  return JSON.stringify([d?.filename, d?.importedAt, d?.points.length, d?.points[0]?.psiExp, o.fitMinNm, o.fitMaxNm, o.aois, o.oxideNm, o.substrate, ...(o.thinFilm ? [o.thinFilm] : [])], shortBlank);
 }
 /** The models of the layers in words (the summary bar): one layer 「Gaussian」, several 「第 1 層 Cauchy、第 2 層 Drude＋3 Lorentz」; 「未選擇」 for a layer without one. */
 export function modelSummary(p: EllipsometryProject): string {
@@ -245,6 +267,8 @@ export function changedSettings(p: EllipsometryProject): string[] {
   if (s.fitAoiShift) out.push('擬合入射角偏移（Angle Offset）');
   if (o.oxideNm > 0) out.push(`氧化層 ${o.oxideNm} nm`);
   if (o.substrate.kind === 'nk') out.push(`實測基板「${o.substrate.name}」`);
+  const t = o.thinFilm;
+  if (t) out.push(`超薄膜模式（${t.n === null ? '未填 n' : `n = ${t.n}${t.nSource === 'assumed' ? `，${THIN_ASSUMED_NOTE}` : ''}`} @${t.refNm} nm${t.kZeroAboveNm ? `；k = 0 ≥ ${t.kZeroAboveNm} nm` : ''}${t.blank ? `；空白片「${t.blank.name}」${t.subtractBlank ? '，扣除殘差' : ''}` : ''}）`);
   return out;
 }
 export function resetSettings(p: EllipsometryProject): EllipsometryProject {

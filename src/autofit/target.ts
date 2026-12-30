@@ -26,6 +26,7 @@ import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
 import { longwaveApplies, longwaveControl, withLongwaveCheck } from './longwave';
 import { refitStack, roughReport, roughUnsupported, withSurfaceRoughness } from './roughAuto';
 import { kkUncertainty } from './uncertaintySpline';
+import { runThinFilm } from './thinFilm';
 import { Layered } from './layered';
 import {
   AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerFit, LayerSpec, ModelKey, ParamSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
@@ -56,6 +57,8 @@ export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: {
 }
 
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
+  // ultra-thin film mode has its own model; none of the checks below (long wave, thickness scan, ±) applies to it
+  if (options.thinFilm) return runThinFilm(points, options, hooksIn);
   let res = runAutofitCore(points, options, hooksIn);
   if (options.surfaceRoughness) res = withSurfaceRoughness(points, res, hooksIn);   // the single-film results; a stack result got its roughness layer inside runStack
   else if (longwaveControl.enabled && longwaveApplies(res)) {

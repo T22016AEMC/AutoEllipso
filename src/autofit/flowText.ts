@@ -20,6 +20,7 @@ export function flowSteps(r: AutofitResult): FlowStep[] {
   const out: FlowStep[] = [];
   const final: FlowStep = { label: 'Final Fit', thicknessNm: [r.thicknessNm], mse: r.mse };
   const plainStart = !!r.cauchy && !r.scan && !r.fullBandAbsorbing;
+  if (r.thinFilm) return [...(r.thinFilm.blank ? [{ label: '空白片基材', mse: r.thinFilm.blank.mse }] : []), { label: '超薄膜（固定 n，求膜厚）', thicknessNm: [r.thicknessNm], mse: r.mse }];
   if (r.genosc) {
     const g = r.genosc;
     if (plainStart) out.push({ label: 'Cauchy（起始值）', thicknessNm: [r.cauchy!.thicknessNm], mse: r.cauchy!.mse });
@@ -56,7 +57,7 @@ export function flowSteps(r: AutofitResult): FlowStep[] {
 export const flowLine = (steps: FlowStep[]): string => steps.map((s, i) => `${i + 1} ${s.label}`).join('｜');
 
 /** The result is the B-Spline one: no oscillator fit was done. */
-export const isBsplineResult = (r: AutofitResult): boolean => !r.genosc && !r.stack && r.model !== 'cauchy' && r.model !== 'genosc';
+export const isBsplineResult = (r: AutofitResult): boolean => !r.thinFilm && !r.genosc && !r.stack && r.model !== 'cauchy' && r.model !== 'genosc';
 export const BSPLINE_ONLY_NOTE = '這是 B-Spline 結果，還沒做振子擬合。要完成擬合，請選 Gaussian、Lorentz 或 Tauc-Lorentz。';
 export const OSC_MSE_HIGH_NOTE = '這個模型的 MSE 偏高，可以換另一種振子模型比較。';
 /** MSE of an oscillator model more than this times the B-Spline's. */
