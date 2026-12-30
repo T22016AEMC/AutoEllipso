@@ -145,7 +145,8 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     const x = fminbound(s => bestOf(s, false).mse, thinShift - 0.05, thinShift + 0.05, 0.001, 16);
     const qRuns: SplineRun[] = [];
     const q = bestOf(x, true, qRuns);
-    if (q.mse < 0.8 * best.mse) { best = q; shift = x; runs = qRuns; }
+    // with a bare wafer the substrate, the instrument's residual and most of the angle are known: what is left is noise, any improvement counts
+    if (q.mse < (opt.baseShiftDeg !== undefined ? 1 : 0.8) * best.mse) { best = q; shift = x; runs = qRuns; }
     else if (poorStart || best.mse >= 1.5) return autofit(points, options, hooks, false);
   } else if (opt.fitAoiShift && best.mse >= 1.5) {
     progress('入射角偏移（Angle Offset）', 0.3);

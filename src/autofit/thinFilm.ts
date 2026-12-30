@@ -161,7 +161,7 @@ function blankAt(P: Problem, blank: readonly PsiDeltaPoint[]): Float64Array {
 }
 
 /** A fixed layer under the film: ε on the problem's wavelength grid. */
-interface Under { re: Float64Array; im: Float64Array }
+export interface Under { re: Float64Array; im: Float64Array }
 
 /** N, C, S of every observation for the layer ε arrays (top → bottom, on the wavelength grid) and thicknesses. */
 function simulate(P: Problem, layers: Under[], d: Float64Array): Float64Array {
@@ -175,10 +175,10 @@ function simulate(P: Problem, layers: Under[], d: Float64Array): Float64Array {
   return out;
 }
 
-interface BlankFit { oxideNm: number; interfaceNm: number; aoiShiftDeg: number; mse: number; under: Under[]; corr: Float64Array }
+export interface BlankFit { oxideNm: number; interfaceNm: number; aoiShiftDeg: number; mse: number; under: Under[]; corr: Float64Array }
 
 /** SiO2 / interface (EMA of SiO2 and Si) / Si fitted to the bare wafer at the film's wavelengths and angles. */
-function fitBlank(P: Problem, blank: readonly PsiDeltaPoint[], hooks: Hooks): BlankFit {
+export function fitBlank(P: Problem, blank: readonly PsiDeltaPoint[], hooks: Pick<Hooks, 'shouldStop'>): BlankFit {
   const meas = blankAt(P, blank);
   const nw = P.wl.length, mat = getOxideMaterial(DEFAULT_OXIDE_MATERIAL);
   const ox: Under = { re: new Float64Array(nw), im: new Float64Array(nw) }, mix: Under = { re: new Float64Array(nw), im: new Float64Array(nw) };

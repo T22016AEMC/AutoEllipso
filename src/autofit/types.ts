@@ -43,7 +43,14 @@ export interface AutofitOptions {
   surfaceRoughness?: boolean;
   /** Ultra-thin film mode (thinFilm.ts): n at a reference wavelength is given, the thickness is fitted. Absent = the normal fit. */
   thinFilm?: ThinFilmOptions;
+  /** 空白片校正 of the normal fit (blankBase.ts): substrate, angle offset and residual come from a bare wafer. Absent = off. blank null: switched on without a file (the fit cannot run). */
+  blankBase?: { blank: ThinFilmBlank | null };
+  /** Fixed part of the angle offset (deg), under the fitted one. Set by blankBase.ts only. */
+  baseShiftDeg?: number;
 }
+
+/** What 空白片校正 found on the bare wafer (fixed in the film's fit). */
+export interface BlankBaseInfo { name: string; oxideNm: number; interfaceNm: number; aoiShiftDeg: number; mse: number }
 
 /** Where the given n came from. */
 export type ThinFilmNSource = 'user' | 'file' | 'assumed';
@@ -160,6 +167,8 @@ export interface AutofitResult {
   options: AutofitOptions;
   /** Ultra-thin film mode result (model 'bspline'); absent for every other fit. */
   thinFilm?: ThinFilmInfo;
+  /** 空白片校正 was used; aoiShiftDeg of the result is then the whole offset (bare wafer + what the film's fit added). */
+  blankBase?: BlankBaseInfo;
   /** Which fit produced the result (absent = B-spline, the default engine). */
   model?: 'bspline' | 'cauchy' | 'genosc' | 'stack';
   /** Thickness search range from the expected thickness (nm), and whether the result sits on its boundary. */

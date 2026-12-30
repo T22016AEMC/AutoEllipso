@@ -17,6 +17,7 @@ const oscLabel = (k: OscKindName) => OSC_LABEL[k];
 
 /** The steps that were done, in order. Only steps that exist for the model are listed (Cauchy, known n/k, a formula: one or two). */
 export function flowSteps(r: AutofitResult): FlowStep[] {
+  if (r.blankBase) { const { blankBase: b, ...rest } = r; return [{ label: '空白片基材', mse: b.mse }, ...flowSteps(rest)]; }
   const out: FlowStep[] = [];
   const final: FlowStep = { label: 'Final Fit', thicknessNm: [r.thicknessNm], mse: r.mse };
   const plainStart = !!r.cauchy && !r.scan && !r.fullBandAbsorbing;

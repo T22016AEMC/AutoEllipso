@@ -8,6 +8,7 @@
 import { filmOptions } from '../autofit/manualFit';
 import { checkLayers } from '../autofit/stack';
 import { thinFilmProblem } from '../autofit/thinFilm';
+import { blankBaseProblem } from '../autofit/blankBase';
 import { THIN_ASSUMED_NOTE } from '../autofit/thinFilmText';
 import { genOscIds, genOscTable, isOscModel, modelLabelIn, REGISTRY_ID, registryTable, resizeGenOsc, oscCountOf } from '../autofit/layerModels';
 import { HC } from '../autofit/problem';
@@ -195,6 +196,8 @@ export function problemOf(p: EllipsometryProject): string | null {
       const why = thinFilmProblem(pointsOf(p), optionsOf(p));
       if (why) return why;
     }
+    const base = blankBaseProblem(pointsOf(p), optionsOf(p));
+    if (base) return base;
     return nkCoverage(p)?.message ?? null;
   } catch (e) { return e instanceof Error ? e.message : String(e); }
 }
@@ -209,7 +212,7 @@ export function engineOptionsOf(p: EllipsometryProject): Omit<AutofitOptions, 'l
     ...DEFAULT_OPTIONS, transparentMinNm: s.transparentMinNm, fitMinNm: lo, fitMaxNm: hi, aois, nodeSpacingEv: s.nodeSpacingEv, fitAoiShift: s.fitAoiShift,
     thicknessMinNm: s.thicknessMinNm, thicknessMaxNm: s.thicknessMaxNm, oxideNm: oxideNmOf(p), substrate: substrateSpecOf(p), kkSpline: s.kk || undefined,
     ...(s.surfaceRoughness ? { surfaceRoughness: true } : {}),
-    ...(s.thinFilm?.on ? { thinFilm: thinOptionsOf(thinOf(p)) } : {}),
+    ...(s.thinFilm?.on ? { thinFilm: thinOptionsOf(thinOf(p)) } : s.thinFilm?.forNormalFit ? { blankBase: { blank: thinOf(p).blank } } : {}),
   };
 }
 const thinOptionsOf = (t: ThinFilmSettings) => ({
@@ -225,8 +228,8 @@ const shortBlank = (key: string, value: unknown) => {
 export function manualOptionsOf(p: EllipsometryProject, rangeNm?: [number, number] | null): Partial<AutofitOptions> {
   // the manual model is independent of the auto page's layers: only a single auto layer's range is offered as the start of 建立新模型
   const l = p.layers[0], a = l ? autoOf(l) : DEFAULT_AUTO_LAYER;
-  const { thinFilm: _thin, ...base } = engineOptionsOf(p);   // an auto-page mode; the manual page does not use it
-  void _thin;
+  const { thinFilm: _thin, blankBase: _blank, ...base } = engineOptionsOf(p);   // auto-page modes; the manual page does not use them
+  void _thin; void _blank;
   return filmOptions(base, rangeNm !== undefined ? rangeNm : p.layers.length === 1 && l && !a.scan ? [l.thicknessMin, l.thicknessMax] : null);
 }
 export function optionsOf(p: EllipsometryProject): AutofitOptions {
@@ -244,7 +247,7 @@ export function inputSignature(p: EllipsometryProject): string {
 /** What makes two fits "the same data" for 「模型比較」: the data, the wavelength range, the angles, the substrate and the oxide (the layers and models are what is compared). */
 export function dataSignature(p: EllipsometryProject): string {
   const d = p.experimentData, o = engineOptionsOf(p);
-  return JSON.stringify([d?.filename, d?.importedAt, d?.points.length, d?.points[0]?.psiExp, o.fitMinNm, o.fitMaxNm, o.aois, o.oxideNm, o.substrate, ...(o.thinFilm ? [o.thinFilm] : [])], shortBlank);
+  return JSON.stringify([d?.filename, d?.importedAt, d?.points.length, d?.points[0]?.psiExp, o.fitMinNm, o.fitMaxNm, o.aois, o.oxideNm, o.substrate, ...(o.thinFilm ? [o.thinFilm] : []), ...(o.blankBase ? [o.blankBase] : [])], shortBlank);
 }
 /** The models of the layers in words (the summary bar): one layer 「Gaussian」, several 「第 1 層 Cauchy、第 2 層 Drude＋3 Lorentz」; 「未選擇」 for a layer without one. */
 export function modelSummary(p: EllipsometryProject): string {
@@ -267,6 +270,7 @@ export function changedSettings(p: EllipsometryProject): string[] {
   if (s.fitAoiShift) out.push('擬合入射角偏移（Angle Offset）');
   if (o.oxideNm > 0) out.push(`氧化層 ${o.oxideNm} nm`);
   if (o.substrate.kind === 'nk') out.push(`實測基板「${o.substrate.name}」`);
+  if (o.blankBase) out.push(`空白片校正${o.blankBase.blank ? `「${o.blankBase.blank.name}」` : '（未匯入空白片）'}`);
   const t = o.thinFilm;
   if (t) out.push(`超薄膜模式（${t.n === null ? '未填 n' : `n = ${t.n}${t.nSource === 'assumed' ? `，${THIN_ASSUMED_NOTE}` : ''}`} @${t.refNm} nm${t.kZeroAboveNm ? `；k = 0 ≥ ${t.kZeroAboveNm} nm` : ''}${t.blank ? `；空白片「${t.blank.name}」${t.subtractBlank ? '，扣除殘差' : ''}` : ''}）`);
   return out;

@@ -27,6 +27,8 @@ import { longwaveApplies, longwaveControl, withLongwaveCheck } from './longwave'
 import { refitStack, roughReport, roughUnsupported, withSurfaceRoughness } from './roughAuto';
 import { kkUncertainty } from './uncertaintySpline';
 import { runThinFilm } from './thinFilm';
+import { prepareBlankBase } from './blankBase';
+import { fminbound } from './fminbound';
 import { Layered } from './layered';
 import {
   AutofitOptions, AutofitResult, AutofitWarning, DEFAULT_LAYER, DEFAULT_OPTIONS, LayerFit, LayerSpec, ModelKey, ParamSpec, Peak, PsiDeltaPoint, StackLayerResult, StackSolution, unusableReason,
@@ -59,6 +61,11 @@ export function rangeOptions(l: LayerSpec): Partial<AutofitOptions> & { range: {
 export function runAutofit(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions> = {}, hooksIn: Hooks = {}): AutofitResult {
   // ultra-thin film mode has its own model; none of the checks below (long wave, thickness scan, ±) applies to it
   if (options.thinFilm) return runThinFilm(points, options, hooksIn);
+  if (options.blankBase) {
+    hooksIn.onProgress?.({ stage: '空白片基材', fraction: 0.01 });
+    const b = prepareBlankBase(points, options, hooksIn), partial = hooksIn.onPartial;
+    return b.finish(runAutofit(b.points, b.options, partial ? { ...hooksIn, onPartial: r => partial(b.finish(r)) } : hooksIn));
+  }
   let res = runAutofitCore(points, options, hooksIn);
   if (options.surfaceRoughness) res = withSurfaceRoughness(points, res, hooksIn);   // the single-film results; a stack result got its roughness layer inside runStack
   else if (longwaveControl.enabled && longwaveApplies(res)) {
@@ -116,6 +123,19 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
   const bad = (c: CauchyResult) => c.mse > LIMITS.cauchyPoorMse || c.A <= CAUCHY_A_BOUNDS[0] + 1e-3 || c.A >= CAUCHY_A_BOUNDS[1] - 1e-3;
   let tr = opt.transparentMinNm, c = fit(tr);
   if (!c) throw new Error(`擬合範圍內 ≥ ${tr} nm 的資料太少，無法做初始值（Cauchy）擬合。請在「擬合設定」調整透明波段下限或擬合波長。`);
+  // 入射角偏移: always looked for when it is on (a wrong angle does not have to show in the MSE); taken when the fit clearly improves
+  let shift = 0;
+  if (opt.fitAoiShift) {
+    const c0 = c;
+    const at = (x: number): CauchyResult => { P.setShift(x); return fit(tr)!; };
+    let g = 0, low = Infinity;
+    for (let i = -12; i <= 12; i++) { if (hooks.shouldStop?.()) break; const q = at(i * 0.05); if (!bad(q) && q.mse < low) { low = q.mse; g = i * 0.05; } }
+    if (low < Infinity) {
+      const x = fminbound(s => at(s).mse, g - 0.05, g + 0.05, 0.001, 16), q = at(x);
+      if (!bad(q) && (opt.baseShiftDeg !== undefined ? q.mse < c0.mse : bad(c0) || q.mse < 0.8 * c0.mse)) { c = q; shift = x; }
+    }
+    P.setShift(shift);
+  }
   let undetermined = false;
   if (bad(c)) {
     const first = c;
@@ -144,7 +164,7 @@ function runCauchy(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpt
     return { wavelengthNm: p.wavelengthNm, aoiDeg: p.aoiDeg, psiExp: p.psiDeg, deltaExp: p.deltaDeg, psiCalc: m.psi, deltaCalc: dc };
   });
   const res: AutofitResult = {
-    model: 'cauchy', thicknessNm: c.thicknessNm, thicknessUndetermined: undetermined, thicknessFixed: !!fixedD, mse: c.mse, aoiShiftDeg: 0,
+    model: 'cauchy', thicknessNm: c.thicknessNm, thicknessUndetermined: undetermined, thicknessFixed: !!fixedD, mse: c.mse, aoiShiftDeg: shift,
     wavelengthNm: sel.map(([w]) => w), n: sel.map(([w]) => cauchyN(c!, w)), k: sel.map(() => 0), peaks: [],
     cauchy: { thicknessNm: c.thicknessNm, A: c.A, B: c.B, C: c.C, mse: c.mse, transparentMinNm: tr },
     cauchyRangeNm: [sel[0][0], sel[sel.length - 1][0]],

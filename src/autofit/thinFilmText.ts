@@ -1,5 +1,5 @@
 /** Words of an ultra-thin film result (result row, detail, summary). No statistical ±: the range for n ∓ 0.1 is given. */
-import type { ThinFilmInfo, ThinFilmNSource } from './types';
+import type { BlankBaseInfo, ThinFilmInfo, ThinFilmNSource } from './types';
 
 export const THIN_N_SOURCE_LABEL: Record<ThinFilmNSource, string> = { user: '使用者輸入', file: '厚膜 n/k 檔', assumed: '假設值' };
 export const THIN_ASSUMED_NOTE = 'n 為假設值';
@@ -16,6 +16,11 @@ export function thinRangeText(t: ThinFilmInfo): string {
     return `n = ${nText(lo.n)}～${nText(hi.n)} 時為 ${lo.thicknessNm!.toFixed(2)}～${hi.thicknessNm!.toFixed(2)} nm${tail}`;
   }
   return t.range.map(r => (r.thicknessNm === null ? `n = ${nText(r.n)} 的膜厚算不出來：${r.note}` : `n = ${nText(r.n)} 時為 ${r.thicknessNm.toFixed(2)} nm`)).join('；') + tail;
+}
+
+/** 空白片校正 in one line (result row, summary). */
+export function blankBaseLine(b: BlankBaseInfo): string {
+  return `空白片「${b.name}」：SiO2 ${b.oxideNm.toFixed(3)} nm、界面層 ${b.interfaceNm.toFixed(3)} nm、入射角偏移 ${b.aoiShiftDeg.toFixed(3)}°、MSE ${b.mse.toFixed(2)}；已扣除空白片殘差`;
 }
 
 export function thinResultLine(thicknessNm: number, t: ThinFilmInfo): string {

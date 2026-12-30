@@ -15,7 +15,7 @@ import { MODEL_LABEL, isOscModel, modelLabelIn, oscCountOf, stackModelLabel } fr
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
-import { thinResultLine } from '../autofit/thinFilmText';
+import { blankBaseLine, thinResultLine } from '../autofit/thinFilmText';
 import { uncParam, uncRough, uncThickness, type Uncertainty } from '../autofit/uncertainty';
 import { pmSuffix, UncertaintyNotes, valueWithPm } from '../components/UncertaintyBits';
 import { angleColor } from './anglePalette';
@@ -111,7 +111,7 @@ function thicknessLine(unc: Uncertainty | undefined, layer: number, v: number): 
 export function thinAngleNote(r: AutofitResult): string | null {
   const splineStart = !r.model || r.model === 'bspline' || r.model === 'genosc';
   if (!splineStart || r.stack || r.thinFilm || !(r.thicknessNm < THIN_ANGLE_NM)) return null;
-  const angle = r.options.fitAoiShift ? '' : '膜厚小於 20 nm，入射角的小偏差會讓 n 整條偏高或偏低，MSE 不一定看得出來。建議在「擬合設定」勾選「入射角偏移（Angle Offset）」再擬合。';
+  const angle = r.options.fitAoiShift || r.blankBase ? '' : '膜厚小於 20 nm，入射角的小偏差會讓 n 整條偏高或偏低，MSE 不一定看得出來。建議在「擬合設定」開啟「空白片校正」；沒有空白片時，勾選「入射角偏移（Angle Offset）」。';
   const ultra = r.thicknessNm < 10 ? '膜厚小於 10 nm，n 和膜厚會互相補償，這裡的 n 僅供參考；建議改用「超薄膜模式」。' : '';
   return angle + ultra || null;
 }
@@ -150,6 +150,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       {isBsplineResult(full) && <div className="sl-infobox" role="note" data-testid="af-bspline-note" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {BSPLINE_ONLY_NOTE}</div>}
       {oscMseHighNote(full) && <div className="sl-infobox" role="note" data-testid="af-osc-mse-high" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {oscMseHighNote(full)}</div>}
       {thinAngleNote(full) && <div className="sl-infobox" role="note" data-testid="af-thin-angle" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {thinAngleNote(full)}</div>}
+      {full.blankBase && <div className="sl-muted" data-testid="af-blank-base" style={{ fontSize: 13, margin: '4px 0' }}>空白片校正：{blankBaseLine(full.blankBase)}</div>}
       {compare?.map(n => <div key={n.kind} className="sl-muted" data-testid={`af-compare-${n.kind}`} style={{ fontSize: 13, margin: '4px 0' }}>{n.text}</div>)}
       {noRange && <div className="sl-warnbox" role="alert" data-testid="af-top-range-hint" style={{ fontSize: 15 }}><b>{NO_RANGE_TOP}</b>
         {scanView && <button type="button" className="uf-linkbtn" data-testid="af-top-goto-range" style={{ marginLeft: 10 }} onClick={scanView.onGoRange}>跳到膜厚欄位</button>}</div>}
@@ -187,7 +188,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
             <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主要吸收峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
             {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
           </> : <div className="value">無</div>}</div>
-        {r.options.fitAoiShift && <div className="sl-stat"><div className="label">入射角偏移（Angle Offset）</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div></div>}
+        {(r.options.fitAoiShift || r.blankBase) && <div className="sl-stat"><div className="label">入射角偏移（Angle Offset）</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div>{r.blankBase && <div className="sub">空白片 {fmt(r.blankBase.aoiShiftDeg, 3)}°</div>}</div>}
         {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
           <div className="sub">主要吸收峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>

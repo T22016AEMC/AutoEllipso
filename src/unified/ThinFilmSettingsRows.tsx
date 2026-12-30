@@ -46,6 +46,16 @@ export function ThinFilmSettingsRows({ project, onChange, Row, Num }: Props) {
       set({ blank: { name: files[0].name, importedAt: new Date().toISOString(), points: f.points } });
     } catch (e) { setBlankErr(e instanceof Error ? e.message : String(e)); }
   };
+  const blankRow = (
+    <Row title="空白片" hint="請用同一台橢圓儀、同一種設定量的空白片，晶圓與表面處理也要和樣品相同。有空白片時，基材改用它擬合出的 SiO2 與界面層，不使用下面的氧化層設定。">
+      {t.blank ? <>
+        <span data-testid="thin-blank-name">「{t.blank.name}」（{t.blank.points.length} 筆）</span>
+        <button type="button" data-testid="thin-blank-remove" className={button} onClick={() => set({ blank: null, subtractBlank: false })}>移除</button>
+      </> : <span data-testid="thin-blank-name">未匯入</span>}
+      <span style={{ minWidth: 240 }}><DropZone compact title="匯入空白片 .SE" hint="CompleteEASE .SE" testId="thin-blank" accept=".se" onFiles={f => void loadBlank(f)} /></span>
+      {blankErr && <span className="text-rose-300" role="alert">{blankErr}</span>}
+    </Row>
+  );
   return (
     // the whole auto page takes a dropped file as new sample data: a file dropped here (bare wafer, n/k) must not get that far
     <div className="space-y-3" data-testid="thin-settings" onDrop={e => { e.preventDefault(); e.stopPropagation(); }}>
@@ -69,18 +79,15 @@ export function ThinFilmSettingsRows({ project, onChange, Row, Num }: Props) {
           <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="限制 k = 0" checked={t.kZeroOn} onChange={e => set({ kZeroOn: e.target.checked })} />開啟</label>
           <Num value={t.kZeroNm ?? undefined} label="k = 0 起始波長 (nm)" allowBlank disabled={!t.kZeroOn} onCommit={v => set({ kZeroNm: v ?? null })} />
         </Row>
-        <Row title="空白片" hint="請選和樣品相同晶圓、相同表面處理的空白片。有空白片時，基材改用它擬合出的 SiO2 與界面層，不使用下面的氧化層設定。">
-          {t.blank ? <>
-            <span data-testid="thin-blank-name">「{t.blank.name}」（{t.blank.points.length} 筆）</span>
-            <button type="button" data-testid="thin-blank-remove" className={button} onClick={() => set({ blank: null, subtractBlank: false })}>移除</button>
-          </> : <span data-testid="thin-blank-name">未匯入</span>}
-          <span style={{ minWidth: 240 }}><DropZone compact title="匯入空白片 .SE" hint="CompleteEASE .SE" testId="thin-blank" accept=".se" onFiles={f => void loadBlank(f)} /></span>
-          {blankErr && <span className="text-rose-300" role="alert">{blankErr}</span>}
-        </Row>
+        {blankRow}
         <Row title="扣除空白片殘差" hint="把空白片的「模型 − 量測」從膜的數據扣掉。沒有空白片時不能開啟。">
           <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="扣除空白片殘差" checked={!!t.blank && t.subtractBlank} disabled={!t.blank} onChange={e => set({ subtractBlank: e.target.checked })} />扣除空白片殘差</label>
         </Row>
       </div>}
+      {!t.on && <Row title="空白片校正（一般擬合）" hint={t.forNormalFit ? '先用空白片求出基材、入射角偏移與機台殘差，再擬合膜的 n、k 和膜厚。只用於單層、Si 基板、沒開粗糙層。開啟時不使用下面的氧化層設定，入射角會自動微調。矽晶圓建議擬合到 1000 nm 以下。' : '薄膜要同時擬合 n 和膜厚時建議開啟。預設關閉；關閉時不影響任何結果。'}>
+        <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="空白片校正" checked={!!t.forNormalFit} onChange={e => set({ forNormalFit: e.target.checked })} />開啟空白片校正</label>
+      </Row>}
+      {!t.on && t.forNormalFit && <div className="space-y-3 pl-3 border-l-2 border-cyan-800">{blankRow}</div>}
     </div>
   );
 }

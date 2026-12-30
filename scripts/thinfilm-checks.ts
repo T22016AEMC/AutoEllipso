@@ -9,6 +9,9 @@
  * D2  Kramers–Kronig: the closed-form ε1 of the bases against an independent fine-grid integral
  * D3  every case the mode cannot run has a clear message
  * D4  with the mode off the results are bit for bit those of the commit before the mode (time of calculation aside)
+ * D6  angle offset of a thin film, plain B-Spline
+ * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
+ * D8  Cauchy with the angle offset on
  * D5  local measured data: files, settings and expected values come from a git-ignored file; without it the check is skipped
  */
 import { execFileSync } from 'node:child_process';
@@ -20,6 +23,7 @@ import { psiDeltaFromNcs, ncsFromPsiDelta } from '../src/autofit/kernel';
 import { HC } from '../src/autofit/problem';
 import { readSeFile } from '../src/autofit/seFile';
 import { runAutofit } from '../src/autofit/target';
+import { blankBaseProblem } from '../src/autofit/blankBase';
 import { thinBasisEps1, thinBasisEps2, thinBasisStarts, THIN_SPACING_EV } from '../src/autofit/thinFilm';
 import type { AutofitOptions, AutofitResult, LayerSpec, PsiDeltaPoint, ThinFilmOptions } from '../src/autofit/types';
 import { computeTaucLorentzEps1, computeTaucLorentzEps2 } from '../src/models/taucLorentz';
@@ -47,14 +51,15 @@ const filmN = (n: number) => {
   const inf = n * n - computeTaucLorentzEps1(HC / REF, ...TL);
   return (wl: number) => nkC(inf + computeTaucLorentzEps1(HC / wl, ...TL), computeTaucLorentzEps2(HC / wl, ...TL));
 };
-function synth(seed: number, film: { d: number; n: number } | null): PsiDeltaPoint[] {
+/** more: angle error (deg) of this measurement on top of SHIFT. */
+function synth(seed: number, film: { d: number; n: number } | null, more = 0): PsiDeltaPoint[] {
   const g = rngOf(seed), out: PsiDeltaPoint[] = [], ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), N = film ? filmN(film.n) : null, v = new Float64Array(3);
   for (const aoi of AOIS) for (const wl of WL) {
     const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
     const eSi = { re: si.n * si.n - si.k * si.k, im: 2 * si.n * si.k }, eOx = { re: o.n * o.n - o.k * o.k, im: 2 * o.n * o.k };
     const mix = emaEps(eOx, eSi);
     const layers = [...(film ? [{ thicknessNm: film.d, N: N!(wl), name: 'film' }] : []), { thicknessNm: OX_NM, N: nkC(eOx.re, eOx.im), name: 'ox' }, { thicknessNm: INT_NM, N: nkC(mix.re, mix.im), name: 'int' }];
-    const r = solveEllipsometryTMM(new Complex(1, 0), layers, new Complex(si.n, si.k), wl, aoi + SHIFT);
+    const r = solveEllipsometryTMM(new Complex(1, 0), layers, new Complex(si.n, si.k), wl, aoi + SHIFT + more);
     ncsFromPsiDelta(r.psiDeg, r.deltaDeg, v, 0);
     // a residual of the instrument that the bare wafer and the film share, then noise
     for (let q = 0; q < 3; q++) v[q] += 0.0015 * Math.sin(wl / (70 + 25 * q) + aoi / 7 + q) + 0.0004 * g();
@@ -141,6 +146,46 @@ if (want('D6')) {
     const a = run(5, shift), b = run(8, shift), dn = nAtRef(b) - nAtRef(a);
     check(`D6 angle error ${shift}`, [a, b].every(r => Math.abs(r.aoiShiftDeg - shift) <= 0.005 && Math.abs(nAtRef(r) - 1.6) <= 0.02) && Math.abs(dn) <= 0.02,
       `angle ${a.aoiShiftDeg.toFixed(3)} / ${b.aoiShiftDeg.toFixed(3)}, d ${a.thicknessNm.toFixed(2)} / ${b.thicknessNm.toFixed(2)} nm, n ${nAtRef(a).toFixed(3)} / ${nAtRef(b).toFixed(3)}`);
+  }
+}
+
+if (want('D7')) {
+  const base = { blankBase: { blank: { name: 'synthetic bare wafer', points: BLANK } } };
+  const range = { rangeNm: [1, 30] as [number, number] };
+  for (const model of ['auto', 'cauchy', 'tauc-lorentz'] as const) for (const more of model === 'auto' ? [0, 0.02, -0.02] : [0.02]) {
+    const got = [5, 8].map((d, i) => { const pts = synth(60 + i, { d, n: 1.6 }, more); return { d, pts, r: runAutofit(pts, { layers: [spec({ model, ...range })], ...base }) }; });
+    const [a, b] = got.map(q => nAtRef(q.r));
+    const measured = got.every(q => { const m = new Map(q.pts.map(p => [`${p.wavelengthNm}|${p.aoiDeg}`, p])); return q.r.points.every(p => { const s = m.get(`${p.wavelengthNm}|${p.aoiDeg}`)!; return p.psiExp === s.psiDeg && p.deltaExp === s.deltaDeg; }); });
+    check(`D7 ${model}, film angle ${more}`, measured && Math.abs(a - b) <= 0.02 && got.every(q => Math.abs(nAtRef(q.r) - 1.6) <= 0.02 && Math.abs(q.r.thicknessNm - q.d) <= 0.1 && Math.abs(q.r.aoiShiftDeg - SHIFT - more) <= 0.005 && q.r.options.substrate.kind === 'si'),
+      `n ${a.toFixed(3)} / ${b.toFixed(3)}, d ${got.map(q => q.r.thicknessNm.toFixed(2)).join(' / ')} nm, angle ${got.map(q => q.r.aoiShiftDeg.toFixed(3)).join(' / ')}, MSE ${got.map(q => q.r.mse.toFixed(2)).join(' / ')}, measured data unchanged ${measured}`);
+  }
+  const film = synth(1, { d: 8, n: 1.6 });
+  const why = (id: string, o: Partial<AutofitOptions>, re: RegExp) => { const m = blankBaseProblem(film, { layers: [spec()], ...base, ...o }) ?? 'no error'; check(`D7 ${id}`, re.test(m), m); };
+  why('no file', { blankBase: { blank: null } }, /還沒有匯入空白片/);
+  why('two layers', { layers: [spec(), spec()] }, /只支援單層膜/);
+  why('roughness on', { surfaceRoughness: true }, /不支援表面粗糙層/);
+  why('measured substrate', { substrate: { kind: 'nk', name: 'x', wavelengthNm: [190, 1100], n: [3, 3], k: [0, 0] } }, /不可與實測基板/);
+  why('blank misses an angle', { blankBase: { blank: { name: 'b', points: BLANK.filter(p => p.aoiDeg !== 70) } } }, /缺少 70° 的數據/);
+  why('blank too short', { blankBase: { blank: { name: 'b', points: BLANK.filter(p => p.wavelengthNm <= 700) } } }, /沒有涵蓋擬合波長/);
+}
+
+if (want('D8')) {
+  const cauchyFilm = (d: number, shift: number): PsiDeltaPoint[] => {
+    const g = rngOf(80 + d), ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL.filter(w => w >= 400)) {
+      const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: new Complex(1.58 + 0.008 * (1000 / wl) ** 2, 0), name: 'film' }, { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi + shift);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() });
+    }
+    return out;
+  };
+  const truth = 1.58 + 0.008 * (1000 / REF) ** 2;
+  for (const d of [5, 8, 60]) for (const shift of [-0.2, 0.05]) {
+    const r = runAutofit(cauchyFilm(d, shift), { layers: [spec({ model: 'cauchy', rangeNm: [1, 100] })], oxideNm: 2, fitAoiShift: true });
+    // a thick film may keep 0 when the angle hardly changes the fit (the improvement rule); its n must still be right
+    // at this noise the n of a 5 nm film is known to about 0.03, thicker films better
+    check(`D8 Cauchy ${d} nm, angle ${shift}`, (Math.abs(r.aoiShiftDeg - shift) <= 0.005 || (d >= 20 && r.aoiShiftDeg === 0)) && Math.abs(nAtRef(r) - truth) <= (d < 6 ? 0.04 : 0.02) && Math.abs(r.thicknessNm - d) <= 0.15,
+      `angle ${r.aoiShiftDeg.toFixed(3)}, d ${r.thicknessNm.toFixed(2)} nm, n ${nAtRef(r).toFixed(3)} (${truth.toFixed(3)}), MSE ${r.mse.toFixed(2)}`);
   }
 }
 

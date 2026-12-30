@@ -5,7 +5,7 @@ import { g15 } from '../semilab/exportSea';
 import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
 import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
 import { modelLabelIn } from './layerModels';
-import { thinSummaryLines } from './thinFilmText';
+import { blankBaseLine, thinSummaryLines } from './thinFilmText';
 import { HC } from './problem';
 import { splineAt } from './spline';
 import { EQUIVALENT_NK_NOTE, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from './scanText';
@@ -130,7 +130,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
   L.push(`檔案：${source.fileName}${source.site && source.site !== source.fileName ? `（${source.site}）` : ''}`);
   if (source.measuredAt) L.push(`量測時間：${source.measuredAt}`);
   const lname = (l: LayerSpec) => (l.model ? `${l.name && l.model !== 'auto' ? `${l.name}，` : ''}${modelLabelIn(l.model, layers.length > 1)}` : l.kind === 'film' ? '膜' : `${l.name ?? KIND_TEXT[l.kind]}${l.name ? `（${KIND_TEXT[l.kind]}）` : ''}`);
-  const tb = r.thinFilm?.blank;
+  const tb = r.thinFilm?.blank ?? r.blankBase;
   const under = tb ? `SiO2 ${tb.oxideNm.toFixed(3)} nm（空白片，固定）/ 界面層 ${tb.interfaceNm.toFixed(3)} nm（SiO2 與 Si 各 50%）/ ` : o.oxideNm > 0 ? `SiO2 ${o.oxideNm} nm（固定）/ ` : '';
   L.push(`結構：空氣 / ${structureOf(layers.map(lname), r.mixed)} / ${under}${tb || o.substrate.kind === 'si' ? 'Si-final' : `基板 n/k「${o.substrate.name}」`}`);
   const model = r.model ?? 'bspline';
@@ -160,6 +160,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(`MSE：${r.mse.toFixed(3)}（CompleteEASE 手冊定義，N、C、S ×1000）`);
   }
   if (r.thinFilm) L.push(...thinSummaryLines(r.thicknessNm, r.thinFilm));
+  if (r.blankBase) L.push(`空白片校正：${blankBaseLine(r.blankBase)}`);
   if (r.mixed) L.push(...mixedLines(r));
   if (r.uncertainty && sol === 0) L.push(...uncertaintyLines(r.uncertainty, i => `第 ${i + 1} 層`));
   // thickness scan (film absorbing over the whole range) and a thickness picked from its curve
@@ -184,10 +185,11 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     L.push(`振子表（${OSC_TEXT[g.kind]}）：#, 振幅, 中心能量 (eV), 寬度 (eV)${tl ? ', Eg (eV)' : ''}`);
     g.oscillators.forEach((v, i) => L.push(`  ${i + 1}, ${fixed(v.amp, 5)}, ${fixed(v.energyEv, 4)}, ${fixed(v.widthEv, 4)}${tl ? `, ${fixed(v.egEv ?? NaN, 4)}` : ''}`));
   }
-  if (o.fitAoiShift && !r.thinFilm) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°`);
+  if (r.blankBase) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°（空白片 ${r.blankBase.aoiShiftDeg.toFixed(3)}°，膜的擬合再微調 ${(r.aoiShiftDeg - r.blankBase.aoiShiftDeg).toFixed(3)}°）`);
+  else if (o.fitAoiShift && !r.thinFilm) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°`);
   L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主要吸收峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
-  if (r.cauchy && r.settings) L.push(`設定：透明波段 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；入射角偏移（Angle Offset） ${o.fitAoiShift ? '擬合' : '不擬合'}`);
+  if (r.cauchy && r.settings) L.push(`設定：透明波段 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；入射角偏移（Angle Offset） ${r.blankBase ? '空白片＋微調' : o.fitAoiShift ? '擬合' : '不擬合'}`);
   const lw = longwaveSummaryLine(r);
   if (lw) L.push(lw);
   if (r.cauchy) L.push(`初始值（Cauchy，透明波段）：膜厚 ${r.cauchy.thicknessNm.toFixed(2)} nm，A ${fixed(r.cauchy.A, 4)}，B ${fixed(r.cauchy.B, 5)}，C ${fixed(r.cauchy.C, 6)}，MSE ${r.cauchy.mse.toFixed(2)}`);

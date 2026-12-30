@@ -151,6 +151,8 @@ export interface ThinFilmSettings {
   kZeroNm: number | null;
   blank: import('../autofit/types').ThinFilmBlank | null;
   subtractBlank: boolean;
+  /** 空白片校正 of the normal fit, with the same bare wafer. Used only while the ultra-thin mode is off. Absent = off. */
+  forNormalFit?: boolean;
 }
 
 export interface Substrate {

@@ -39,8 +39,10 @@ export class Problem {
   readonly source: PsiDeltaPoint[];
   private s2: Float64Array;
   private shift = 0;
+  private readonly baseShift: number;
 
-  constructor(points: readonly PsiDeltaPoint[], opt: Pick<AutofitOptions, 'fitMinNm' | 'fitMaxNm' | 'aois' | 'oxideNm' | 'substrate'>) {
+  constructor(points: readonly PsiDeltaPoint[], opt: Pick<AutofitOptions, 'fitMinNm' | 'fitMaxNm' | 'aois' | 'oxideNm' | 'substrate' | 'baseShiftDeg'>) {
+    this.baseShift = opt.baseShiftDeg ?? 0;
     const lo = opt.fitMinNm ?? -Infinity, hi = opt.fitMaxNm ?? Infinity;
     const want = opt.aois && opt.aois.length ? opt.aois : null;
     const sel = points.filter(p => p.wavelengthNm >= lo && p.wavelengthNm <= hi && (!want || want.some(a => Math.abs(a - p.aoiDeg) < 1e-6))
@@ -76,11 +78,11 @@ export class Problem {
   }
 
   get aoiShift(): number { return this.shift; }
-  /** sin²(AOI + shift) of observation o. */
+  /** sin²(AOI + fixed offset + shift) of observation o. */
   sin2(o: number): number { return this.s2[o]; }
   setShift(deg: number): void {
     this.shift = deg;
-    for (let i = 0; i < this.nObs; i++) { const s = Math.sin((this.obsS2Base[i] + deg) * Math.PI / 180); this.s2[i] = s * s; }
+    for (let i = 0; i < this.nObs; i++) { const s = Math.sin((this.obsS2Base[i] + this.baseShift + deg) * Math.PI / 180); this.s2[i] = s * s; }
   }
 
   /** Model N, C, S of observation o for film index n + ik and thickness d. */
