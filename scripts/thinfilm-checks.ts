@@ -12,6 +12,7 @@
  * D6  angle offset of a thin film, plain B-Spline
  * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
  * D8  Cauchy with the angle offset on
+ * D9  the same for B-Spline, Gen-Osc and KK on films of 20 nm and more
  * D5  local measured data: files, settings and expected values come from a git-ignored file; without it the check is skipped
  */
 import { execFileSync } from 'node:child_process';
@@ -187,6 +188,26 @@ if (want('D8')) {
     check(`D8 Cauchy ${d} nm, angle ${shift}`, (Math.abs(r.aoiShiftDeg - shift) <= 0.005 || (d >= 20 && r.aoiShiftDeg === 0)) && Math.abs(nAtRef(r) - truth) <= (d < 6 ? 0.04 : 0.02) && Math.abs(r.thicknessNm - d) <= 0.15,
       `angle ${r.aoiShiftDeg.toFixed(3)}, d ${r.thicknessNm.toFixed(2)} nm, n ${nAtRef(r).toFixed(3)} (${truth.toFixed(3)}), MSE ${r.mse.toFixed(2)}`);
   }
+}
+
+if (want('D9')) {
+  const film = (d: number, shift: number): PsiDeltaPoint[] => {
+    const g = rngOf(90 + d), N = filmN(1.6), ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), out: PsiDeltaPoint[] = [];
+    for (const aoi of AOIS) for (const wl of WL) {
+      const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: N(wl), name: 'film' }, { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi + shift);
+      out.push({ wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() });
+    }
+    return out;
+  };
+  const one = (name: string, d: number, shift: number, model: 'auto' | 'tauc-lorentz', more: Partial<AutofitOptions> = {}) => {
+    const r = runAutofit(film(d, shift), { layers: [spec({ model })], oxideNm: 2, fitAoiShift: true, ...more });
+    check(`D9 ${name} ${d} nm, angle ${shift}`, Math.abs(r.aoiShiftDeg - shift) <= 0.01 && Math.abs(nAtRef(r) - 1.6) <= 0.005 && Math.abs(r.thicknessNm - d) <= 0.1,
+      `angle ${r.aoiShiftDeg.toFixed(3)}, d ${r.thicknessNm.toFixed(2)} nm, n ${nAtRef(r).toFixed(4)}, MSE ${r.mse.toFixed(2)}`);
+  };
+  for (const d of [25, 40, 60, 120, 300]) for (const shift of [-0.2, -0.05, 0, 0.1]) one('B-Spline', d, shift, 'auto');
+  one('Tauc-Lorentz', 60, -0.2, 'tauc-lorentz');
+  one('KK', 60, -0.2, 'auto', { kkSpline: true });
 }
 
 if (want('D4')) {

@@ -148,14 +148,16 @@ export function autofit(points: readonly PsiDeltaPoint[], options: Partial<Autof
     // with a bare wafer the substrate, the instrument's residual and most of the angle are known: what is left is noise, any improvement counts
     if (q.mse < (opt.baseShiftDeg !== undefined ? 1 : 0.8) * best.mse) { best = q; shift = x; runs = qRuns; }
     else if (poorStart || best.mse >= 1.5) return autofit(points, options, hooks, false);
-  } else if (opt.fitAoiShift && best.mse >= 1.5) {
+  } else if (opt.fitAoiShift) {
+    // always looked for when it is on: a thicker film's MSE can stay below 1.5 with a wrong angle. There a good fit leaves less to gain, so 5 % is
+    // enough; a poor fit has model errors that an angle can partly hide, so it must gain 20 %.
     progress('入射角偏移（Angle Offset）', 0.3);
     let g = 0, gm = Infinity;
     for (let x = -0.6; x <= 0.6 + 1e-9; x += 0.2) { const m = bestOf(x, false).mse; if (m < gm) { gm = m; g = x; } }
     const x = fminbound(s => bestOf(s, false).mse, g - 0.2, g + 0.2, 0.01, 10);
     const qRuns: SplineRun[] = [];
     const q = bestOf(x, true, qRuns);
-    if (q.mse < 0.8 * best.mse) { best = q; shift = x; runs = qRuns; }
+    if (q.mse < (best.mse < 1.5 ? 0.95 : 0.8) * best.mse) { best = q; shift = x; runs = qRuns; }
   }
   P.setShift(shift);
   const cauchy = cauchyAt(shift);
