@@ -10,6 +10,7 @@ import { DropZone } from '../semilab/DropZone';
 import { useEscClose } from '../components/useEscClose';
 import type { AutoFitSettings, EllipsometryProject, Substrate } from '../types/ellipsometry';
 import { autoOf, AUTO_DEFAULTS, defaultOxide, fitRangeOf, layerHasRange, resetSettings, settingsOf, transparentWarning, WAVELENGTH_RANGE_PROBLEM } from './autoBridge';
+import { OxideFromBlank } from './OxideFromBlank';
 import { ThinFilmSettingsRows } from './ThinFilmSettingsRows';
 
 const SPACINGS = [0.03, 0.05, 0.06, 0.07, 0.1, 0.15];
@@ -96,9 +97,13 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
             <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="KK" checked={s.kk} onChange={e => set({ kk: e.target.checked })} />開啟 KK</label>
           </Row>
           <Row title="入射角偏移（Angle Offset）" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 入射角偏移（Angle Offset）" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 入射角偏移（Angle Offset）</label></Row>
-          <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。">
+          {/* a bare wafer dropped here must not reach the page, which takes it as new sample data */}
+          <div data-testid="oxide-row" onDrop={e => { e.preventDefault(); e.stopPropagation(); }}>
+          <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。不知道厚度時，可用同一批、沒有塗膜的矽晶圓求出；程式不會從有膜的樣品判斷氧化層，因為和膜分不開。">
             <N value={oxide} label="氧化層 (nm)" onCommit={v => v !== undefined && v >= 0 && onChange(p => ({ ...p, substrate: { ...p.substrate, oxide: defaultOxide(v) } }))} />
+            <OxideFromBlank project={project} oxide={oxide} onChange={onChange} />
           </Row>
+          </div>
           {/* a file dropped beside the box must not reach the page, which takes it as new sample data */}
           <div data-testid="substrate-row" onDrop={e => { e.preventDefault(); e.stopPropagation(); }}>
           <Row title="實測基板 n/k" hint={project.substrate.measured ? (oxide > 0 ? `目前另外加了 ${oxide} nm 氧化層。裸晶圓的 n/k 若已含表面氧化層，請把氧化層改成 0，以免重複計算。` : undefined) : '預設用程式內建的 Si-final。要用自己量的裸晶圓，匯入 CompleteEASE 的 B-Spline .mat，或 CSV：波長 (nm)、n、k。'}>

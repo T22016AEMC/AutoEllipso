@@ -65,7 +65,7 @@ export const AutoParamPanel: React.FC<Props> = ({ project, selectedTarget, emax,
           <Num value={ox} label="氧化層 (nm)" onChange={v => v >= 0 && onUpdateSubstrate({ ...s, oxide: defaultOxide(v) })} />
         </label>
         <div className="text-slate-400">預設 0。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度，MSE 不一定看得出來。</div>
-        <div className="text-slate-400">實測基板 n/k 在上方工具列「擬合設定」裡匯入。</div>
+        <div className="text-slate-400">不知道厚度時，到「擬合設定」用空白片求出。實測基板 n/k 也在那裡匯入。</div>
       </div>
     </aside>;
   }

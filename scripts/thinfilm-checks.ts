@@ -12,6 +12,7 @@
  * D6  angle offset of a thin film, plain B-Spline
  * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
  * D8  Cauchy with the angle offset on
+ * D11 oxide thickness from a bare wafer
  * D10 notes: oxide not set, angle offset switched on but not fitted
  * D9  the same for B-Spline, Gen-Osc and KK on films of 20 nm and more
  * D5  local measured data: files, settings and expected values come from a git-ignored file; without it the check is skipped
@@ -26,6 +27,7 @@ import { HC } from '../src/autofit/problem';
 import { readSeFile } from '../src/autofit/seFile';
 import { runAutofit } from '../src/autofit/target';
 import { blankBaseProblem } from '../src/autofit/blankBase';
+import { blankOxideText, oxideFromBlank } from '../src/autofit/blankOxide';
 import { angleState, oxideNote } from '../src/autofit/resultNotes';
 import { thinBasisEps1, thinBasisEps2, thinBasisStarts, THIN_SPACING_EV } from '../src/autofit/thinFilm';
 import type { AutofitOptions, AutofitResult, LayerSpec, PsiDeltaPoint, ThinFilmOptions } from '../src/autofit/types';
@@ -234,6 +236,27 @@ if (want('D10')) {
   check('D10 angle kept at 0', angleState(kept) === 'kept' && summaryText(kept, { fileName: 'x' }).includes('維持 0'), `${angleState(kept)}, ${kept.aoiShiftDeg}`);
   check('D10 angle not fitted (known n, k)', angleState(noAngle) === 'none' && summaryText(noAngle, { fileName: 'x' }).includes('入射角偏移（Angle Offset）：沒有擬合'), String(angleState(noAngle)));
   check('D10 angle from the bare wafer', angleState(bare) === 'fitted', `${bare.aoiShiftDeg.toFixed(3)}`);
+}
+
+if (want('D11')) {
+  const wafer = (oxideNm: number, shift: number, film = 0, wl = WL): PsiDeltaPoint[] => {
+    const g = rngOf(110), N = filmN(1.6), ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL);
+    return AOIS.flatMap(aoi => wl.map(w => {
+      const si = getSiliconOpticalConstants(w), o = ox.calculate(w);
+      const layers = [...(film > 0 ? [{ thicknessNm: film, N: N(w), name: 'film' }] : []), ...(oxideNm > 0 ? [{ thicknessNm: oxideNm, N: new Complex(o.n, o.k), name: 'ox' }] : [])];
+      const r = solveEllipsometryTMM(new Complex(1, 0), layers, new Complex(si.n, si.k), w, aoi + shift);
+      return { wavelengthNm: w, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() };
+    }));
+  };
+  for (const [d, shift] of [[0, 0], [0.8, 0.1], [2, -0.2], [3.5, 0], [12, -0.05]]) {
+    const r = oxideFromBlank(wafer(d, shift)), t = blankOxideText('b', r);
+    check(`D11 oxide ${d} nm, angle ${shift}`, Math.abs(r.oxideNm - d) <= 0.02 && Math.abs(r.aoiShiftDeg - shift) <= 0.01 && /比一般自然氧化層/.test(t.note ?? '') === d > 4, `${r.oxideNm.toFixed(3)} nm, ${r.aoiShiftDeg.toFixed(3)} deg, MSE ${r.mse.toFixed(2)}`);
+  }
+  const wide = oxideFromBlank([...wafer(2, 0), ...wafer(2, 0).map(p => ({ ...p, wavelengthNm: p.wavelengthNm + 900, psiDeg: 30 }))].filter(p => p.wavelengthNm <= 1000 || p.psiDeg === 30).filter(p => p.wavelengthNm > 1000 || p.psiDeg !== 30));
+  check('D11 only up to 1000 nm', Math.abs(wide.oxideNm - 2) <= 0.02 && wide.rangeNm[1] <= 1000, `${wide.oxideNm.toFixed(3)} nm, ${wide.rangeNm.map(v => v.toFixed(0)).join('–')} nm`);
+  const fails = (id: string, pts: PsiDeltaPoint[], re: RegExp) => { let m = 'no error'; try { oxideFromBlank(pts); } catch (e) { m = (e as Error).message; } check(`D11 ${id}`, re.test(m), m); };
+  fails('60 nm film instead of a bare wafer', wafer(2, 0, 60), /不像只有氧化層的空白片/);
+  fails('no data below 1000 nm', wafer(2, 0).map(p => ({ ...p, wavelengthNm: p.wavelengthNm + 900 })), /數據太少/);
 }
 
 if (want('D4')) {

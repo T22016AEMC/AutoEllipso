@@ -8,7 +8,7 @@ export const OXIDE_NOTE_MAX_NM = 100;
 export function oxideNote(r: AutofitResult): string | null {
   const layers = r.stack?.solutions[0]?.layers.length ?? 1;
   if (layers !== 1 || r.options.substrate.kind !== 'si' || r.options.oxideNm > 0 || r.blankBase || r.thinFilm?.blank) return null;
-  return r.thicknessNm < OXIDE_NOTE_MAX_NM ? '氧化層：未設定，膜厚可能包含基板的氧化層（通常 1–3 nm）' : null;
+  return r.thicknessNm < OXIDE_NOTE_MAX_NM ? '氧化層：未設定，膜厚可能包含基板的氧化層（通常 1–3 nm）。可在「擬合設定」用空白片求出' : null;
 }
 
 /**
