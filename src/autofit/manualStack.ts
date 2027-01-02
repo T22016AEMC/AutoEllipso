@@ -535,6 +535,8 @@ export function layersFromAuto(r: AutofitResult | null | undefined, sol = 0): { 
     const t = r?.stack?.solutions[sol]?.roughnessNm ?? s.thicknessNm;
     c.layers = [{ ...c.layers[0], surface: { on: true, thickness: { value: t, min: s.lo, max: s.hi, fit: true } } }, ...c.layers.slice(1)];
   }
+  // the manual page has no angle offset: say so instead of showing another MSE without a word
+  if (c.layers && r && r.aoiShiftDeg !== 0) c.note = `${c.note ? `${c.note} ` : ''}自動擬合用了入射角偏移 ${r.aoiShiftDeg.toFixed(3)}°，手動擬合沒有這個設定（角度當作 0），所以 MSE 會比較高，膜厚也可能略有不同。`;
   return c;
 }
 function layersFromAutoPlain(r: AutofitResult | null | undefined, sol: number): { layers: MLayer[] | null; reason?: string; note?: string } {

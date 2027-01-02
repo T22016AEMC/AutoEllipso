@@ -15,7 +15,7 @@ import { Problem } from './problem';
 import { CAUCHY_A_BOUNDS } from './cauchy';
 import type { StackLayerPlan } from './stack';
 import { BSPLINE_NOTE, computeUncertainty, unavailable, type UncParam, type Uncertainty } from './uncertainty';
-import { splineUncertainty } from './uncertaintySpline';
+import { splineUncertainty, WithShift } from './uncertaintySpline';
 import { ROUGH_AUTO_RANGE_NM } from './roughness';
 import { DEFAULT_OPTIONS, type AutofitResult, type LayerFit, type PsiDeltaPoint } from './types';
 
@@ -31,7 +31,7 @@ export function genOscLabel(id: string): string {
 const layerPrefix = (i: number, many: boolean) => (many ? `第 ${i + 1} 層` : '');
 
 /** ± of the best solution of a stack fit. `plans`, `L` and `x` are those of that solution. */
-export function stackUncertainty(P: Problem, plans: readonly StackLayerPlan[], L: Layered, x: ArrayLike<number>, o: { mse: number; thicknessReference: boolean }): Uncertainty | null {
+export function stackUncertainty(P: Problem, plans: readonly StackLayerPlan[], L: Layered, x: ArrayLike<number>, o: { mse: number; thicknessReference: boolean; shift?: number }): Uncertainty | null {
   try {
     const full = new Layered(P, L.layers, undefined, L.mix), many = plans.length > 1, rough = L.mix?.surface !== undefined;
     const params: UncParam[] = [], lb: number[] = [], ub: number[] = [];
@@ -52,6 +52,10 @@ export function stackUncertainty(P: Problem, plans: readonly StackLayerPlan[], L
     });
     if (rough) { params.push({ label: '表面粗糙層', layer: 0, role: 'thickness', mix: 'rough' }); lb.push(ROUGH_AUTO_RANGE_NM[0]); ub.push(ROUGH_AUTO_RANGE_NM[1]); }
     if (params.length !== full.layers.reduce((s, l) => s + 1 + l.model.nParams, 0) + (rough ? 1 : 0)) return null;
+    if (o.shift) {   // the angle offset was fitted with the thicknesses: it belongs in the same covariance
+      params.push({ label: '入射角偏移', layer: 0, role: 'param', id: 'aoi' });
+      return computeUncertainty({ L: new WithShift(full, P), x: [...Array.from(x), o.shift], lb: [...lb, o.shift - 5], ub: [...ub, o.shift + 5], params, thicknessReference: o.thicknessReference, mse: o.mse });
+    }
     return computeUncertainty({ L: full, x, lb, ub, params, thicknessReference: o.thicknessReference, mse: o.mse });
   } catch { return null; }
 }

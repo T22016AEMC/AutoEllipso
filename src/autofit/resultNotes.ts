@@ -19,8 +19,9 @@ export function angleState(r: AutofitResult): 'fitted' | 'kept' | 'none' | null 
   if (r.thinFilm || r.blankBase) return 'fitted';
   if (!r.options.fitAoiShift) return null;
   if (r.aoiShiftDeg !== 0) return 'fitted';
-  return r.stack || r.scan ? 'none' : 'kept';
+  const known = !!r.stack && r.stack.solutions[0].layers.every(l => l.model === 'nk');   // known n, k in every layer: the angle was looked for (target.ts)
+  return (r.stack && !known) || r.scan ? 'none' : 'kept';
 }
 export const ANGLE_NONE = '沒有擬合';
-export const ANGLE_NONE_WHY = '多層膜、已知 n/k 與膜厚掃描不支援入射角偏移';
+export const ANGLE_NONE_WHY = '要擬合 n/k 的多層膜與膜厚掃描不支援入射角偏移';
 export const ANGLE_KEPT_WHY = '已找過，擬合沒有明顯改善，維持 0';

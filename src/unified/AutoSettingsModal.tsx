@@ -96,7 +96,7 @@ export function AutoSettingsModal({ open, onClose, project, onChange, busy }: { 
           <Row title="KK（Kramers–Kronig 一致的 B-spline，只用於 B-Spline）" hint={<>只用於模型選「B-Spline」的單層；選振子模型、Cauchy 等時這個設定不會用到。開啟：ε₂ 係數 ≥ 0，ε₁ 由 KK 算出，另加 ε∞、UV 與 IR 極點；自動試 0.05、0.06、0.07、0.1 eV 取 MSE 最低（指定間距時只用該間距）。{!kkUsed && <span className="text-amber-300" data-testid="kk-not-used">　目前的模型不是 B-Spline，這個設定不會用到。</span>}</>}>
             <label className="flex items-center gap-1.5"><input type="checkbox" aria-label="KK" checked={s.kk} onChange={e => set({ kk: e.target.checked })} />開啟 KK</label>
           </Row>
-          <Row title="入射角偏移（Angle Offset）" hint="額外擬合一個共同的入射角偏移（度）。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 入射角偏移（Angle Offset）" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 入射角偏移（Angle Offset）</label></Row>
+          <Row title="入射角偏移（Angle Offset）" hint="額外擬合一個共同的入射角偏移（度）。單層膜可用；多層膜只有每一層都是「已知 n/k」時可用。"><label className="flex items-center gap-1.5"><input type="checkbox" aria-label="擬合 入射角偏移（Angle Offset）" checked={s.fitAoiShift} onChange={e => set({ fitAoiShift: e.target.checked })} />擬合 入射角偏移（Angle Offset）</label></Row>
           {/* a bare wafer dropped here must not reach the page, which takes it as new sample data */}
           <div data-testid="oxide-row" onDrop={e => { e.preventDefault(); e.stopPropagation(); }}>
           <Row title="基板上的氧化層（SiO₂，nm）" hint="0＝不加。固定厚度、不擬合。若實際有氧化層而未填，膜厚會偏大約氧化層的厚度。不知道厚度時，可用同一批、沒有塗膜的矽晶圓求出；程式不會從有膜的樣品判斷氧化層，因為和膜分不開。">

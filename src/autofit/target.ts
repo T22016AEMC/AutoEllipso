@@ -25,7 +25,7 @@ import { kkDeviation } from './reliability';
 import { attachUncertainty, stackUncertainty } from './uncertaintyAuto';
 import { longwaveApplies, longwaveControl, withLongwaveCheck } from './longwave';
 import { refitStack, roughReport, roughUnsupported, withSurfaceRoughness } from './roughAuto';
-import { kkUncertainty } from './uncertaintySpline';
+import { kkUncertainty, WithShift } from './uncertaintySpline';
 import { runThinFilm } from './thinFilm';
 import { prepareBlankBase } from './blankBase';
 import { fminbound } from './fminbound';
@@ -317,19 +317,58 @@ const oscParamName = (kind: ModelKey, id: string): string => {
   return `振子 ${m[2]} ${w}`;
 };
 
+const STACK_SHIFT_DEG = 1;
+type StackFit = ReturnType<typeof fitStack>;
+/**
+ * Every found solution again with the angle offset free, from several angles. null = the best fit does not improve enough.
+ * The rule is the one of the B-Spline fit (engine.ts): 5 % for a good fit, 20 % for a poor one (an angle can partly hide a wrong n, k);
+ * with a bare wafer (known: the instrument's angle is already in) any improvement counts.
+ */
+function fitStackAngle(P: Problem, fit: StackFit, known: boolean, shouldStop?: () => boolean): { shift: number; ends: StackFit['distinct'] } | null {
+  const L = fit.full, W = new WithShift(L, P), n = L.layers.length, before = fit.distinct[0].mse;
+  const lb = [...fit.plans.map(p => p.lo), -STACK_SHIFT_DEG], ub = [...fit.plans.map(p => p.hi), STACK_SHIFT_DEG];
+  const found = fit.distinct.map(e => {
+    let best: { x: Float64Array; S: number } | null = null;
+    for (const s0 of [0, -0.2, 0.2]) {
+      const q = boundedLsq({ f: W.f, jac: W.jac }, [...e.x, s0], { lb, ub, xScale: [...Array.from(e.x, v => Math.max(1, v / 10)), 0.1], maxNfev: 200, ftol: 1e-12, shouldStop });
+      if (Number.isFinite(q.S) && (!best || q.S < best.S)) best = q;
+    }
+    const x = best!.x;
+    return { e, x: x.slice(0, n) as Float64Array, shift: x[n], mse: 1000 * Math.sqrt(best!.S / Math.max(1, L.m - lb.filter((v, i) => ub[i] > v).length)) };
+  }).sort((a, b) => a.mse - b.mse);
+  const top1 = found[0];
+  if (!(top1.mse < (known ? 1 : before < 1.5 ? 0.95 : 0.8) * before) || Math.abs(top1.shift) >= STACK_SHIFT_DEG - 1e-6) return null;
+  // one angle for the whole result: that of the best solution; the others keep their place in the list only if they are as good with it
+  P.setShift(top1.shift);
+  const ends = found.filter(q => q === top1 || Math.abs(q.shift - top1.shift) < 0.05).map(q => {
+    const r = L.f(q.x);
+    let S = 0;
+    for (let i = 0; i < r.length; i++) S += r[i] * r[i];
+    return { ...q.e, x: q.x, mse: L.mse(S, lb.filter((v, i) => ub[i] > v).length) };
+  }).sort((a, b) => a.mse - b.mse);
+  return { shift: top1.shift, ends };
+}
+
 function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOptions>, layers: LayerSpec[], hooks: Hooks, attach = false): AutofitResult {
   const t0 = Date.now();
   const opt: AutofitOptions = { ...DEFAULT_OPTIONS, ...options };
   const P = new Problem(points, opt);
   hooks.onProgress?.({ stage: '多層膜：多組起點擬合', fraction: 0.05 });
   const fit = fitStack(P, layers, { shouldStop: hooks.shouldStop, scanRangeNm: [opt.thicknessMinNm, opt.thicknessMaxNm], onProgress: (i, n) => hooks.onProgress?.({ stage: `多層膜：起點 ${i}／${n}`, fraction: 0.05 + 0.85 * i / n }) });
+  // 入射角偏移 with known n, k in every layer: only thicknesses are free, so the angle is fitted together with them
+  let shift = 0;
+  if (opt.fitAoiShift && layers.every(l => l.model === 'nk')) {
+    const r = fitStackAngle(P, fit, opt.baseShiftDeg !== undefined, hooks.shouldStop);
+    if (r) { shift = r.shift; fit.distinct = r.ends; }
+    P.setShift(shift);
+  }
   const best = fit.distinct[0];
   const startFit = { thicknessNm: fit.full.layers.map(m => best.x[m.dIdx]), mse: best.mse };   // for 擬合步驟 only
   let items: SolItem[] = fit.distinct.map(e => ({ mse: e.mse, x: e.x, L: fit.full, plans: fit.plans }));
   const oscIdx = fit.plans.findIndex(p => p.oscKind);
   let osc: { layer: number; kind: 'gaussian' | 'lorentz' | 'tauc-lorentz'; auto: boolean; count: number; reachedMax: boolean; steps: { count: number; mse: number; thicknessNm: number[] }[]; starts: number } | undefined;
   const notes: string[] = [];
-  let ends: { mse: number; thicknessNm: number[] }[] = fit.ends.map(e => ({ mse: e.mse, thicknessNm: fit.full.layers.map(m => e.x[m.dIdx]) }));
+  let ends: { mse: number; thicknessNm: number[] }[] = (shift !== 0 ? fit.distinct : fit.ends).map(e => ({ mse: e.mse, thicknessNm: fit.full.layers.map(m => e.x[m.dIdx]) }));
   if (oscIdx >= 0) {
     const kind = fit.plans[oscIdx].oscKind!, spec = layers[oscIdx];
     const count = spec.oscCount ?? null;
@@ -410,10 +449,10 @@ function runStack(points: readonly PsiDeltaPoint[], options: Partial<AutofitOpti
   const main = b.layers[mainLayer];
   const compensating = layers.length > 1 && layers.some((l, i) => !plansB[i].fixed && (freeAbsorbing(l) || (!!l.model && l.start === 'user' && (l.params ?? []).some(q => q.id === 'k0' && q.fit))));
   const layerFits = attach ? b.layers.map(l => l.fit).filter((f): f is LayerFit => !!f) : undefined;
-  const uncertainty = stackUncertainty(P, bestItem.plans, bestItem.L, bestItem.x, { mse: b.mse, thicknessReference: nonUnique || !!compensating });
+  const uncertainty = stackUncertainty(P, bestItem.plans, bestItem.L, bestItem.x, { mse: b.mse, thicknessReference: nonUnique || !!compensating, shift });
   const out: AutofitResult = {
     ...(uncertainty ? { uncertainty } : {}),
-    model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: 0,
+    model: 'stack', thicknessNm: main.thicknessNm, thicknessUndetermined: false, thicknessFixed: plansB[mainLayer].fixed, mse: b.mse, aoiShiftDeg: shift,
     wavelengthNm: Array.from(P.wl), n: main.n, k: main.k, peaks: b.peaks, points: b.points,
     candidates: [], kk: { maxDevN: 0, rmsDevN: 0, consistent: true, checked: false }, maxJumpN: 0,
     warnings, notes, seconds: (Date.now() - t0) / 1000, options: { ...opt, ...options },

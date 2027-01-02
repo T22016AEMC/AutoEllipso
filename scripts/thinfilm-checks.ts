@@ -12,6 +12,7 @@
  * D6  angle offset of a thin film, plain B-Spline
  * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
  * D8  Cauchy with the angle offset on
+ * D12 angle offset and thickness range with known n, k
  * D11 oxide thickness from a bare wafer
  * D10 notes: oxide not set, angle offset switched on but not fitted
  * D9  the same for B-Spline, Gen-Osc and KK on films of 20 nm and more
@@ -26,6 +27,7 @@ import { psiDeltaFromNcs, ncsFromPsiDelta } from '../src/autofit/kernel';
 import { HC } from '../src/autofit/problem';
 import { readSeFile } from '../src/autofit/seFile';
 import { runAutofit } from '../src/autofit/target';
+import { layersFromAuto } from '../src/autofit/manualStack';
 import { blankBaseProblem } from '../src/autofit/blankBase';
 import { blankOxideText, oxideFromBlank } from '../src/autofit/blankOxide';
 import { angleState, oxideNote } from '../src/autofit/resultNotes';
@@ -231,10 +233,10 @@ if (want('D10')) {
   check('D10 oxide note, known n, k', !!oxideNote(runAutofit(mid, { layers: [known], oxideNm: 0 })), 'single known layer, oxide 0');
   check('D10 oxide note not shown', [set, big, own, bare].every(r => oxideNote(r) === null), 'oxide set / 150 nm film / measured substrate / bare wafer');
   const on = (o: Partial<AutofitOptions>) => runAutofit(mid, { oxideNm: 2, fitAoiShift: true, ...o });
-  const kept = on({ layers: [spec()] }), noAngle = on({ layers: [known] });
+  const kept = on({ layers: [spec()] }), noAngle = on({ layers: [known, spec({ model: 'cauchy', rangeNm: [1, 5] })] });
   check('D10 angle off', angleState(set) === null, String(angleState(set)));
   check('D10 angle kept at 0', angleState(kept) === 'kept' && summaryText(kept, { fileName: 'x' }).includes('維持 0'), `${angleState(kept)}, ${kept.aoiShiftDeg}`);
-  check('D10 angle not fitted (known n, k)', angleState(noAngle) === 'none' && summaryText(noAngle, { fileName: 'x' }).includes('入射角偏移（Angle Offset）：沒有擬合'), String(angleState(noAngle)));
+  check('D10 angle not fitted (stack with a fitted n, k)', angleState(noAngle) === 'none' && summaryText(noAngle, { fileName: 'x' }).includes('入射角偏移（Angle Offset）：沒有擬合'), String(angleState(noAngle)));
   check('D10 angle from the bare wafer', angleState(bare) === 'fitted', `${bare.aoiShiftDeg.toFixed(3)}`);
 }
 
@@ -257,6 +259,35 @@ if (want('D11')) {
   const fails = (id: string, pts: PsiDeltaPoint[], re: RegExp) => { let m = 'no error'; try { oxideFromBlank(pts); } catch (e) { m = (e as Error).message; } check(`D11 ${id}`, re.test(m), m); };
   fails('60 nm film instead of a bare wafer', wafer(2, 0, 60), /不像只有氧化層的空白片/);
   fails('no data below 1000 nm', wafer(2, 0).map(p => ({ ...p, wavelengthNm: p.wavelengthNm + 900 })), /數據太少/);
+}
+
+if (want('D12')) {
+  const ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), N = filmN(1.6), under = (wl: number) => new Complex(1.44 + 0.004 * (1000 / wl) ** 2, 0);
+  const data = (ds: number[], shift: number): PsiDeltaPoint[] => {
+    const g = rngOf(120);
+    return AOIS.flatMap(aoi => WL.map(wl => {
+      const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [...ds.map((d, i) => ({ thicknessNm: d, N: i ? under(wl) : N(wl), name: `f${i}` })), { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi + shift);
+      return { wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() };
+    }));
+  };
+  const nk = (f: (wl: number) => Complex, rangeNm: [number, number], dn = 0) => spec({ model: 'nk', rangeNm, nk: { wavelengthNm: WL, n: WL.map(w => f(w).re + dn), k: WL.map(w => f(w).im) } });
+  const ds = (r: ReturnType<typeof runAutofit>) => r.stack!.solutions[0].layers.map(l => l.thicknessNm);
+  for (const d of [5, 8, 60, 300]) for (const shift of [-0.2, 0, 0.1]) {
+    const r = runAutofit(data([d], shift), { layers: [nk(N, [1, 500])], oxideNm: 2, fitAoiShift: true });
+    check(`D12 known n, k ${d} nm, angle ${shift}`, Math.abs(r.thicknessNm - d) <= 0.02 && Math.abs(r.aoiShiftDeg - shift) <= 0.01 && r.mse < 1 && angleState(r) === (r.aoiShiftDeg ? 'fitted' : 'kept'),
+      `d ${r.thicknessNm.toFixed(3)} nm, angle ${r.aoiShiftDeg.toFixed(3)}, MSE ${r.mse.toFixed(2)}`);
+  }
+  const two = runAutofit(data([40, 60], -0.2), { layers: [nk(N, [10, 100]), nk(under, [10, 100])], oxideNm: 2, fitAoiShift: true });
+  check('D12 two known layers, angle -0.2', Math.abs(ds(two)[0] - 40) <= 0.1 && Math.abs(ds(two)[1] - 60) <= 0.1 && Math.abs(two.aoiShiftDeg + 0.2) <= 0.01, `${ds(two).map(v => v.toFixed(2)).join(' / ')} nm, angle ${two.aoiShiftDeg.toFixed(3)}`);
+  check('D12 angle in the ± and in the summary', JSON.stringify(two.uncertainty ?? null).includes('入射角偏移') && summaryText(two, { fileName: 'x' }).includes(`${two.aoiShiftDeg.toFixed(3)}°`), 'two known layers');
+  check('D12 note for the manual page', /手動擬合沒有這個設定/.test(layersFromAuto(two).note ?? ''), layersFromAuto(two).note ?? 'none');
+  const wrong = runAutofit(data([60], 0), { layers: [nk(N, [1, 500], 0.02)], oxideNm: 2, fitAoiShift: true });
+  check('D12 a wrong n is not hidden by an angle', wrong.aoiShiftDeg === 0 && wrong.mse > 5, `angle ${wrong.aoiShiftDeg}, MSE ${wrong.mse.toFixed(2)}`);
+  for (const d of [100, 150, 200, 450]) {
+    const r = runAutofit(data([d], 0), { layers: [nk(N, [1, 500])], oxideNm: 2 });
+    check(`D12 known n, k ${d} nm, range 1-500, angle off`, Math.abs(r.thicknessNm - d) <= 0.05 && r.aoiShiftDeg === 0, `d ${r.thicknessNm.toFixed(3)} nm, MSE ${r.mse.toFixed(2)}`);
+  }
 }
 
 if (want('D4')) {

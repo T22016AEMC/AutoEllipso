@@ -113,7 +113,7 @@ function planNew(spec: LayerSpec, emax: number): StackLayerPlan {
   const factors = absorbing ? [1, 2, 3] : [0.6, 1];
   const dStarts = fixed ? [d0] : user ? [clip(d0)] : uniqueSorted(factors.map(f => clip(d0 * f)));
   const base = { spec, lo, hi, userRange, fixed, dStarts, key: m };
-  if (m === 'nk') return { ...base, model: tableModel(spec.nk!, spec.name ?? 'n/k'), pStarts: [[]], plb: [], pub: [], ids: [], ...(!user && !fixed && spec.expectedNm === null && !spec.rangeNm ? { scan: true } : {}) };
+  if (m === 'nk') return { ...base, model: tableModel(spec.nk!, spec.name ?? 'n/k'), pStarts: [[]], plb: [], pub: [], ids: [], ...(!user && !fixed && spec.expectedNm === null ? { scan: true } : {}) };
   if (!user) {
     // start 自動
     if (m === 'cauchy') {
@@ -174,7 +174,11 @@ export function fitStack(P: Problem, layers: LayerSpec[], o: { shouldStop?: () =
   checkLayers(layers);
   const plans = o.plans ?? planLayers(layers, emaxOf(P));
   const anyNew = plans.some(p => p.key);
-  if (plans.length === 1 && plans[0].scan) plans[0].dStarts = scanThickness(P, plans[0], o.scanRangeNm ?? [20, 2000]);
+  if (plans.length === 1 && plans[0].scan) {
+    // known n, k with a thickness range from the user: the whole range is scanned. Two starts near 20 nm end in a false minimum for a film above about 80 nm
+    const r = layers[0].rangeNm;
+    plans[0].dStarts = r ? uniqueSorted([...plans[0].dStarts, ...scanThickness(P, plans[0], r)]) : scanThickness(P, plans[0], o.scanRangeNm ?? [20, 2000]);
+  }
   const mls: ModelLayer[] = [];
   const lb: number[] = [], ub: number[] = [], strict: boolean[] = [];
   let starts: number[][] = [[]];
