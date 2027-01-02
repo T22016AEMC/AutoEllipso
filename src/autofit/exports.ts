@@ -5,6 +5,7 @@ import { g15 } from '../semilab/exportSea';
 import { entryText, statusText, uncertaintyLines, uncIface, uncRough, type UncStatus } from './uncertainty';
 import { ROUGH_AT_ZERO_MESSAGE, ROUGH_LIMIT_MESSAGE, ROUGH_LIMIT_NM, ROUGH_OSC_NOTE, roughUnseen } from './roughness';
 import { modelLabelIn } from './layerModels';
+import { ANGLE_KEPT_WHY, ANGLE_NONE, ANGLE_NONE_WHY, angleState } from './resultNotes';
 import { blankBaseLine, thinSummaryLines } from './thinFilmText';
 import { HC } from './problem';
 import { splineAt } from './spline';
@@ -186,7 +187,7 @@ export function summaryText(r: AutofitResult, source: { fileName: string; site?:
     g.oscillators.forEach((v, i) => L.push(`  ${i + 1}, ${fixed(v.amp, 5)}, ${fixed(v.energyEv, 4)}, ${fixed(v.widthEv, 4)}${tl ? `, ${fixed(v.egEv ?? NaN, 4)}` : ''}`));
   }
   if (r.blankBase) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°（空白片 ${r.blankBase.aoiShiftDeg.toFixed(3)}°，膜的擬合再微調 ${(r.aoiShiftDeg - r.blankBase.aoiShiftDeg).toFixed(3)}°）`);
-  else if (o.fitAoiShift && !r.thinFilm) L.push(`入射角偏移（Angle Offset）：${r.aoiShiftDeg.toFixed(3)}°`);
+  else if (o.fitAoiShift && !r.thinFilm) { const a = angleState(r); L.push(`入射角偏移（Angle Offset）：${a === 'none' ? `${ANGLE_NONE}（${ANGLE_NONE_WHY}）` : `${r.aoiShiftDeg.toFixed(3)}°${a === 'kept' ? `（${ANGLE_KEPT_WHY}）` : ''}`}`); }
   L.push(`k 峰：${r.peaks.length ? peaksByHeight(r.peaks).map((p, i) => `${p.wavelengthNm.toFixed(1)} nm（k = ${p.k.toFixed(4)}${i === 0 ? '，主要吸收峰' : ''}）`).join('、') : '無'}`);
   L.push(`角度：${[...new Set(r.points.map(p => p.aoiDeg))].join('、')}°；波長 ${r.wavelengthNm[0].toFixed(1)}–${r.wavelengthNm[r.wavelengthNm.length - 1].toFixed(1)} nm；${r.points.length} 筆`);
   if (r.cauchy && r.settings) L.push(`設定：透明波段 ≥ ${r.cauchy.transparentMinNm} nm；節點 ${r.settings.nodeSpacingEv} eV（${r.nodes} 個）；延伸視窗 ${r.settings.windowNm} nm；膜厚掃描 ${o.thicknessMinNm}–${o.thicknessMaxNm} nm；擬合波長 ${o.fitMinNm ?? '全部'}–${o.fitMaxNm ?? '全部'}；入射角偏移（Angle Offset） ${r.blankBase ? '空白片＋微調' : o.fitAoiShift ? '擬合' : '不擬合'}`);

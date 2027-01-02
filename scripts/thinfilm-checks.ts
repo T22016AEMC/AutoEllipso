@@ -12,6 +12,7 @@
  * D6  angle offset of a thin film, plain B-Spline
  * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
  * D8  Cauchy with the angle offset on
+ * D10 notes: oxide not set, angle offset switched on but not fitted
  * D9  the same for B-Spline, Gen-Osc and KK on films of 20 nm and more
  * D5  local measured data: files, settings and expected values come from a git-ignored file; without it the check is skipped
  */
@@ -25,6 +26,7 @@ import { HC } from '../src/autofit/problem';
 import { readSeFile } from '../src/autofit/seFile';
 import { runAutofit } from '../src/autofit/target';
 import { blankBaseProblem } from '../src/autofit/blankBase';
+import { angleState, oxideNote } from '../src/autofit/resultNotes';
 import { thinBasisEps1, thinBasisEps2, thinBasisStarts, THIN_SPACING_EV } from '../src/autofit/thinFilm';
 import type { AutofitOptions, AutofitResult, LayerSpec, PsiDeltaPoint, ThinFilmOptions } from '../src/autofit/types';
 import { computeTaucLorentzEps1, computeTaucLorentzEps2 } from '../src/models/taucLorentz';
@@ -208,6 +210,30 @@ if (want('D9')) {
   for (const d of [25, 40, 60, 120, 300]) for (const shift of [-0.2, -0.05, 0, 0.1]) one('B-Spline', d, shift, 'auto');
   one('Tauc-Lorentz', 60, -0.2, 'tauc-lorentz');
   one('KK', 60, -0.2, 'auto', { kkSpline: true });
+}
+
+if (want('D10')) {
+  const g = rngOf(70), N = filmN(1.6), ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL);
+  const film = (d: number): PsiDeltaPoint[] => AOIS.flatMap(aoi => WL.map(wl => {
+    const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+    const r = solveEllipsometryTMM(new Complex(1, 0), [{ thicknessNm: d, N: N(wl), name: 'film' }, { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi);
+    return { wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() };
+  }));
+  const thick = film(150), mid = film(60), nk = { wavelengthNm: WL, n: WL.map(w => N(w).re), k: WL.map(w => N(w).im) };
+  const known = spec({ model: 'nk', rangeNm: [30, 90], nk });
+  const none = runAutofit(mid, { layers: [spec()], oxideNm: 0 }), set = runAutofit(mid, { layers: [spec()], oxideNm: 2 }), big = runAutofit(thick, { layers: [spec()], oxideNm: 0 });
+  const si = WL.map(w => getSiliconOpticalConstants(w));
+  const own = runAutofit(mid, { layers: [spec()], oxideNm: 0, substrate: { kind: 'nk', name: 'x', wavelengthNm: WL, n: si.map(v => v.n), k: si.map(v => v.k) } });
+  const bare = runAutofit(synth(61, { d: 8, n: 1.6 }), { layers: [spec()], oxideNm: 0, blankBase: { blank: { name: 'b', points: BLANK } } });
+  check('D10 oxide note shown', !!oxideNote(none), `oxide 0, d ${none.thicknessNm.toFixed(2)} nm: ${oxideNote(none)}`);
+  check('D10 oxide note, known n, k', !!oxideNote(runAutofit(mid, { layers: [known], oxideNm: 0 })), 'single known layer, oxide 0');
+  check('D10 oxide note not shown', [set, big, own, bare].every(r => oxideNote(r) === null), 'oxide set / 150 nm film / measured substrate / bare wafer');
+  const on = (o: Partial<AutofitOptions>) => runAutofit(mid, { oxideNm: 2, fitAoiShift: true, ...o });
+  const kept = on({ layers: [spec()] }), noAngle = on({ layers: [known] });
+  check('D10 angle off', angleState(set) === null, String(angleState(set)));
+  check('D10 angle kept at 0', angleState(kept) === 'kept' && summaryText(kept, { fileName: 'x' }).includes('維持 0'), `${angleState(kept)}, ${kept.aoiShiftDeg}`);
+  check('D10 angle not fitted (known n, k)', angleState(noAngle) === 'none' && summaryText(noAngle, { fileName: 'x' }).includes('入射角偏移（Angle Offset）：沒有擬合'), String(angleState(noAngle)));
+  check('D10 angle from the bare wafer', angleState(bare) === 'fitted', `${bare.aoiShiftDeg.toFixed(3)}`);
 }
 
 if (want('D4')) {

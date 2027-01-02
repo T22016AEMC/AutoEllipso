@@ -15,6 +15,7 @@ import { MODEL_LABEL, isOscModel, modelLabelIn, oscCountOf, stackModelLabel } fr
 import { AutofitResult, OscKindName, ThicknessScan } from '../autofit/types';
 import { FILL_RANGE_HINT, NO_RANGE_TAG, NO_RANGE_TOP, RANGE_DECIDES, UNDETERMINED_BY_SPECTRUM } from '../autofit/scanText';
 import { onBound } from './autoBridge';
+import { ANGLE_KEPT_WHY, ANGLE_NONE, ANGLE_NONE_WHY, angleState, oxideNote } from '../autofit/resultNotes';
 import { blankBaseLine, thinResultLine } from '../autofit/thinFilmText';
 import { uncParam, uncRough, uncThickness, type Uncertainty } from '../autofit/uncertainty';
 import { pmSuffix, UncertaintyNotes, valueWithPm } from '../components/UncertaintyBits';
@@ -142,6 +143,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
   const bad = unusableReason(full);
   const peaks = peaksByHeight(r.peaks);
   const go = r.genosc;
+  const angle = angleState(full);
   const cand = st?.nonUnique ? '（候選）' : '';
   const noRange = !!full.scan && full.scan.rangeSource === 'default';   // absorbing film, no thickness range from the user
   const refTag = noRange ? <span className="uf-ref-tag" data-testid="af-ref-tag" style={{ display: 'inline-block', whiteSpace: 'nowrap', fontSize: 12, fontWeight: 700, color: 'var(--warn, #b45309)', marginLeft: 6 }}>（{NO_RANGE_TAG}）</span> : null;
@@ -169,6 +171,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
       {longwaveInsufficientNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-insufficient" style={{ border: '1px solid var(--warn, #f59e0b)', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#fffbeb', fontSize: 13 }}>ⓘ {longwaveInsufficientNote(full)}</div>}
       {longwaveOfferNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-offer" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveOfferNote(full)}{onLongwave && <button type="button" data-testid="af-longwave-free" className="uf-linkbtn" style={{ marginLeft: 10 }} onClick={() => onLongwave(true)}>{LONGWAVE_BUTTON_FREE}</button>}</div>}
       {longwaveAdoptedNote(full) && <div className="sl-infobox" role="note" data-testid="af-longwave-adopted" style={{ border: '1px solid #7dd3fc', borderRadius: 8, padding: '6px 10px', margin: '6px 0', background: '#f0f9ff', fontSize: 13 }}>ⓘ {longwaveAdoptedNote(full)}{onLongwave && <button type="button" data-testid="af-longwave-back" className="uf-linkbtn" style={{ marginLeft: 10 }} onClick={() => onLongwave(false)}>{LONGWAVE_BUTTON_BACK}</button>}</div>}
+      {oxideNote(full) && <div className="sl-muted" style={{ fontSize: 12, margin: '4px 0' }} data-testid="af-oxide-note">ⓘ {oxideNote(full)}</div>}
       <div className="sl-cards">
         {st ? st.solutions[sol].layers.map((l, i) => <div key={i} className="sl-stat" data-testid="af-layer-thickness"><div className="label">第 {i + 1} 層 {l.name}{l.model ? `（${stackModelLabel(l.model)}）` : l.kind === 'cauchy' ? '（透明）' : l.kind === 'absorbing' ? '（有吸收）' : '（已知 n/k）'}</div>
             <div className="value" style={st.nonUnique ? { color: 'var(--warn)' } : undefined} data-testid="af-layer-thickness-value">{thicknessLine(unc, i, l.thicknessNm)} nm{cand && <span style={{ fontSize: 12 }}>{cand}</span>}</div>
@@ -188,7 +191,7 @@ export function Result({ r: full, label, onDownload, stale, sol: solProp, onSol,
             <div className="value" style={{ fontSize: 15 }} data-testid="af-peak-main"><span className="sl-muted" style={{ fontSize: 11, fontWeight: 700, marginRight: 4 }}>主要吸收峰</span>{fmt(peaks[0].wavelengthNm, 1)} nm／{fmt(peaks[0].k, 4)}</div>
             {peaks.slice(1).map((p, i) => <div key={i} className="sub" data-testid="af-peak-other">{fmt(p.wavelengthNm, 1)} nm／{fmt(p.k, 4)}</div>)}
           </> : <div className="value">無</div>}</div>
-        {(r.options.fitAoiShift || r.blankBase) && <div className="sl-stat"><div className="label">入射角偏移（Angle Offset）</div><div className="value">{fmt(r.aoiShiftDeg, 3)}°</div>{r.blankBase && <div className="sub">空白片 {fmt(r.blankBase.aoiShiftDeg, 3)}°</div>}</div>}
+        {(r.options.fitAoiShift || r.blankBase) && <div className="sl-stat"><div className="label">入射角偏移（Angle Offset）</div><div className="value" data-testid="af-angle">{angle === 'none' ? ANGLE_NONE : `${fmt(r.aoiShiftDeg, 3)}°`}</div>{angle === 'none' && <div className="sub">{ANGLE_NONE_WHY}</div>}{angle === 'kept' && <div className="sub">{ANGLE_KEPT_WHY}</div>}{r.blankBase && <div className="sub">空白片 {fmt(r.blankBase.aoiShiftDeg, 3)}°</div>}</div>}
         {go && <div className="sl-stat" data-testid="af-genosc-compare"><div className="label">對照：B-spline</div><div className="sub">膜厚 {fmt(go.bspline.thicknessNm, 2)} nm</div><div className="sub">MSE {fmt(go.bspline.mse, 3)}</div>
           <div className="sub">主要吸收峰 {go.bspline.mainPeak ? `${fmt(go.bspline.mainPeak.wavelengthNm, 1)} nm／${fmt(go.bspline.mainPeak.k, 4)}` : '無'}</div></div>}
         <div className="sl-stat" data-testid="af-model"><div className="label">模型</div>
