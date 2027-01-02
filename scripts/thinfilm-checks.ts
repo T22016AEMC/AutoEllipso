@@ -12,6 +12,7 @@
  * D6  angle offset of a thin film, plain B-Spline
  * D7  空白片校正 of the normal fit: n of 5 and 8 nm films agree, also when the film's angle differs from the bare wafer's
  * D8  Cauchy with the angle offset on
+ * D13 thickness of two and three known layers over a wide range
  * D12 angle offset and thickness range with known n, k
  * D11 oxide thickness from a bare wafer
  * D10 notes: oxide not set, angle offset switched on but not fitted
@@ -288,6 +289,29 @@ if (want('D12')) {
     const r = runAutofit(data([d], 0), { layers: [nk(N, [1, 500])], oxideNm: 2 });
     check(`D12 known n, k ${d} nm, range 1-500, angle off`, Math.abs(r.thicknessNm - d) <= 0.05 && r.aoiShiftDeg === 0, `d ${r.thicknessNm.toFixed(3)} nm, MSE ${r.mse.toFixed(2)}`);
   }
+}
+
+if (want('D13')) {
+  const ox = getOxideMaterial(DEFAULT_OXIDE_MATERIAL), up = filmN(1.6);
+  const low = (wl: number) => new Complex(1.44 + 0.004 * (1000 / wl) ** 2, 0), high = (wl: number) => new Complex(1.98 + 0.012 * (1000 / wl) ** 2, 0);
+  const data = (ds: number[], fs: ((wl: number) => Complex)[], shift = 0): PsiDeltaPoint[] => {
+    const g = rngOf(130);
+    return AOIS.flatMap(aoi => WL.map(wl => {
+      const si = getSiliconOpticalConstants(wl), o = ox.calculate(wl);
+      const r = solveEllipsometryTMM(new Complex(1, 0), [...ds.map((d, i) => ({ thicknessNm: d, N: fs[i](wl), name: `f${i}` })), { thicknessNm: 2, N: new Complex(o.n, o.k), name: 'ox' }], new Complex(si.n, si.k), wl, aoi + shift);
+      return { wavelengthNm: wl, aoiDeg: aoi, psiDeg: r.psiDeg + 0.02 * g(), deltaDeg: r.deltaDeg + 0.06 * g() };
+    }));
+  };
+  const nk = (f: (wl: number) => Complex, rangeNm: [number, number] | null) => spec({ model: 'nk', rangeNm, nk: { wavelengthNm: WL, n: WL.map(w => f(w).re), k: WL.map(w => f(w).im) } });
+  const one = (name: string, ds: number[], fs: ((wl: number) => Complex)[], range: [number, number] | null, shift = 0) => {
+    const r = runAutofit(data(ds, fs, shift), { layers: fs.map(f => nk(f, range)), oxideNm: 2, ...(shift ? { fitAoiShift: true } : {}) }), got = r.stack!.solutions[0].layers.map(l => l.thicknessNm);
+    check(`D13 ${name}, ${ds.join(' / ')} nm`, got.every((v, i) => Math.abs(v - ds[i]) <= Math.max(0.3, 0.005 * ds[i])) && Math.abs(r.aoiShiftDeg - shift) <= 0.01 && r.mse < 1.5,
+      `${got.map(v => v.toFixed(2)).join(' / ')} nm, angle ${r.aoiShiftDeg.toFixed(3)}, MSE ${r.mse.toFixed(2)}, ${r.seconds.toFixed(1)} s`);
+  };
+  for (const ds of [[10, 20], [40, 60], [100, 150], [300, 80], [20, 400], [250, 350]]) { one('two known layers, 1-500', ds, [up, low], [1, 500]); one('the same, high n on top', ds, [high, low], [1, 500]); }
+  one('two known layers, no range', [700, 1200], [up, low], null);
+  one('two known layers, 1-500, angle -0.2', [100, 150], [up, low], [1, 500], -0.2);
+  one('three known layers, 1-500', [60, 120, 200], [up, low, high], [1, 500]);
 }
 
 if (want('D4')) {

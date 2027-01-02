@@ -170,6 +170,52 @@ function scanThickness(P: Problem, plan: StackLayerPlan, range: [number, number]
   return picked.length ? picked.sort((a, b) => a - b) : plan.dStarts;
 }
 
+/** At most this many points in the thickness grid of a stack of known layers (about 0.03 ms each). */
+const KNOWN_GRID_MAX = 30000;
+const KNOWN_GRID_STEP_NM = 6;
+/**
+ * Thickness starts for a stack in which n and k of every layer are known: a grid over all free thicknesses, as scanThickness does for one layer.
+ * Two starts near 20 nm per layer end in false minima as soon as a layer is some 40 nm thick. The grid is judged on the longer wavelengths,
+ * where the minima are wide enough for its step; the best points are fitted there first and then go to the normal fit as extra starts.
+ */
+function scanKnownStack(P: Problem, plans: StackLayerPlan[], shouldStop?: () => boolean): number[][] {
+  const free = plans.map((_, i) => i).filter(i => !plans[i].fixed);
+  if (!free.length) return [];
+  const mls: ModelLayer[] = plans.map((p, i) => ({ model: p.model, dIdx: i, pOff: i + 1 }));
+  const nw = P.wl.length, from = Math.floor(nw / 2), every = Math.max(1, Math.round((nw - from) / 20));
+  const L = new Layered(P, mls, P.obsWhere(w => w >= from && (w - from) % every === 0));
+  const sumSq = (x: Float64Array) => { const r = L.f(x); let S = 0; for (let i = 0; i < r.length; i++) S += r[i] * r[i]; return S; };
+  // the same step for every layer, larger only when the grid would get too big
+  let step = KNOWN_GRID_STEP_NM;
+  const axis = (i: number) => { const { lo, hi } = plans[i], n = Math.max(1, Math.ceil((hi - lo) / step)); return Array.from({ length: n + 1 }, (_, j) => lo + (hi - lo) * j / n); };
+  while (free.reduce((a, i) => a * axis(i).length, 1) > KNOWN_GRID_MAX) step *= 1.1;
+  const axes = plans.map((p, i) => (p.fixed ? [p.lo] : axis(i)));
+  const sizes = axes.map(a => a.length), total = sizes.reduce((a, b) => a * b, 1), S = new Float64Array(total);
+  const at = (k: number): number[] => { const ix: number[] = []; for (let i = sizes.length - 1; i >= 0; i--) { ix[i] = k % sizes[i]; k = Math.floor(k / sizes[i]); } return ix; };
+  for (let k = 0; k < total; k++) {
+    if (k % 1000 === 0 && shouldStop?.()) return [];
+    const v = sumSq(Float64Array.from(at(k), (j, i) => axes[i][j]));
+    S[k] = Number.isFinite(v) ? v : Infinity;
+  }
+  // local minima of the grid (no lower neighbour along any one layer), best first
+  const strides = sizes.map((_, i) => sizes.slice(i + 1).reduce((a, b) => a * b, 1));
+  const minima: number[] = [];
+  for (let k = 0; k < total; k++) {
+    const ix = at(k);
+    if (S[k] < Infinity && ix.every((j, i) => (j === 0 || S[k - strides[i]] >= S[k]) && (j === sizes[i] - 1 || S[k + strides[i]] >= S[k]))) minima.push(k);
+  }
+  minima.sort((a, b) => S[a] - S[b]);
+  const lb = plans.map(p => p.lo), ub = plans.map(p => p.hi);
+  const ends = minima.slice(0, 40).map(k => boundedLsq({ f: L.f, jac: L.jac }, at(k).map((j, i) => axes[i][j]), { lb, ub, xScale: lb.map(() => 10), maxNfev: 60, shouldStop }))
+    .filter(q => Number.isFinite(q.S)).sort((a, b) => a.S - b.S);
+  const out: number[][] = [];
+  for (const q of ends) {
+    if (out.every(o => o.some((v, i) => Math.abs(v - q.x[i]) > Math.max(2, 0.02 * v)))) out.push(Array.from(q.x));
+    if (out.length === 8) break;
+  }
+  return out;
+}
+
 export function fitStack(P: Problem, layers: LayerSpec[], o: { shouldStop?: () => boolean; onProgress?: (done: number, total: number) => void; scanRangeNm?: [number, number]; plans?: StackLayerPlan[] } = {}): StackFit {
   checkLayers(layers);
   const plans = o.plans ?? planLayers(layers, emaxOf(P));
@@ -190,6 +236,8 @@ export function fitStack(P: Problem, layers: LayerSpec[], o: { shouldStop?: () =
     const mine = p.dStarts.flatMap(d => p.pStarts.map(ps => [d, ...ps]));
     starts = starts.flatMap(a => mine.map(b => [...a, ...b]));
   }
+  // every layer with known n, k and a start 自動: the starts above plus those of a scan over the thicknesses
+  if (plans.length > 1 && plans.every(p => p.key === 'nk' && p.spec.start !== 'user')) starts = [...starts, ...scanKnownStack(P, plans, o.shouldStop)];
   const nFree = lb.filter((v, i) => ub[i] > v).length;
   const full = new Layered(P, mls);
   const allUser = plans.every(p => p.userStart);
